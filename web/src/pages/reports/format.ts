@@ -1,7 +1,30 @@
 import { formatNumber, formatPercent } from '../../lib/format';
-import { formatSignedDelta } from '../../ui/chart/metricFormat';
+import { formatMetricValue, formatSignedDelta } from '../../ui/chart/metricFormat';
 export * from '../../ui/chart/metricFormat';
-import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, PageSnapshot, ResolvedBlock, SnapshotSource } from './types';
+import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, PageSnapshot, ResolvedBlock, SnapshotSource, WhatIfBlockData } from './types';
+
+export function formatFrozenScalar(display: unknown, value: unknown, unit?: string): string {
+  if (display != null && String(display).trim()) return String(display);
+  if (value == null) return '—';
+  if (typeof value === 'number') return Number.isFinite(value) ? formatMetricValue(value, unit, '—') : '—';
+  const text = String(value).trim();
+  if (!text) return '—';
+  if (!unit || text.endsWith(unit)) return text;
+  return unit === '%' ? `${text}%` : `${text} ${unit}`;
+}
+
+// Choose the saved scenario once for the canvas, document and slide planner.
+// The compatibility table also contains a provenance row, not another metric.
+export function frozenWhatIf(data: WhatIfBlockData) {
+  const isUserAdjusted = data.assumption_source === 'user_adjusted';
+  const active = isUserAdjusted ? data.adjusted : data.baseline;
+  const controls = active?.controls ?? [];
+  const metrics = active?.metrics ?? [];
+  const badgeKey = isUserAdjusted ? 'frozenGenui.whatIf.userAdjustedBadge' : 'frozenGenui.whatIf.originalReplyBadge';
+  const noteKey = isUserAdjusted ? 'pages.whatIf.userAdjusted' : 'pages.whatIf.originalReply';
+  const detail = data.assumption_note_key === noteKey ? '' : data.assumption_note?.trim();
+  return { isUserAdjusted, controls, metrics, count: controls.length + metrics.length, badgeKey, detail };
+}
 
 // Preserve the evidence and edit offsets in the frozen snapshot. Only present a
 // shorter peak when the plotted value AND its timestamp identify the caption.

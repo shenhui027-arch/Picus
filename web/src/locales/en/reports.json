@@ -738,6 +738,7 @@
     "sourcesMenuTitle": "Sources ({{count}})",
     "truncated": "Truncated",
     "truncatedHint": "Exceeded block display limit; inspect the source object for full output.",
+    "originalReplyExcerpt": "Original reply excerpt",
     "defaultTitle": {
       "stats": "Key metrics",
       "ranking": "Ranking",

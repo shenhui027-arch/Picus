@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -183,7 +183,12 @@ export function MetricsPage() {
   // The panels, or how Picus reads each exporter's metrics (the 采集口径 tab).
   const view = params.get('view') === 'dialects' ? 'dialects' : 'panels';
   const dialect = params.get('dialect') ?? '';
+  // Search-parameter updates can be in transit while an effect still sees the old URL.
+  // Only one default can be requested per URL, and manual navigation always wins.
+  const navigatingFrom = useRef<URLSearchParams | null>(null);
   const changeView = (value: string) => {
+    if (value === view) return;
+    navigatingFrom.current = params;
     setParams(previous => {
       const next = new URLSearchParams(previous);
       if (value === 'dialects') next.set('view', value);
@@ -191,14 +196,16 @@ export function MetricsPage() {
       return next;
     });
   };
-  const selectDialect = useCallback((value: string) => {
+  const selectDialect = useCallback((value: string, mode: 'manual' | 'default') => {
+    if (mode === 'default' && navigatingFrom.current === params) return;
+    navigatingFrom.current = params;
     setParams(previous => {
       const next = new URLSearchParams(previous);
       if (value) next.set('dialect', value);
       else next.delete('dialect');
       return next;
     }, { replace: true });
-  }, [setParams]);
+  }, [params, setParams]);
   // A service's call rate is a separate PromQL card. The host selector only affects host panels.
   const config = useTelemetryConfig();
   const traceMetrics = config.data?.trace_metrics;
@@ -398,7 +405,7 @@ export function MetricsPage() {
     >
       {view === 'dialects' ? (
         <div className="px-4 pb-7 pt-5 md:px-7">
-          <DialectsView selected={dialect} onSelect={selectDialect} />
+          <DialectsView selected={dialect} onSelect={selectDialect} reprobing={reprobing} />
         </div>
       ) : (
       <div className="flex flex-col gap-3.5 px-4 pb-7 pt-5 md:px-7">

@@ -129,14 +129,24 @@ def verify_assets(record, commit):
     return {"tag": "v" + version, "commit": commit, "assets": assets}
 
 
+def verify_release(record, repo):
+    commit = run("git", "rev-parse", "HEAD")
+    target = run("git", "show", commit + ":tools/release-version")
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", target):
+        raise ValueError("源码提交中的目标版本无效")
+    manifest = verify_assets(record, commit)
+    if manifest["tag"] != "v" + target:
+        raise ValueError("正式发布只接受当前源码的目标版本 " + target + "，不能使用预览包或其他版本的附件")
+    check_unused(repo, manifest["tag"])
+    return {"repository": repo, **manifest}
+
+
 def main():
     parser = argparse.ArgumentParser(description="只读核验正式发布的来源、附件和版本唯一性")
     parser.add_argument("record", type=Path, help="平台构建生成的 .release.json")
     parser.add_argument("--repo", required=True, help="发布目标 owner/name")
     args = parser.parse_args()
-    manifest = verify_assets(args.record, run("git", "rev-parse", "HEAD"))
-    check_unused(args.repo, manifest["tag"])
-    print(json.dumps({"repository": args.repo, **manifest}, indent=2))
+    print(json.dumps(verify_release(args.record, args.repo), indent=2))
 
 
 if __name__ == "__main__":

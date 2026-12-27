@@ -369,28 +369,28 @@ export interface WhatIfControlItem {
   key: string;
   label: string;
   value: number | null;
-  display?: string;
+  display?: string | number | null;
   unit?: string;
   min?: number;
   max?: number;
   step?: number;
   changed?: boolean;
   baseline_value?: number | null;
-  baseline_display?: string;
+  baseline_display?: string | number | null;
 }
 
 export interface WhatIfMetricItem {
   label: string;
   expr?: string;
   value: number | null;
-  display?: string;
+  display?: string | number | null;
   unit?: string;
   warn_at?: number;
   bad_at?: number;
   max?: number;
   invert_tone?: boolean;
   baseline_value?: number | null;
-  baseline_display?: string;
+  baseline_display?: string | number | null;
 }
 
 export interface WhatIfScenario {

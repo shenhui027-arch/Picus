@@ -224,7 +224,9 @@ func (p pageRefs) appendExcerpts(doc *pages.Document, sources map[string]pages.S
 			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
 		remaining--
 		key := pages.UniqueBlockKey(doc.Blocks, fmt.Sprintf("excerpt-%d", msg.ID))
-		doc.Blocks = append(doc.Blocks, pages.Block{Key: key, Type: "text", Body: body, Refs: []string{ref}})
+		doc.Blocks = append(doc.Blocks, pages.Block{
+			Key: key, Type: "text", TitleKey: "blocks.originalReplyExcerpt", Body: body, Refs: []string{ref},
+		})
 	}
 }
 

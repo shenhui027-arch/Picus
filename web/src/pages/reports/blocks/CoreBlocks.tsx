@@ -27,6 +27,7 @@ import {
   formatPercentLiteral,
   evidenceRowCount,
   formatMetricValue,
+  frozenWhatIf,
 } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
@@ -41,6 +42,7 @@ import type {
   ResolvedBlock,
   ScorecardBlockData,
   TextBlockData,
+  WhatIfBlockData,
 } from '../types';
 
 export {
@@ -688,6 +690,10 @@ export { TableBlock } from './TableBlock';
 
 export function blockCountLabel(block: ResolvedBlock): string | null {
   const data = (block.data ?? {}) as Record<string, unknown>;
+  if (block.type === 'what_if') {
+    const { count } = frozenWhatIf(data as WhatIfBlockData);
+    if (count) return String(count);
+  }
   if (block.type === 'evidence' && typeof data.total === 'number') {
     const counts = (data.counts ?? {}) as Record<string, number>;
     const abnormal = counts.abnormal ?? 0;

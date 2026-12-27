@@ -11,10 +11,26 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from verify_release import check_unused, digest, verify_assets
+from verify_release import check_unused, digest, verify_assets, verify_release
 
 
 class ReleaseCheck(unittest.TestCase):
+    def test_only_the_pinned_stable_version_may_reach_github(self):
+        commit = "b" * 40
+        for tag in ("v1.2.3", "v1.2.3-rc.1", "v1.2.4-0.local.9", "v1.2.4"):
+            with self.subTest(tag=tag), patch("verify_release.run", side_effect=[commit, "1.2.3"]) as git, \
+                    patch("verify_release.verify_assets", return_value={"tag": tag}) as assets, \
+                    patch("verify_release.check_unused") as remote:
+                if tag == "v1.2.3":
+                    self.assertEqual(verify_release("record", "org/project")["tag"], tag)
+                    remote.assert_called_once_with("org/project", tag)
+                else:
+                    with self.assertRaisesRegex(ValueError, "目标版本"):
+                        verify_release("record", "org/project")
+                    remote.assert_not_called()
+                git.assert_called_with("git", "show", commit + ":tools/release-version")
+                assets.assert_called_once_with("record", commit)
+
     def test_existing_and_inaccessible_releases_stop_preflight(self):
         def check(responses):
             with patch("verify_release.run", side_effect=responses):

@@ -13,23 +13,31 @@ import { DetectionDot, DialectEditor } from './DialectEditor';
  * The metric dialects as a master-detail view: every exporter Picus knows, whether the current source
  * has it, and its form. `selected` is in the URL so a link opens the same dialect.
  */
-export function DialectsView({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
+export function DialectsView({ selected, onSelect, reprobing }: {
+  selected: string;
+  onSelect: (key: string, mode: 'manual' | 'default') => void;
+  reprobing: boolean;
+}) {
   const { t } = useTranslation('telemetry');
   const dialects = useDialects();
   const coverage = useQuery(coverageQuery);
   const { groups, current, defaultKey } = dialectNavigation(dialects, coverage, selected);
+  const { isStale, fetchStatus, refetch } = coverage;
 
   // Narrow screens open on the list unless the URL names a dialect.
   useEffect(() => {
-    if (!defaultKey) return;
+    if (selected || reprobing) return;
     const wide = window.matchMedia('(min-width: 900px)');
-    const selectWhenWide = () => {
-      if (wide.matches) onSelect(defaultKey);
+    const selectWhenWide = (event?: MediaQueryListEvent) => {
+      if (!wide.matches) return;
+      // A probe may have expired while the user was browsing the narrow list.
+      if (event && isStale && fetchStatus === 'idle') void refetch();
+      else if (defaultKey) onSelect(defaultKey, 'default');
     };
     selectWhenWide();
     wide.addEventListener('change', selectWhenWide);
     return () => wide.removeEventListener('change', selectWhenWide);
-  }, [defaultKey, onSelect]);
+  }, [selected, reprobing, defaultKey, onSelect, isStale, fetchStatus, refetch]);
 
   if (dialects.error) {
     return <EmptyState tone="bad" title={errorMessage(dialects.error)} action={<Button size="sm" onClick={dialects.refetch}>{t('common.retry')}</Button>} />;
@@ -53,7 +61,7 @@ export function DialectsView({ selected, onSelect }: { selected: string; onSelec
             {rows.map(({ entry, dialect, state }) => {
               const on = entry.key === selected;
               return (
-                <button key={entry.key} type="button" aria-current={on || undefined} onClick={() => onSelect(entry.key)}
+                <button key={entry.key} type="button" aria-current={on || undefined} onClick={() => onSelect(entry.key, 'manual')}
                   className={cx('motion-fast group flex h-9 items-center gap-2.5 rounded-md px-2 text-left text-[13px] transition-colors',
                     on ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg')}>
                   <DetectionDot state={state} />
@@ -68,7 +76,7 @@ export function DialectsView({ selected, onSelect }: { selected: string; onSelec
       </nav>
       {current ? (
         <div key={current.key} className="page-enter min-w-0 overflow-clip rounded-[10px] border border-line bg-panel">
-          <DialectEditor entry={current} coverage={coverage.data} onBack={() => onSelect('')} />
+          <DialectEditor entry={current} coverage={coverage.data} onBack={() => onSelect('', 'manual')} />
         </div>
       ) : (
         <div className="max-[899px]:hidden" />

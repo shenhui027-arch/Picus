@@ -391,11 +391,21 @@ func TestIssue836WhatIfOriginalAdjustedResetAndValidation(t *testing.T) {
 	if iss := p.appendFiguresWithOptions(&docAdj, srcAdj, "zh-CN", adjOverrides); iss != nil {
 		t.Fatal(iss)
 	}
+	const originalReply = "4 个副本，每个副本 300 req/s。"
+	p.appendExcerpts(&docAdj, srcAdj, []Message{{ID: 71, Content: originalReply}})
 	snapAdj, err := pages.Resolve(docAdj, "zh-CN", srcAdj)
 	if err != nil {
 		t.Fatal(err)
 	}
+	excerpt := snapAdj.Blocks[len(snapAdj.Blocks)-1]
+	if excerpt.TitleKey != "blocks.originalReplyExcerpt" || len(excerpt.Refs) != 1 ||
+		excerpt.Refs[0] != "conversation_message:71" || excerpt.Data.(map[string]any)["body"] != originalReply {
+		t.Fatalf("adjusting the projection must preserve and identify the original reply: %+v", excerpt)
+	}
 	adjData := snapAdj.Blocks[0].Data.(map[string]any)
+	if meta := srcAdj[snapAdj.Blocks[0].Refs[0]].Meta; meta == nil || meta.Samples != 4 {
+		t.Fatalf("expected two inputs and two results, excluding the assumption note: %+v", meta)
+	}
 	if adjData["assumption_source"] != "user_adjusted" || adjData["assumption_note"] != "用户调整的假设 · 非观测指标" {
 		t.Fatalf("adjusted save assumption stamp wrong: %+v", adjData)
 	}

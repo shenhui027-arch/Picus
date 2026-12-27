@@ -2,8 +2,9 @@ import { slots } from './deckTemplates';
 import { tableParts } from './pptxLayout';
 import { labelVisualLength } from '../../ui/chart/buildOption';
 import { blockSheet, type Translator } from './pptxContent';
+import { frozenWhatIf } from './format';
 import type { ReportKpi, ReportTable } from './reportDoc';
-import type { LogExcerptBlockData, ResolvedBlock } from './types';
+import type { LogExcerptBlockData, ResolvedBlock, WhatIfBlockData } from './types';
 
 export const DECK_TABLE_ROWS = 8;
 export const DECK_LOG_LINES = 17;
@@ -25,6 +26,15 @@ export function previewRows(table: ReportTable, t: Translator, zone: string) {
   const { block } = table;
   const missing = block.state === 'missing';
   const data = (missing ? {} : block.data ?? {}) as Rows;
+  if (block.type === 'what_if') {
+    const { count } = frozenWhatIf(data as WhatIfBlockData);
+    // Keep parameters and results together. Physical pagination belongs to
+    // the compositor; sampling the fallback rows would duplicate the scenario.
+    if (count) return {
+      table, shownRows: count, totalRows: count, received: count, truncated: !!block.truncated,
+      incomplete: !!block.truncated || !!data.partial || block.state === 'partial', completeDetails: false,
+    };
+  }
   const preview = previews[block.type as keyof typeof previews];
   // Narrative points and timeline events are paginated in the body, never sampled.
   const rows = preview ? data[preview[0]] : block.type === 'timeline' ? data.events

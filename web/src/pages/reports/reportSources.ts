@@ -1,7 +1,7 @@
-import { formatExportInstant } from './format';
+import { formatExportInstant, frozenWhatIf } from './format';
 import type { ReportAppendix } from './reportDoc';
 import { type createTranslator, formatDurationSec, formatPeriodPair } from './reportDocLocalization';
-import type { PageSnapshot, SnapshotSource } from './types';
+import type { PageSnapshot, SnapshotSource, WhatIfBlockData } from './types';
 
 function datasourceDisplayName(src: SnapshotSource, t: ReturnType<typeof createTranslator>): string {
   const ds = src.meta?.datasource?.toLowerCase();
@@ -50,6 +50,14 @@ export function buildSourceLine(
 // custom connector names, identities and tool arguments stay out of files.
 export function buildReportSources(snap: PageSnapshot, t: ReturnType<typeof createTranslator>, tz: string) {
   const sourceRefToEntry = new Map<string, { id: string; src: SnapshotSource; publicRef?: string }>();
+  // Older show_ui snapshots counted the provenance row in their sample metadata.
+  // Read the saved scenario without changing the archived source or its fallback table.
+  const scenarios = new Map<string, ReturnType<typeof frozenWhatIf>>();
+  for (const block of snap.blocks ?? []) {
+    if (block.type === 'what_if' && block.data && block.refs?.length === 1) {
+      scenarios.set(block.refs[0], frozenWhatIf(block.data as WhatIfBlockData));
+    }
+  }
   const appendixAItems: ReportAppendix['items'] = (snap.sources ?? []).map((src, idx) => {
     const id = `A-${idx + 1}`;
     const ds = datasourceDisplayName(src, t);
@@ -65,7 +73,12 @@ export function buildReportSources(snap: PageSnapshot, t: ReturnType<typeof crea
     if (meta?.step_seconds && meta.step_seconds > 0) {
       bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn, t.isTraditional) }));
     }
-    if (meta?.samples !== undefined && meta.samples >= 0) {
+    const scenario = src.kind === 'show_ui' && (!meta?.datasource || meta.datasource === 'platform')
+      ? scenarios.get(src.ref) : undefined;
+    if (scenario) {
+      if (scenario.controls.length) bodyParts.push(`${t.tr('frozenGenui.whatIf.parametersTitle')} ${scenario.controls.length}`);
+      if (scenario.metrics.length) bodyParts.push(`${t.tr('frozenGenui.whatIf.outputsTitle')} ${scenario.metrics.length}`);
+    } else if (meta?.samples !== undefined && meta.samples >= 0) {
       bodyParts.push(t.tr('doc.appendix.samplesLabel', { count: meta.samples }));
     }
     if (meta?.fetched_at || meta?.captured_at) {

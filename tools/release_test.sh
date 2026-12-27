@@ -9,12 +9,15 @@ mkdir "$work/bin" "$work/dist" "$work/source" "$work/source/dist"
 PICUS_EDGE_DIST=$(cd "$work/dist" && { pwd -W 2>/dev/null || pwd -P; })
 export PICUS_EDGE_DIST
 export TEST_REPO=$work/source TEST_COMMIT=commit-a TEST_ARCH=amd64 TEST_CALLS=$work/calls
+mkdir "$TEST_REPO/tools"
+printf '%s\n' '9.8.7' > "$TEST_REPO/tools/release-version"
 cat > "$work/bin/git" <<'SH'
 #!/bin/sh
 case $* in
   'rev-parse --show-toplevel') printf '%s\n' "$TEST_REPO" ;;
   'tag --list v'*) printf '%s\n' "${TEST_TAG:-}" ;;
   'rev-parse HEAD') printf '%s\n' "$TEST_COMMIT" ;;
+  "show $TEST_COMMIT:tools/release-version") printf '%s\n' '9.8.7' ;;
   'log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd '*)
     [ "${TZ:-}" = UTC ] || exit 20
     printf '%s\n' '2026-12-03T12:00:00Z' ;;
@@ -68,6 +71,15 @@ original=$(digest "$archive")
 
 run_release() { sh "$repo/tools/release.sh" "$version" "$@" > "$work/out" 2>&1; }
 fail() { cat "$work/out" >&2; printf '%s\n' "$*" >&2; exit 1; }
+
+# Preview identity is checked before any daemon access, even with the overrides.
+for invalid in 9.8.8-0.local.1 9.8.6-rc.1 9.8.7-rc.01 9.8.7-00.local.1 9.8.7; do
+  if version=$invalid run_release --allow-dirty --force-rebuild; then fail "误接受预览版本 $invalid"; fi
+  grep -Eq '目标版本|正式版本号|版本号 .* 无效' "$work/out" || fail "未在出包前拦截 $invalid"
+done
+if version=9.8.8-0.local.1 run_release --force-rebuild; then fail '固定提交不能借用下个版本号'; fi
+grep -Fq '目标版本' "$work/out" || fail '未检查固定提交的目标版本'
+[ ! -e "$TEST_CALLS" ] || fail 'invalid version reached the build'
 
 mkdir "$TEST_REPO/dist/.release.lock"
 if PICUS_EDGE_DIST=$work/other run_release; then fail 'a second output directory must respect the checkout lock'; fi

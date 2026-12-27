@@ -185,6 +185,8 @@ func (m *Module) logRecord(w http.ResponseWriter, r *http.Request, _ auth.User) 
 			return
 		}
 		out["context"] = ctxRes
+		coverage := MergeLogCoverage(res.Coverage, ctxRes.Coverage)
+		out["status"], out["coverage"] = coverage.Status, coverage
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
@@ -300,12 +302,15 @@ func (s indexedLogs) trace(w http.ResponseWriter, r *http.Request, trace traceVi
 			Environment: env,
 		}
 		errResp, aggErr := m.esRunAgg(ctx, store, ef, nil)
-		cov := buildCoverage(errResp, nil)
+		var cov LogCoverage
 		if aggErr != nil {
 			cov = esFailureCoverage(aggErr)
-		} else if cov.Complete {
-			n := errResp.Hits.Total.Value
-			errorCount = &n
+		} else {
+			cov = buildCoverage(errResp, nil)
+			if cov.Complete {
+				n := errResp.Hits.Total.Value
+				errorCount = &n
+			}
 		}
 		page.Coverage = MergeLogCoverage(page.Coverage, cov)
 	}
