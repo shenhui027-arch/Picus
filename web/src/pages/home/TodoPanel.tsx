@@ -217,18 +217,18 @@ export function TodoPanel({ query, activeFollowup, scrollHeight, scrollAt, class
             )
           ) : (
             <div className="flex flex-1 flex-col">
-              <div className="flex flex-col pb-1.5">
+              <div className="flex grow flex-col pb-1.5">
                 {groups.map(group => {
                   const listed = group.rows.filter(row => !row.gone).length;
                   return (
-                    <section key={group.name} aria-label={t(`todo.sources.${group.name}`)} className="border-t border-panel-2 pt-1.5 first:border-t-0">
+                    <section key={group.name} aria-label={t(`todo.sources.${group.name}`)} className="flex grow flex-col border-t border-panel-2 pt-1.5 first:border-t-0">
                       <h3 className="flex items-center gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
                         <span className="font-medium">{t(`todo.sources.${group.name}`)}</span>
                         <span className="tabular-nums">{formatNumber(Math.max(group.total, listed))}</span>
                       </h3>
-                      <ul>
+                      <ul className="grid grow grid-cols-1 divide-y divide-panel-2">
                         {group.rows.map(({ item, key: id, gone }) => (
-                          <li key={id} className={cx(arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? event => { if (event.target === event.currentTarget) done(id); } : undefined}>
+                          <li key={id} className={cx('grid grid-cols-1', arrived(id) && 'ui-reveal', gone && 'ui-leave')} onAnimationEnd={gone ? event => { if (event.target === event.currentTarget) done(id); } : undefined}>
                             <Link to={target(item)}
                               state={group.name === 'incidents' ? { from: `/?incident=${item.id}` } : undefined}
                               data-quiet-focus

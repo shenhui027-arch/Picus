@@ -60,7 +60,11 @@ export function useDialects() {
   const items = details.map(d => d.data).filter((d): d is CatalogEntry<Dialect> => !!d?.effective);
   const pending = entries.isPending || details.some(d => d.isPending);
   const error = entries.error ?? details.find(d => d.error)?.error ?? null;
-  return { items, pending, error, refetch: () => void entries.refetch() };
+  const refetch = () => {
+    if (entries.error) void entries.refetch();
+    for (const detail of details) if (detail.error) void detail.refetch();
+  };
+  return { items, pending, error, refetch };
 }
 
 /** Whether the current source has a dialect's metrics, as last probed. */
@@ -78,6 +82,29 @@ export function detection(coverage: Coverage | undefined, dialect: Pick<Dialect,
   else if (obj?.status === 'failed' || (!obj && coverage?.error)) state = 'failed';
   else if (obj) state = 'absent';
   return { state, present, labels };
+}
+
+/** Direct links can target the full catalog. Only the ordered navigation rows can be picked automatically. */
+export function dialectNavigation(
+  { items, pending, error }: Pick<ReturnType<typeof useDialects>, 'items' | 'pending' | 'error'>,
+  coverage: { data?: Coverage; isPending: boolean },
+  selected: string,
+) {
+  const current = items.find(entry => entry.key === selected);
+  const groups = objectOrder.map(object => ({
+    object,
+    rows: items.flatMap(entry => {
+      const dialect = entry.effective;
+      return dialect?.object === object ? [{ entry, dialect, state: detection(coverage.data, dialect).state }] : [];
+    }).sort((a, b) => (a.dialect.priority ?? 0) - (b.dialect.priority ?? 0) || a.entry.key.localeCompare(b.entry.key)),
+  })).filter(group => group.rows.length > 0);
+
+  // Selecting writes the URL, so a partial result would pin whichever request happened to win.
+  const rows = groups.flatMap(group => group.rows);
+  const defaultKey = selected || pending || error || coverage.isPending
+    ? undefined
+    : (rows.find(row => row.state === 'detected') ?? rows[0])?.entry.key;
+  return { groups, current, defaultKey };
 }
 
 /** A metric's name as the source has it: the dialect's site prefix in front of the canonical name. */
