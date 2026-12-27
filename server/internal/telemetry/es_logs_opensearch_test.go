@@ -40,7 +40,7 @@ func TestESLogOpenSearch219ShardTies(t *testing.T) {
 				return
 			}
 			stamp, _ := req.Sort[0]["@timestamp"].(map[string]any)
-			if stamp["numeric_type"] != "date_nanos" || req.Sort[1]["_doc"] != stamp["order"] {
+			if _, hasFormat := stamp["format"]; hasFormat || stamp["numeric_type"] != "date_nanos" || req.Sort[1]["_doc"] != stamp["order"] {
 				http.Error(w, "unsupported OpenSearch 2.19 sort", http.StatusBadRequest)
 				return
 			}

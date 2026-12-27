@@ -104,6 +104,21 @@ type esShardsMeta struct {
 	} `json:"failures"`
 }
 
+// Skipped shards are already counted as successful by both engines.
+func (s *esShardsMeta) partial() bool {
+	return s != nil && (s.Failed > 0 || s.Successful != s.Total || len(s.Failures) > 0)
+}
+
+func (s *esShardsMeta) redactFailures(header string) {
+	if s == nil {
+		return
+	}
+	for i := range s.Failures {
+		reason := &s.Failures[i].Reason
+		reason.Reason = redactAuth(reason.Reason, header)
+	}
+}
+
 type esSearchHit struct {
 	Index       string            `json:"_index"`
 	ID          string            `json:"_id"`
@@ -115,9 +130,9 @@ type esSearchHit struct {
 }
 
 type esSearchResponse struct {
-	PitID    string       `json:"pit_id"`
-	TimedOut bool         `json:"timed_out"`
-	Shards   esShardsMeta `json:"_shards"`
+	PitID    string        `json:"pit_id"`
+	TimedOut bool          `json:"timed_out"`
+	Shards   *esShardsMeta `json:"_shards"`
 	Hits     struct {
 		Total struct {
 			Value    int64  `json:"value"`
@@ -343,6 +358,9 @@ func (m *Module) esRequestJSON(ctx context.Context, store config.Component, meth
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return resp.StatusCode, raw, fmt.Errorf("%w: status %d: %s", errESForbidden, resp.StatusCode, string(raw))
 	}
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout {
+		return resp.StatusCode, raw, context.DeadlineExceeded
+	}
 	if resp.StatusCode/100 != 2 {
 		return resp.StatusCode, raw, &statusError{status: resp.StatusCode, body: string(raw)}
 	}
@@ -356,10 +374,10 @@ func (m *Module) esRequestJSON(ctx context.Context, store config.Component, meth
 			if result.Hits.Hits == nil {
 				return resp.StatusCode, raw, &badResponseError{errors.New("missing hits.hits in log search response")}
 			}
-			for i := range result.Shards.Failures {
-				reason := &result.Shards.Failures[i].Reason
-				reason.Reason = redactAuth(reason.Reason, store.AuthHeader)
+			if result.Shards == nil {
+				return resp.StatusCode, raw, &badResponseError{errors.New("missing _shards in log search response")}
 			}
+			result.Shards.redactFailures(store.AuthHeader)
 		}
 	}
 	return resp.StatusCode, raw, nil
@@ -388,10 +406,10 @@ func isPITExpiredError(err error) bool {
 		strings.Contains(lower, "pit")
 }
 
-func buildCoverage(resp esSearchResponse, pitShards *esShardsMeta) LogCoverage {
+func buildCoverage(resp esSearchResponse, partialPIT *esShardsMeta) LogCoverage {
 	shards := resp.Shards
-	if pitShards != nil && pitShards.Failed > 0 && shards.Failed == 0 {
-		shards = *pitShards
+	if partialPIT != nil && !shards.partial() {
+		shards = partialPIT
 	}
 	cov := LogCoverage{
 		Status:           "complete",
@@ -415,7 +433,7 @@ func buildCoverage(resp esSearchResponse, pitShards *esShardsMeta) LogCoverage {
 	case resp.TimedOut:
 		cov.Status = "timeout"
 		cov.Complete = false
-	case shards.Failed > 0:
+	case partialPIT != nil || shards.partial():
 		cov.Status = "partial_shards_failed"
 		cov.Complete = false
 	}
@@ -526,17 +544,21 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 
 	coverage := buildCoverage(resp, pitShards)
 	nextCursor := ""
-	if hasMore && len(hits) > 0 && len(hits[len(hits)-1].Sort) > 0 {
-		// A partial PIT stays partial on every page. Carry counts, never raw shard errors.
-		if pitShards != nil && pitShards.Failed > 0 {
+	// Unlike a fixed partial PIT, an incomplete search can miss records before
+	// the cursor. Continuing from that boundary would silently skip them.
+	if hasMore && !resp.TimedOut && !resp.Shards.partial() {
+		last := hits[len(hits)-1]
+		if _, err := esSortTime(last); err != nil {
+			return esLogPage{}, err
+		}
+		// Keep the partial marker even if the only signal was a failure detail.
+		// Never put raw shard errors in a cursor.
+		if pitShards != nil {
 			pitShards.Failures = nil
-		} else {
-			pitShards = nil
 		}
 		if cursorToken == "" {
 			indexSet = indexIDs.fingerprint()
 		}
-		last := hits[len(hits)-1]
 		nextCursor = m.encodeESCursor(esCursorPayload{
 			esLogPosition: store.dialect.position(last, &resp.Hits.Hits[limit]),
 			SourceID:      store.kind,

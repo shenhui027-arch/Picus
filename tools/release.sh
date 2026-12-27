@@ -6,7 +6,7 @@ set -eu
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-usage() { echo "用法：tools/release.sh <版本号，如 0.1.0 或 0.1.0-rc.1> [--bundle] [--allow-dirty] [--force-rebuild]" >&2; exit 2; }
+usage() { echo "用法：tools/release.sh <目标版本或其预发布版本> [--bundle] [--allow-dirty] [--force-rebuild]，目标版本见 tools/release-version。" >&2; exit 2; }
 V=${1:-}
 [ -n "$V" ] || usage
 shift
@@ -23,8 +23,9 @@ for arg in "$@"; do
 done
 # A fixed version only: install.sh pins exactly this tag and upgrade compares it.
 case $V in *[!0-9a-zA-Z.-]*) usage ;; esac
-if ! printf '%s\n' "$V" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
-  echo "版本号 $V 无效。请使用 0.1.0 或 0.1.0-rc.1 这样的 SemVer 版本号。Docker 标签不支持 +build 元数据。" >&2
+if ! printf '%s\n' "$V" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' ||
+  { [ "${V%%-*}" != "$V" ] && printf '%s\n' "${V#*-}" | grep -Eq '(^|\.)0[0-9]+(\.|$)'; }; then
+  echo "版本号 $V 无效。请使用 tools/release-version 中的目标版本，或追加 -0.local.1、-rc.1 等 SemVer 预发布后缀。数字段不能带前导零。" >&2
   exit 2
 fi
 
@@ -35,6 +36,21 @@ if [ -n "$existing_tag" ]; then
   exit 1
 fi
 BUILD_COMMIT=$(git rev-parse HEAD)
+# A preview must sort below the release it validates. Never borrow the next
+# patch number to get a new Docker tag: the installed site could not upgrade.
+if [ -n "$ALLOW_DIRTY" ]; then
+  TARGET=$(cat tools/release-version)
+else
+  TARGET=$(git show "$BUILD_COMMIT:tools/release-version")
+fi
+if [ "${V%%-*}" != "$TARGET" ]; then
+  echo "当前源码的目标版本是 $TARGET。试构建请用 $TARGET-0.local.<序号>，候选版请用 $TARGET-rc.<序号>。" >&2
+  exit 2
+fi
+if [ "$V" = "$TARGET" ] && [ -n "$ALLOW_DIRTY" ]; then
+  echo "工作树试构建不能使用正式版本号 $TARGET，请使用预发布版本号。" >&2
+  exit 2
+fi
 COMMIT_TIME=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$BUILD_COMMIT")
 if [ -n "$ALLOW_DIRTY" ]; then
   # About shows the first 12 characters, so keep the local-build marker at the front.
@@ -179,6 +195,12 @@ if [ -z "$ALLOW_DIRTY" ]; then
   rm "$WORK/source.tar"
   cd "$WORK/source"
   if [ -z "${PICUS_EDGE_RECORD:-}" ]; then RECORD_INPUT=deploy/edge/release.json; fi
+fi
+# Keep each preview's checksums alongside its artifacts. The tracked record
+# belongs to the last release and must not dirty a subsequent candidate build.
+if [ "$V" != "$TARGET" ] && [ -z "${PICUS_EDGE_RECORD:-}" ]; then
+  RECORD=$DIST/$EDGE_NAME.release.json
+  if [ -f "$RECORD" ]; then RECORD_INPUT=$RECORD; fi
 fi
 
 # Scan and compile the same copy of the Edge inputs.
@@ -457,10 +479,8 @@ mv -f "$WORK/platform.json" "$PLATFORM_RECORD"
 echo "发布包：$PLATFORM_ARCHIVE"
 echo "Edge 发布目录：$EDGE_OUT"
 if [ -n "$NEW_EDGE" ]; then
-  if [ -z "$ALLOW_DIRTY" ] || [ -n "${PICUS_EDGE_RECORD:-}" ]; then
-    mv -f "$WORK/release.json" "$RECORD"
-    echo "已写入 Edge $EV 的发布记录：$RECORD"
-  fi
+  mv -f "$WORK/release.json" "$RECORD"
+  echo "已写入 Edge $EV 的发布记录：$RECORD"
 fi
 
 if [ -z "${PICUS_VERIFY_RUN:-}" ]; then

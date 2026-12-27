@@ -733,6 +733,7 @@
     "sourcesMenuTitle": "資料來源（{{count}}）",
     "truncated": "已截斷",
     "truncatedHint": "內容超出單塊展示上限，完整資料請看原物件",
+    "originalReplyExcerpt": "原回答摘錄",
     "defaultTitle": {
       "stats": "關鍵指標",
       "ranking": "排序與候選",

@@ -1,10 +1,10 @@
-import { ArrowRight, Columns2, Info, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Columns2, Info, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { A2uiReplyContext } from '../../../genui/context';
 import { isSafeCanvasSpec, VisualCanvasView } from '../../../genui/VisualCanvasView';
 import { Badge } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatMetricValue } from '../format';
+import { formatFrozenScalar, frozenWhatIf } from '../format';
 import type {
   CompareCardBlockData,
   CompareCardItem,
@@ -12,30 +12,11 @@ import type {
   TableBlockData,
   VisualCanvasBlockData,
   WhatIfBlockData,
-  WhatIfControlItem,
   WhatIfMetricItem,
 } from '../types';
 import { TableBlock } from './CoreBlocks';
 
 const DASH = '—';
-
-function formatScalarOrNull(display: unknown, value: unknown, unit?: string): string {
-  if (display !== null && display !== undefined && String(display).trim() !== '') {
-    return String(display);
-  }
-  if (value === null || value === undefined || value === '') {
-    return DASH;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? formatMetricValue(value, unit, DASH) : DASH;
-  }
-  const text = String(value).trim();
-  if (!text) return DASH;
-  if (unit && !text.endsWith(unit)) {
-    return unit === '%' ? `${text}%` : `${text} ${unit}`;
-  }
-  return text;
-}
 
 function deltaToneClass(tone?: string): string {
   switch (tone) {
@@ -106,12 +87,7 @@ export function hasCompareCardContent(data: CompareCardBlockData | undefined): b
 
 export function hasWhatIfContent(data: WhatIfBlockData | undefined): boolean {
   if (!data) return false;
-  const active = data.adjusted ?? data.baseline;
-  return Boolean(
-    (active?.controls && active.controls.length > 0) ||
-      (active?.metrics && active.metrics.length > 0) ||
-      (data.rows && data.rows.length > 0),
-  );
+  return Boolean(frozenWhatIf(data).count || (data.columns?.length && data.rows?.length));
 }
 
 export function FrozenVisualCanvasBlock({
@@ -272,8 +248,8 @@ export function FrozenCompareCardBlock({ block }: { block: ResolvedBlock }) {
           </thead>
           <tbody className="divide-y divide-line">
             {items.map((item, idx) => {
-              const leftText = formatScalarOrNull(item.left_display, item.left, item.unit);
-              const rightText = formatScalarOrNull(item.right_display, item.right, item.unit);
+              const leftText = formatFrozenScalar(item.left_display, item.left, item.unit);
+              const rightText = formatFrozenScalar(item.right_display, item.right, item.unit);
               const deltaText =
                 item.delta !== null && item.delta !== undefined && String(item.delta).trim() !== ''
                   ? String(item.delta)
@@ -326,18 +302,9 @@ export function FrozenCompareCardBlock({ block }: { block: ResolvedBlock }) {
 export function FrozenWhatIfBlock({ block }: { block: ResolvedBlock }) {
   const { t } = useTranslation('reports');
   const data = (block.data ?? {}) as WhatIfBlockData;
-  const isUserAdjusted = data.assumption_source === 'user_adjusted';
-  const activeScenario = isUserAdjusted ? (data.adjusted ?? data.baseline) : (data.baseline ?? data.adjusted);
-  const controls: WhatIfControlItem[] = activeScenario?.controls ?? [];
-  const metrics: WhatIfMetricItem[] = activeScenario?.metrics ?? [];
-
-  const provenanceLabel = isUserAdjusted
-    ? t('frozenGenui.whatIf.userAdjustedBadge')
-    : t('frozenGenui.whatIf.originalReplyBadge');
-  const provenanceDetail =
-    data.assumption_note && data.assumption_note.trim() !== provenanceLabel.trim()
-      ? data.assumption_note.trim()
-      : '';
+  const { isUserAdjusted, controls, metrics, badgeKey, detail } = frozenWhatIf(data);
+  const provenanceLabel = t(badgeKey);
+  const provenanceDetail = detail === provenanceLabel ? '' : detail;
 
   if (controls.length === 0 && metrics.length === 0) {
     if (data.columns?.length && data.rows?.length) {
@@ -395,8 +362,8 @@ export function FrozenWhatIfBlock({ block }: { block: ResolvedBlock }) {
               </thead>
               <tbody className="divide-y divide-line">
                 {controls.map((ctrl, idx) => {
-                  const valText = formatScalarOrNull(ctrl.display, ctrl.value, ctrl.unit);
-                  const baseText = formatScalarOrNull(ctrl.baseline_display, ctrl.baseline_value, ctrl.unit);
+                  const valText = formatFrozenScalar(ctrl.display, ctrl.value, ctrl.unit);
+                  const baseText = formatFrozenScalar(ctrl.baseline_display, ctrl.baseline_value, ctrl.unit);
                   const changed = Boolean(isUserAdjusted && ctrl.changed);
                   return (
                     <tr
@@ -416,16 +383,8 @@ export function FrozenWhatIfBlock({ block }: { block: ResolvedBlock }) {
                           {baseText}
                         </td>
                       )}
-                      <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums lining-nums text-fg">
-                        {changed && baseText !== DASH ? (
-                          <span className="inline-flex items-center justify-end gap-1.5">
-                            <span className="font-normal text-dim line-through">{baseText}</span>
-                            <ArrowRight size={11} aria-hidden className="shrink-0 text-warn" />
-                            <span className="text-warn">{valText}</span>
-                          </span>
-                        ) : (
-                          valText
-                        )}
+                      <td className={cx('px-3 py-2 text-right font-mono font-semibold tabular-nums lining-nums', changed ? 'text-warn' : 'text-fg')}>
+                        {valText}
                       </td>
                     </tr>
                   );
@@ -441,13 +400,13 @@ export function FrozenWhatIfBlock({ block }: { block: ResolvedBlock }) {
           <div className="text-[11px] font-semibold uppercase tracking-wide text-dim">
             {t('frozenGenui.whatIf.outputsTitle')}
           </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className={cx('grid grid-cols-1 gap-2.5', metrics.length > 1 && 'sm:grid-cols-2', metrics.length > 2 && 'lg:grid-cols-3')}>
             {metrics.map((metric, idx) => {
               const tone = whatIfMetricTone(metric);
-              const valText = formatScalarOrNull(metric.display, metric.value, metric.unit);
+              const valText = formatFrozenScalar(metric.display, metric.value, metric.unit);
               const baseText =
                 isUserAdjusted && (metric.baseline_display !== undefined || metric.baseline_value !== undefined)
-                  ? formatScalarOrNull(metric.baseline_display, metric.baseline_value, metric.unit)
+                  ? formatFrozenScalar(metric.baseline_display, metric.baseline_value, metric.unit)
                   : null;
               const diffFromBase = Boolean(baseText && baseText !== valText);
               return (

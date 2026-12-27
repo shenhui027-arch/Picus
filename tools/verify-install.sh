@@ -29,8 +29,9 @@ export MSYS_NO_PATHCONV=1
 VERIFY_WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-verify-install.XXXXXXXX")
 SUFFIX=${VERIFY_WORK##*.}
 ID=picus-verify-install-${SUFFIX,,}
-VERSION=0.0.1-verify-${SUFFIX,,}
-NEXT=0.0.2-verify-${SUFFIX,,}
+TARGET=$(cat tools/release-version)
+VERSION=$TARGET-0.verify-${SUFFIX,,}.1
+NEXT=$TARGET-0.verify-${SUFFIX,,}.2
 RUN_FILTER=label=picus.verify.run=$ID
 LABELS=(--label picus.verify=install --label "picus.verify.run=$ID")
 PHASE_A=picus.verify.phase=a

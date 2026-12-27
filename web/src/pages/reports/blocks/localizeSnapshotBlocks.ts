@@ -51,6 +51,14 @@ const legacySlotLabelKeys: Record<string, string> = {
 };
 const rollupSuffix = /-metrics-\d+$/;
 
+// Before excerpts had a title key, appendExcerpts paired each generated block
+// (possibly suffixed on a template key collision) with its sole message ref.
+function legacyExcerptTitle(block: ResolvedBlock) {
+  if (block.type !== 'text' || block.title || block.refs?.length !== 1) return;
+  const id = /^excerpt-(\d+)(?:-\d+)?$/.exec(block.key)?.[1];
+  if (id && block.refs[0] === `conversation_message:${id}`) return 'blocks.originalReplyExcerpt';
+}
+
 /**
  * Localizes block titles, metric rollup labels, chart series labels, and legacy evidence rows.
  * Used by the page, version diff and document exports before layout-specific formatting.
@@ -75,7 +83,7 @@ export function localizeSnapshotBlocks(
   const localized = raw.map(block => {
     const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
     const rollup = block.type === 'stats' && rollupSuffix.test(block.key);
-    const titleKey = block.title_key || legacyKey;
+    const titleKey = block.title_key || legacyKey || legacyExcerptTitle(block);
     const title = titleKey
       ? resolveLabel(titleKey, block.title, block.title_params)
       : rollup && block.title

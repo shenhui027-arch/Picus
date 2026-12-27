@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,13 +153,15 @@ type esContextResult struct {
 }
 
 // Use the indexed timestamp, since _source may preserve precision the index discarded.
-func esContextTime(hit esSearchHit) (int64, error) {
-	if len(hit.Sort) == 2 && string(hit.Sort[1]) != "null" {
-		if _, ns, ok := parseRawTimestamp(hit.Sort[0]); ok {
+func esSortTime(hit esSearchHit) (int64, error) {
+	if len(hit.Sort) == 2 {
+		_, ns, ok := parseRawTimestamp(hit.Sort[0])
+		_, err := strconv.ParseUint(string(hit.Sort[1]), 10, 63)
+		if ok && err == nil {
 			return ns, nil
 		}
 	}
-	return 0, &badResponseError{errors.New("invalid log context sort values")}
+	return 0, &badResponseError{errors.New("invalid log sort values")}
 }
 
 // fetchESContext fetches bounded surrounding log lines (same service/host/environment) around an
@@ -195,6 +198,10 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	}
 	activePIT := pitID
 	defer func() { m.closePIT(store, activePIT) }()
+	// One PIT covers the anchor and both sides. Report its failures only once.
+	if pitShards != nil {
+		result.Coverage = buildCoverage(esSearchResponse{Shards: pitShards}, nil)
+	}
 
 	var indexIDs esIndexIDs
 	if anchor.RecordRef.Revision != "" {
@@ -211,7 +218,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		if err != nil {
 			return nil, err
 		}
-		result.Coverage = MergeLogCoverage(result.Coverage, buildCoverage(resp, pitShards))
+		result.Coverage = MergeLogCoverage(result.Coverage, buildCoverage(resp, nil))
 		return resp.Hits.Hits, nil
 	}
 
@@ -243,7 +250,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		}
 	}
 	position := store.dialect.position(hits[0], nil)
-	indexedNS, err := esContextTime(hits[0])
+	indexedNS, err := esSortTime(hits[0])
 	if err != nil {
 		return esContextResult{}, err
 	}
@@ -259,7 +266,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 			return err
 		}
 		for i, h := range hits {
-			ns, err := esContextTime(h)
+			ns, err := esSortTime(h)
 			if err != nil {
 				return err
 			}

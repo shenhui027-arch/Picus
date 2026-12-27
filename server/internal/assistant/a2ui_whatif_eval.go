@@ -397,7 +397,8 @@ func frozenWhatIfBlock(stepID int64, c map[string]any, override map[string]float
 	if adjusted != nil {
 		out["adjusted"] = adjusted
 	}
-	return out, len(tableRows)
+	// The compatibility table also carries a provenance note, not a scenario input or result.
+	return out, len(controls) + len(metrics)
 }
 
 func whatIfTable(c map[string]any) ([]string, [][]any) {

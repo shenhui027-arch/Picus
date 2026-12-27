@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { api } from '../../../lib/api';
 import { catalogKeys, tryCatalog, useCatalogEntries, type CatalogEntry } from '../../../lib/catalog';
 import type { Coverage, MetricObject, PanelUnit } from '../metricsApi';
@@ -59,12 +59,13 @@ export function useDialects() {
   });
   const items = details.map(d => d.data).filter((d): d is CatalogEntry<Dialect> => !!d?.effective);
   const pending = entries.isPending || details.some(d => d.isPending);
+  const refreshing = entries.fetchStatus !== 'idle' || details.some(d => d.fetchStatus !== 'idle');
   const error = entries.error ?? details.find(d => d.error)?.error ?? null;
   const refetch = () => {
     if (entries.error) void entries.refetch();
     for (const detail of details) if (detail.error) void detail.refetch();
   };
-  return { items, pending, error, refetch };
+  return { items, pending, refreshing, error, refetch };
 }
 
 /** Whether the current source has a dialect's metrics, as last probed. */
@@ -78,16 +79,16 @@ export function detection(coverage: Coverage | undefined, dialect: Pick<Dialect,
   const inUse = (obj?.schema ?? '').split('+').includes(dialect.dialect);
   const labels = obj?.labels_by_schema?.[dialect.dialect] ?? (inUse ? obj?.labels ?? {} : {});
   let state: Detection = 'unknown';
-  if (present.size > 0) state = 'detected';
-  else if (obj?.status === 'failed' || (!obj && coverage?.error)) state = 'failed';
+  if (obj?.status === 'failed' || (!obj && (coverage?.error || coverage?.error_code))) state = 'failed';
+  else if (present.size > 0) state = 'detected';
   else if (obj) state = 'absent';
   return { state, present, labels };
 }
 
 /** Direct links can target the full catalog. Only the ordered navigation rows can be picked automatically. */
 export function dialectNavigation(
-  { items, pending, error }: Pick<ReturnType<typeof useDialects>, 'items' | 'pending' | 'error'>,
-  coverage: { data?: Coverage; isPending: boolean },
+  { items, pending, refreshing, error }: Omit<ReturnType<typeof useDialects>, 'refetch'>,
+  coverage: Pick<UseQueryResult<Coverage>, 'data' | 'status' | 'fetchStatus' | 'isStale'>,
   selected: string,
 ) {
   const current = items.find(entry => entry.key === selected);
@@ -99,11 +100,13 @@ export function dialectNavigation(
     }).sort((a, b) => (a.dialect.priority ?? 0) - (b.dialect.priority ?? 0) || a.entry.key.localeCompare(b.entry.key)),
   })).filter(group => group.rows.length > 0);
 
-  // Selecting writes the URL, so a partial result would pin whichever request happened to win.
+  // Cached rows are useful for browsing while requests settle. Only a successful,
+  // current probe can choose a URL. Fall back to the first row on confirmed absence.
   const rows = groups.flatMap(group => group.rows);
-  const defaultKey = selected || pending || error || coverage.isPending
-    ? undefined
-    : (rows.find(row => row.state === 'detected') ?? rows[0])?.entry.key;
+  const ready = !selected && !pending && !refreshing && !error && coverage.status === 'success'
+    && coverage.fetchStatus === 'idle' && !coverage.isStale && !coverage.data?.error && !coverage.data?.error_code;
+  const candidate = rows.find(row => row.state === 'detected') ?? (rows.every(row => row.state === 'absent') ? rows[0] : undefined);
+  const defaultKey = ready ? candidate?.entry.key : undefined;
   return { groups, current, defaultKey };
 }
 

@@ -13,6 +13,7 @@ type esLogDialect struct {
 	pitPath      string
 	closePITBody func(id string) any
 	docField     string
+	dateFormat   string
 	filterAnchor func(body map[string]any, identity []any)
 	searchPage   func(fetch esFetchHits, order string, limit int, pos esLogPosition) (esSearchResponse, error)
 	// A context anchor has no lookahead hit, so its position must work in both directions.
@@ -47,6 +48,11 @@ func (m *Module) openPIT(ctx context.Context, store esStoreResolved, indices []s
 	if pitID == "" {
 		return "", nil, &badResponseError{errors.New("cluster did not return a point-in-time id")}
 	}
+	// Only incomplete snapshots need a coverage marker on subsequent pages.
+	if !resp.Shards.partial() {
+		return pitID, nil, nil
+	}
+	resp.Shards.redactFailures(store.component.AuthHeader)
 	return pitID, resp.Shards, nil
 }
 
@@ -66,13 +72,17 @@ type esHitOptions struct {
 }
 
 func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, opts esHitOptions) (esSearchResponse, error) {
+	stamp := map[string]string{"order": order, "numeric_type": "date_nanos"}
+	if format := store.dialect.dateFormat; format != "" {
+		stamp["format"] = format
+	}
 	body := map[string]any{
 		"query":               query,
 		"track_total_hits":    opts.trackTotal,
 		"seq_no_primary_term": true,
 		"fields":              esFieldsToFetch(store.cfg, nil),
 		"sort": []any{
-			map[string]any{store.cfg.EffectiveFields().Timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
+			map[string]any{store.cfg.EffectiveFields().Timestamp: stamp},
 			map[string]any{store.dialect.docField: order},
 		},
 	}

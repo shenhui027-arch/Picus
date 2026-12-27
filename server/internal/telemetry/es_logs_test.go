@@ -321,12 +321,18 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Determine sort order (desc default, asc if requested).
-	asc := false
+	// Elasticsearch returns a formatted timestamp when asked. OpenSearch 2.19
+	// returns an integer and rejects the Elasticsearch sort format option.
+	asc, formatted := false, false
 	if len(req.Sort) > 0 {
 		for _, v := range req.Sort[0] {
-			if m, ok := v.(map[string]any); ok && m["order"] == "asc" {
-				asc = true
+			if m, ok := v.(map[string]any); ok {
+				asc = m["order"] == "asc"
+				formatted = m["format"] == "strict_date_optional_time_nanos"
+				if formatted != (c.engine == "elasticsearch") || m["numeric_type"] != "date_nanos" {
+					http.Error(w, "wrong date sort for engine", http.StatusBadRequest)
+					return
+				}
 			}
 		}
 	}
@@ -340,9 +346,18 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 
 	// search_after changes the page, not the hit count for the query.
 	total := int64(len(matched))
-	// Apply search_after with exact 64-bit integer nanosecond + shard_doc comparison!
 	if len(req.SearchAfter) >= 2 {
-		afterTS, _ := strconv.ParseInt(strings.TrimSpace(string(req.SearchAfter[0])), 10, 64)
+		var afterTS int64
+		if formatted {
+			var stamp time.Time
+			if err := json.Unmarshal(req.SearchAfter[0], &stamp); err != nil {
+				http.Error(w, "invalid date cursor", http.StatusBadRequest)
+				return
+			}
+			afterTS = stamp.UnixNano()
+		} else {
+			afterTS, _ = strconv.ParseInt(string(req.SearchAfter[0]), 10, 64)
+		}
 		afterSD, _ := strconv.ParseInt(strings.TrimSpace(string(req.SearchAfter[1])), 10, 64)
 		filtered := matched[:0]
 		for _, d := range matched {
@@ -374,11 +389,15 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 				fields[path] = []any{d.RawTS}
 			}
 		}
+		var stamp any = d.TSNs
+		if formatted {
+			stamp = time.Unix(0, d.TSNs).UTC()
+		}
 		hit := map[string]any{
 			"_index": d.Index,
 			"_id":    d.ID,
 			"fields": fields,
-			"sort":   []int64{d.TSNs, d.ShardDoc},
+			"sort":   []any{stamp, d.ShardDoc},
 		}
 		if req.Source == nil || *req.Source {
 			hit["_source"] = d.Source
@@ -703,6 +722,26 @@ func TestESLogCursorBindsSnapshotAndSource(t *testing.T) {
 	if second["status"] != "partial_shards_failed" || second["total"] != float64(1) || second["next_cursor"] != "" {
 		t.Fatalf("next page: %v", second)
 	}
+
+	// A provider can include failure details even when its counters look complete.
+	// Discarding the details from the cursor must not upgrade coverage to complete.
+	var detailOnly esShardsMeta
+	if err := json.Unmarshal([]byte(`{"total":1,"successful":1,"failures":[{"reason":{"reason":"provider detail"}}]}`), &detailOnly); err != nil {
+		t.Fatal(err)
+	}
+	cluster.mu.Lock()
+	cluster.openShards = detailOnly
+	cluster.mu.Unlock()
+	page := decode(t, call(m.logSearch, target))
+	token, _ := page["next_cursor"].(string)
+	cur, err := m.decodeESCursor(token)
+	if err != nil || cur.PITShards == nil || len(cur.PITShards.Failures) != 0 {
+		t.Fatalf("expected a partial marker without shard details: %v", err)
+	}
+	last := decode(t, call(m.logSearch, target+"&cursor="+url.QueryEscape(token)))
+	if page["status"] != "partial_shards_failed" || last["status"] != page["status"] {
+		t.Fatalf("coverage changed from %v to %v", page["status"], last["status"])
+	}
 }
 
 func TestESLogCursorRecoversRevisionAfterSettingsFailure(t *testing.T) {
@@ -759,57 +798,43 @@ func TestESLogMixedDateAndDateNanosPagination(t *testing.T) {
 		makeDoc("logs-prod-nanos", "tie-a", 14, base.Add(2*time.Nanosecond), false, "pay-api", "warn", "prod", "h1", "", "plus 2ns tie a"),
 		makeDoc("logs-prod-date", "ms-next", 15, base.Add(1*time.Millisecond), true, "pay-api", "info", "prod", "h1", "", "next ms"),
 	}
-	cluster := newFakeESCluster("elasticsearch", "8.19.0", docs)
-	defer cluster.Close()
-
-	m := newESTestModule(config.Component{
-		Name: "Elasticsearch", URL: cluster.URL, Label: "es-prod",
-		LogSource: &config.LogSourceConfig{Engine: "elasticsearch", Environment: "prod", Indices: []string{"logs-prod-*"}},
-	})
-
-	seen := map[string]bool{}
-	var order []string
-	cursor := ""
-	for page := 0; page < 10; page++ {
-		target := "/?source=elasticsearch&service=pay-api&limit=2" + rangeQuery
-		if cursor != "" {
-			target += "&cursor=" + url.QueryEscape(cursor)
+	// The fixture is in ascending timestamp, then document position order.
+	for _, tc := range []struct{ name, version string }{
+		{"Elasticsearch", "7.17.28"}, {"Elasticsearch", "8.19.0"}, {"OpenSearch", "2.19.0"},
+	} {
+		for _, order := range []string{"asc", "desc"} {
+			t.Run(tc.name+"-"+tc.version+"/"+order, func(t *testing.T) {
+				engine := strings.ToLower(tc.name)
+				cluster := newFakeESCluster(engine, tc.version, docs)
+				defer cluster.Close()
+				m := newESTestModule(config.Component{
+					Name: tc.name, URL: cluster.URL,
+					LogSource: &config.LogSourceConfig{Engine: engine, Environment: "prod", Indices: []string{"logs-prod-*"}},
+				})
+				want := slices.Clone(docs)
+				if order == "desc" {
+					slices.Reverse(want)
+				}
+				cursor := ""
+				for i, doc := range want {
+					target := "/?source=" + engine + "&service=pay-api&limit=1&order=" + order + rangeQuery + "&cursor=" + url.QueryEscape(cursor)
+					body := decode(t, call(m.logSearch, target))
+					rows, _ := body["items"].([]any)
+					cursor, _ = body["next_cursor"].(string)
+					if body["status"] != "complete" || len(rows) != 1 || (cursor == "") != (i == len(want)-1) {
+						t.Fatalf("page %d: %v", i, body)
+					}
+					row := rows[0].(map[string]any)
+					ref := row["record_ref"].(map[string]any)
+					if ref["source"] != engine || ref["index"] != doc.Index || ref["doc_id"] != doc.ID || row["ns"] != strconv.FormatInt(doc.TSNs, 10) {
+						t.Fatalf("page %d: got %v, want %s/%s at %d", i, row, doc.Index, doc.ID, doc.TSNs)
+					}
+					if i == 0 {
+						cluster.addDoc(makeDoc("logs-prod-nanos", "late-arrival", 99, base.Add(500*time.Microsecond), false, "pay-api", "error", "prod", "h1", "", "late record"))
+					}
+				}
+			})
 		}
-		body := decode(t, call(m.logSearch, target))
-		// Inject a late-arriving record right after page 1 — PIT snapshot must isolate pagination!
-		if page == 0 {
-			cluster.addDoc(makeDoc("logs-prod-nanos", "late-arrival", 99, base.Add(500*time.Microsecond), false, "pay-api", "error", "prod", "h1", "", "late record"))
-		}
-		for _, raw := range body["items"].([]any) {
-			item := raw.(map[string]any)
-			ref := item["record_ref"].(map[string]any)
-			key := ref["index"].(string) + "/" + ref["doc_id"].(string)
-			if seen[key] {
-				t.Fatalf("duplicate row across pages: %s", key)
-			}
-			seen[key] = true
-			order = append(order, key+":"+item["ns"].(string))
-		}
-		cursor = body["next_cursor"].(string)
-		if cursor == "" {
-			break
-		}
-	}
-
-	if len(seen) != len(docs) {
-		t.Fatalf("got %d rows (%v), want %d (late arrival leaked or rows skipped)", len(seen), order, len(docs))
-	}
-	if seen["logs-prod-nanos/late-arrival"] {
-		t.Fatal("late-arriving record leaked into active PIT pagination")
-	}
-	// Verify exact 1ns ordering preserved: tie-a (2ns, sd 14) -> ns-2 (2ns, sd 13) -> ns-1 (1ns, sd 12) -> shared-id nanos (0ns, sd 11) -> shared-id date (0ns, sd 10).
-	if !strings.HasPrefix(order[0], "logs-prod-date/ms-next:") ||
-		!strings.HasPrefix(order[1], "logs-prod-nanos/tie-a:") ||
-		!strings.HasPrefix(order[2], "logs-prod-nanos/ns-2:") ||
-		!strings.HasPrefix(order[3], "logs-prod-nanos/ns-1:") ||
-		!strings.HasPrefix(order[4], "logs-prod-nanos/shared-id:") ||
-		!strings.HasPrefix(order[5], "logs-prod-date/shared-id:") {
-		t.Fatalf("unexpected sub-millisecond order: %v", order)
 	}
 }
 
@@ -1322,7 +1347,17 @@ func TestESLogExplicitCoverageAndErrors(t *testing.T) {
 		t.Fatalf("forbidden response = %d %v", forbidRec.Code, forbidBody)
 	}
 
-	// 5. Context deadline timeout.
+	// 5. Upstream request and gateway timeouts, then a local deadline.
+	for _, code := range []int{http.StatusRequestTimeout, http.StatusGatewayTimeout} {
+		cluster.mu.Lock()
+		cluster.forceStatus = code
+		cluster.mu.Unlock()
+		rec := call(m.logSearch, "/?source=elasticsearch&service=order-api"+rangeQuery)
+		body := decode(t, rec)
+		if rec.Code != http.StatusGatewayTimeout || body["status"] != "timeout" || body["coverage"].(map[string]any)["timed_out"] != true {
+			t.Errorf("timeout from HTTP %d = %d %v", code, rec.Code, body)
+		}
+	}
 	cluster.mu.Lock()
 	cluster.forceStatus = 0
 	cluster.forceDelay = 300 * time.Millisecond
@@ -1332,6 +1367,66 @@ func TestESLogExplicitCoverageAndErrors(t *testing.T) {
 	toBody := decode(t, toRec)
 	if toRec.Code != http.StatusGatewayTimeout || toBody["status"] != "timeout" || toBody["coverage"].(map[string]any)["timed_out"] != true {
 		t.Fatalf("timeout response = %d %v", toRec.Code, toBody)
+	}
+}
+
+func TestESLogIncompleteSearchCannotAdvanceSnapshot(t *testing.T) {
+	const rows = `"hits":{"hits":[{"_index":"logs-1","_id":"a","sort":[1790001000123000001,1]},{"_index":"logs-1","_id":"b","sort":[1790001000123000002,2]}]}`
+	for _, tc := range []struct {
+		name, response, status string
+	}{
+		{"shard failure", `{"_shards":{"total":2,"successful":1,"failed":1},` + rows + `}`, "partial_shards_failed"},
+		{"timeout", `{"timed_out":true,"_shards":{"total":1,"successful":1},` + rows + `}`, "timeout"},
+		{"unaccounted shard", `{"_shards":{"total":2,"successful":1,"failed":0},"hits":{"hits":[]}}`, "partial_shards_failed"},
+		{"missing coverage", `{"hits":{"hits":[]}}`, "unreachable"},
+		{"missing sort", `{"_shards":{"total":2,"successful":2},"hits":{"hits":[{"_index":"logs-1","_id":"a"},{"_index":"logs-1","_id":"b"}]}}`, "unreachable"},
+		{"invalid tie breaker", `{"_shards":{"total":2,"successful":2},` + strings.Replace(rows, ",1]", `,"bad"]`, 1) + `}`, "unreachable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var closed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /logs-*/_pit":
+					_, _ = io.WriteString(w, `{"id":"snapshot"}`)
+				case "POST /_search":
+					_, _ = io.WriteString(w, tc.response)
+				case "DELETE /_pit":
+					closed.Store(true)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			m := newESTestModule(config.Component{Name: "Elasticsearch", URL: server.URL, LogSource: &config.LogSourceConfig{Indices: []string{"logs-*"}}})
+			page := decode(t, call(m.logSearch, "/?source=elasticsearch&limit=1"+rangeQuery))
+			cursor, _ := page["next_cursor"].(string)
+			if page["status"] != tc.status || page["coverage"].(map[string]any)["complete"] != false || cursor != "" || !closed.Load() {
+				t.Fatalf("status=%v coverage=%v cursor present=%t closed=%t", page["status"], page["coverage"], cursor != "", closed.Load())
+			}
+		})
+	}
+}
+
+func TestESLogInlineContextCarriesPartialCoverage(t *testing.T) {
+	cluster := newFakeESCluster("opensearch", "2.19.0", []fakeESDoc{
+		makeDoc("logs-1", "a", 1, fixedNow.Add(-time.Minute), false, "api", "info", "", "", "", "anchor"),
+	})
+	defer cluster.Close()
+	const partial = `{"total":2,"successful":1,"failed":1,"failures":[{"reason":{"reason":"backend: Bearer synthetic-token"}}]}`
+	if err := json.Unmarshal([]byte(partial), &cluster.openShards); err != nil {
+		t.Fatal(err)
+	}
+	m := newESTestModule(config.Component{
+		Name: "OpenSearch", URL: cluster.URL, AuthHeader: "Bearer synthetic-token",
+		LogSource: &config.LogSourceConfig{Indices: []string{"logs-*"}},
+	})
+	record := decode(t, call(m.logRecord, "/?source=opensearch&index=logs-1&doc_id=a&context=1"))
+	coverage := record["coverage"].(map[string]any)
+	if record["available"] != true || record["status"] != "partial_shards_failed" || coverage["complete"] != false || coverage["shards_failed"] != float64(1) {
+		t.Fatalf("record must not hide incomplete neighbors: %v", record)
+	}
+	if problems, _ := coverage["shard_errors"].([]any); len(problems) != 1 || strings.Contains(fmt.Sprint(record), "synthetic-token") {
+		t.Fatal("PIT failure must be reported once with redacted details")
 	}
 }
 

@@ -1,4 +1,4 @@
-import { formatMetricValue } from './format';
+import { formatFrozenScalar, frozenWhatIf } from './format';
 import type { createReportTranslator, ReportTable } from './reportDoc';
 import type {
   CompareCardBlockData,
@@ -31,13 +31,6 @@ export type FallbackTableFormatter = (
   t: ReturnType<typeof createReportTranslator>,
   tz: string,
 ) => WordTableResult | null;
-
-function formatCompareCell(display: unknown, value: unknown, unit?: string): string {
-  if (display !== null && display !== undefined && String(display).trim() !== '') return String(display);
-  if (value === null || value === undefined || value === '') return '—';
-  if (typeof value === 'number') return formatMetricValue(value, unit, '—');
-  return String(value);
-}
 
 export function formatFrozenGenuiTableForWord(
   tbl: ReportTable,
@@ -82,8 +75,8 @@ export function formatFrozenGenuiTableForWord(
         ...(hasDelta ? [tr('blocks.delta')] : []),
       ];
       const rows: StyledTableCellInput[][] = items.map(it => {
-        const left = formatCompareCell(it.left_display, it.left, it.unit);
-        const right = formatCompareCell(it.right_display, it.right, it.unit);
+        const left = formatFrozenScalar(it.left_display, it.left, it.unit);
+        const right = formatFrozenScalar(it.right_display, it.right, it.unit);
         const row: StyledTableCellInput[] = [
           { text: it.label },
           { text: left, color: left === '—' ? INK_50 : INK_70 },
@@ -115,11 +108,10 @@ export function formatFrozenGenuiTableForWord(
 
   if (block.type === 'what_if') {
     const wi = (block.data ?? {}) as WhatIfBlockData;
-    const isAdjusted = wi.assumption_source === 'user_adjusted';
-    const note =
-      wi.assumption_note ||
-      tr(isAdjusted ? 'frozenGenui.whatIf.userAdjustedBadge' : 'frozenGenui.whatIf.originalReplyBadge');
-    if (wi.columns?.length && wi.rows?.length) {
+    const { isUserAdjusted, controls, metrics, badgeKey, detail } = frozenWhatIf(wi);
+    const label = tr(badgeKey);
+    const note = detail && detail !== label ? `${label} · ${detail}` : label;
+    if (!controls.length && !metrics.length && wi.columns?.length && wi.rows?.length) {
       const parsed = formatTable(
         { ...tbl, block: { ...block, type: 'table', data: { columns: wi.columns, rows: wi.rows, total: wi.total } } },
         t,
@@ -129,23 +121,19 @@ export function formatFrozenGenuiTableForWord(
         return { ...parsed, note: [note, parsed.note].filter(Boolean).join(' · ') };
       }
     }
-    const active = isAdjusted ? (wi.adjusted ?? wi.baseline) : (wi.baseline ?? wi.adjusted);
     const rows: StyledTableCellInput[][] = [];
-    for (const ctrl of active?.controls ?? []) {
-      const val =
-        ctrl.display ??
-        (ctrl.value === null || ctrl.value === undefined ? '—' : formatMetricValue(ctrl.value, ctrl.unit, '—'));
-      const detail = isAdjusted && ctrl.changed && ctrl.baseline_display ? `${ctrl.baseline_display} → ${val}` : val;
+    for (const ctrl of controls) {
+      const val = formatFrozenScalar(ctrl.display, ctrl.value, ctrl.unit);
+      const baseline = formatFrozenScalar(ctrl.baseline_display, ctrl.baseline_value, ctrl.unit);
+      const changed = isUserAdjusted && ctrl.changed;
       rows.push([
         { text: tr('frozenGenui.whatIf.parameterCol'), color: INK_70 },
         { text: ctrl.label || ctrl.key },
-        { text: detail, bold: Boolean(ctrl.changed), color: ctrl.changed ? WARN : INK_100 },
+        { text: changed && baseline !== '—' ? `${baseline} → ${val}` : val, bold: changed, color: changed ? WARN : INK_100 },
       ]);
     }
-    for (const m of active?.metrics ?? []) {
-      const val =
-        m.display ??
-        (m.value === null || m.value === undefined ? '—' : formatMetricValue(m.value, m.unit, '—'));
+    for (const m of metrics) {
+      const val = formatFrozenScalar(m.display, m.value, m.unit);
       rows.push([
         { text: tr('frozenGenui.whatIf.outputsTitle'), color: INK_70 },
         { text: m.label },

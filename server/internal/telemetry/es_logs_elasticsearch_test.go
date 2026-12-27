@@ -28,18 +28,23 @@ func TestESLogElasticsearchRotatedPIT(t *testing.T) {
 				http.Error(w, "expected Elasticsearch PIT sort", http.StatusBadRequest)
 				return
 			}
+			stamp, _ := req.Sort[0]["@timestamp"].(map[string]any)
+			if stamp["numeric_type"] != "date_nanos" || stamp["format"] != "strict_date_optional_time_nanos" {
+				http.Error(w, "expected a single date/date_nanos format", http.StatusBadRequest)
+				return
+			}
 			if req.PIT["id"] == "opened" && len(req.After) == 0 {
-				_, _ = io.WriteString(w, `{"pit_id":"page-one","hits":{"hits":[
-					{"_index":"logs-1","_id":"a","sort":[1790001000123000001,4294967297]},
-					{"_index":"logs-1","_id":"b","sort":[1790001000123000001,4294967298]}
+				_, _ = io.WriteString(w, `{"pit_id":"page-one","_shards":{"total":1,"successful":1},"hits":{"hits":[
+					{"_index":"logs-1","_id":"a","sort":["2026-09-21T14:30:00.123000000Z",4294967297]},
+					{"_index":"logs-1","_id":"b","sort":["2026-09-21T14:30:00.123000001Z",4294967298]}
 				]}}`)
 				return
 			}
-			if req.PIT["id"] != "page-one" || len(req.After) != 2 || string(req.After[0]) != "1790001000123000001" || string(req.After[1]) != "4294967297" {
+			if req.PIT["id"] != "page-one" || len(req.After) != 2 || string(req.After[0]) != `"2026-09-21T14:30:00.123000000Z"` || string(req.After[1]) != "4294967297" {
 				http.Error(w, "wrong PIT or search_after", http.StatusBadRequest)
 				return
 			}
-			_, _ = io.WriteString(w, `{"pit_id":"page-two","hits":{"hits":[{"_index":"logs-1","_id":"b","sort":[1790001000123000001,4294967298]}]}}`)
+			_, _ = io.WriteString(w, `{"pit_id":"page-two","_shards":{"total":1,"successful":1},"hits":{"hits":[{"_index":"logs-1","_id":"b","sort":["2026-09-21T14:30:00.123000001Z",4294967298]}]}}`)
 		case "DELETE /_pit":
 			var body map[string]string
 			closed.Store(json.NewDecoder(r.Body).Decode(&body) == nil && body["id"] == "page-two")
@@ -66,5 +71,8 @@ func TestESLogElasticsearchRotatedPIT(t *testing.T) {
 	last, err := m.searchESPage(t.Context(), store, f, 1, "asc", first.NextCursor, true)
 	if err != nil || last.NextCursor != "" || last.Coverage.ShardsFailed != 1 || !closed.Load() {
 		t.Fatalf("last page: %+v (%v), closed latest PIT: %t", last, err, closed.Load())
+	}
+	if len(first.Items) != 1 || len(last.Items) != 1 || first.Items[0].ns != base.UnixNano()-1 || last.Items[0].ns != base.UnixNano() {
+		t.Fatal("formatted sort lost nanosecond precision")
 	}
 }

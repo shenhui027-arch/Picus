@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { strFromU8, unzipSync } from 'fflate';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
@@ -19,10 +20,13 @@ import {
   type CanvasEditController,
 } from './CanvasEditBar';
 import { PageView } from './blocks/PageView';
+import { blockCountLabel } from './blocks/CoreBlocks';
 import { CoverMiniVisual, pickCoverBlocks } from './blocks/Thumbnails';
 import { projectExportBlock, exportPlan } from './exportPlan';
 import { blockSheet } from './pptxContent';
-import { buildReportDoc, createReportTranslator, visibleSnapshot } from './reportDoc';
+import { buildReportDoc, buildVersionExportDoc, createReportTranslator, visibleSnapshot } from './reportDoc';
+import { buildPptx } from './reportPptx';
+import { buildReportDocx } from './reportWord';
 import { ReportDetailPage } from './ReportDetailPage';
 import { canvasRevisionPage } from './useCanvasEditSession';
 import { ReportDocumentView } from './ReportDocumentView';
@@ -222,6 +226,114 @@ describe('Native Frozen GenUI Renderers (v0.1.6 / #836)', () => {
     const wordAdjusted = formatTableBlockForWord({ number: 1, caption: 'Model', block: whatIfAdjustedBlock }, t, 'UTC');
     expect(wordAdjusted?.note).toContain('User-adjusted assumption');
     expect(wordAdjusted?.rows.some(r => r[2].text.includes('4 → 8'))).toBe(true);
+  });
+
+  it('keeps the original reply distinct from the saved projection on reopen, print and Office export', async () => {
+    const reply = '4 replicas handle 300 req/s each.';
+    const baseline = {
+      controls: [{ key: 'n', label: 'Replicas', value: 4 }],
+      metrics: [{ label: 'Per replica', value: 300, unit: 'req/s' }],
+    };
+    const excerpt: ResolvedBlock = {
+      type: 'text', key: 'excerpt-42-2', refs: ['conversation_message:42'],
+      width: 'full', state: 'ok', data: { body: reply },
+    };
+    const adjusted: ResolvedBlock = {
+      ...whatIfAdjustedBlock,
+      refs: ['display:sim'],
+      data: {
+        kind: 'what_if', assumption_source: 'user_adjusted',
+        assumption_note_key: 'pages.whatIf.userAdjusted', assumption_note: 'User-adjusted assumptions · not observed metrics',
+        baseline,
+        adjusted: {
+          controls: [{ key: 'n', label: 'Replicas', value: 8, display: 8, changed: true, baseline_value: 4, baseline_display: 4 }],
+          metrics: [{ label: 'Per replica', value: 150, display: '150 req/s', unit: 'req/s' }],
+        },
+        columns: [{ key: 'c1', label: 'item' }, { key: 'c2', label: 'kind' }, { key: 'c3', label: 'value' }, { key: 'c4', label: 'detail' }],
+        rows: [
+          { c1: 'Replicas', c2: 'input', c3: 8, c4: 'key=n · range=1–16 · step=1 · baseline=4' },
+          { c1: 'Per replica', c2: 'metric', c3: '150 req/s', c4: 'expr=1200/n · baseline=300 req/s' },
+          { c1: 'assumption', c2: 'note', c3: 'User-adjusted assumptions · not observed metrics', c4: 'source=user_adjusted' },
+        ], total: 3,
+      },
+    };
+    const saved: VersionExport = {
+      id: 1, version: 2, timezone: 'UTC', language: 'en', status: 'published', exported_at: '2026-12-25T10:00:00Z',
+      snapshot: {
+        header: { title: 'Capacity' }, sources: [
+          { ref: 'conversation_message:42', kind: 'conversation_message', min_role: 'viewer' },
+          { ref: 'display:sim', kind: 'show_ui', min_role: 'viewer', meta: { datasource: 'platform', samples: 3 } },
+        ],
+        blocks: [
+          adjusted, excerpt,
+          { ...excerpt, key: 'excerpt-17', refs: [], data: { body: 'Manual note.' } },
+          { ...excerpt, key: 'excerpt-42', title: 'Operator heading', data: { body: 'Custom heading retained.' } },
+        ],
+      },
+    };
+    const original = structuredClone(saved);
+    const doc = buildVersionExportDoc(saved, 'en');
+    expect(blockCountLabel(adjusted)).toBe('2');
+    const print = render(<ReportDocumentView doc={doc} />);
+    expect(print).toContain('Assumption parameters 1');
+    expect(print).toContain('Projected outputs 1');
+    expect(print).not.toContain('3 samples');
+    for (const html of [render(<PageView snapshot={saved.snapshot} />), print]) {
+      const parameter = html.split('</tr>').find(row => row.includes('Replicas')) ?? '';
+      expect(parameter.match(/>4</g)).toHaveLength(1);
+      expect(parameter).toContain('>8<');
+      expect(html).toContain('Original reply excerpt');
+      expect(html).toContain(reply);
+      expect(html).toContain('User-adjusted assumption · Non-observed');
+      expect(html).toContain('150 req/s');
+      expect(html).toContain('Operator heading');
+    }
+    async function documentXML(version: VersionExport) {
+      const word = await buildReportDocx(buildVersionExportDoc(version, 'en', undefined, 'UTC', 'docx'), {
+        language: 'en', timezone: 'UTC', renderFigure: async () => null,
+      });
+      return strFromU8(unzipSync(new Uint8Array(await word.arrayBuffer()))['word/document.xml']);
+    }
+    const deck = await buildPptx(null, saved, 'UTC', 'en');
+    const slides = Object.entries(unzipSync(new Uint8Array(await deck.blob.arrayBuffer())))
+      .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).map(([, bytes]) => strFromU8(bytes));
+    for (const xml of [await documentXML(saved), slides.join('')]) {
+      const text = xml.replace(/<[^>]*>/g, '');
+      expect(text).toContain('Original reply excerpt' + reply);
+      expect(text).toContain('NotesManual note.');
+      expect(text).toContain('Operator headingCustom heading retained.');
+      expect(text).toContain('User-adjusted assumption · Non-observed');
+      expect(text).toContain('4 → 8');
+      expect(text).toContain('150 req/s');
+      expect(text).not.toContain('source=user_adjusted');
+    }
+    const noExcerpt = await documentXML({ ...saved, snapshot: { ...saved.snapshot, blocks: [adjusted] } });
+    expect(noExcerpt).toContain('150 req/s');
+    expect(noExcerpt).not.toContain('Original reply excerpt');
+    expect(noExcerpt).not.toContain('300 req/s');
+    const reset = { ...whatIfOriginalBlock, data: { kind: 'what_if', assumption_source: 'original_reply', baseline } };
+    const resetText = (await documentXML({ ...saved, snapshot: { ...saved.snapshot, blocks: [reset] } })).replace(/<[^>]*>/g, '');
+    expect(resetText).toContain('Original reply assumption · Adjustments not saved');
+    expect(resetText).toContain('Replicas4');
+    expect(resetText).toContain('300 req/s');
+    expect(resetText).not.toContain('150 req/s');
+    // Newly saved excerpts carry the title key even if layout changes their
+    // internal keys. Restricted snapshots must never synthesize a missing quote.
+    for (const [language, heading] of [['zh-CN', '原回答摘录'], ['zh-TW', '原回答摘錄'], ['en', 'Original reply excerpt']]) {
+      const snapshot = { ...saved.snapshot, blocks: [adjusted, { ...excerpt, key: 'body', title_key: 'blocks.originalReplyExcerpt' }] };
+      const published = buildVersionExportDoc({ ...saved, snapshot }, language);
+      expect(published.sections.flatMap(s => s.blocks).find(b => b.key === 'body')?.title).toBe(heading);
+    }
+    const restricted = buildVersionExportDoc({
+      ...saved, partial: true, snapshot: { ...saved.snapshot, sources: saved.snapshot.sources?.filter(src => src.kind === 'show_ui') },
+    }, 'en');
+    const html = render(<ReportDocumentView doc={restricted} />);
+    expect(html).not.toContain('Original reply excerpt');
+    expect(html).not.toContain(reply);
+    expect(html).toContain('150 req/s');
+    const revoked = buildVersionExportDoc({ ...saved, partial: true, snapshot: { ...saved.snapshot, sources: [] } }, 'en');
+    expect(render(<ReportDocumentView doc={revoked} />)).not.toContain('150 req/s');
+    expect(saved).toEqual(original);
   });
 });
 

@@ -733,6 +733,7 @@
     "sourcesMenuTitle": "数据来源（{{count}}）",
     "truncated": "已截断",
     "truncatedHint": "内容超出单块展示上限，完整数据请看原对象",
+    "originalReplyExcerpt": "原回答摘录",
     "defaultTitle": {
       "stats": "关键指标",
       "ranking": "排序与候选",
