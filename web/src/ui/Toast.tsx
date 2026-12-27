@@ -82,7 +82,11 @@ export function Toaster() {
           </Primitive.Root>
         );
       })}
-      <Primitive.Viewport label={t('toast.label')} className="fixed bottom-0 right-0 z-[60] m-0 flex w-[380px] max-w-[100vw] list-none flex-col gap-2 p-4 outline-none" />
+      <Primitive.Viewport
+        label={t('toast.label')}
+        data-export-hide=""
+        className="fixed bottom-0 right-0 z-[60] m-0 flex w-[380px] max-w-[100vw] list-none flex-col gap-2 p-4 outline-none print:hidden"
+      />
     </Primitive.Provider>
   );
 }
