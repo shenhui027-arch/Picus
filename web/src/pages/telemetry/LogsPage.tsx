@@ -9,7 +9,7 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { Button, IconButton, Input, PinnedPage } from '../../ui';
 import { fixedRange, GrafanaLink, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, rangeToIso, useTelemetryConfig, useTimeRange, type LogSourceKind, type TimeRange } from './common';
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
-import { clearLogRecord, logSourceParams, resolveLogExplore, structuredExploreParams, volumeLevelSelection } from './logExplore';
+import { applyLokiQuery, clearLogRecord, exploreLokiRequest, logSourceParams, resolveLogExplore, structuredExploreParams, volumeLevelSelection } from './logExplore';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { fetchLogLabelValues, fetchLogs, fetchStructuredLogs, logLimit, logPageSizes, type LogQueryResult, type StructuredLogFilter } from './logsApi';
 import { toggleExclude, toggleFacet } from './logqlFacets';
@@ -80,8 +80,12 @@ export function LogsPage() {
 
   // Loki query state
   const applied = exploreLogQuery(params, serviceLabel, scope);
-  const [draft, setDraft] = useState(applied);
-  useEffect(() => setDraft(applied), [applied]);
+  const lokiRequest = exploreLokiRequest(params, applied);
+  const hostScoped = typeof lokiRequest !== 'string';
+  // An edit is native LogQL even if the final text equals the generated query.
+  const [editedQuery, setDraft] = useState<string>();
+  const draft = editedQuery ?? applied;
+  useEffect(() => setDraft(undefined), [applied, hostScoped]);
 
   const [changes, setChanges] = useState<Partial<StructuredLogFilter>>({});
   const structuredDraft = appliedStructured && { ...appliedStructured, ...changes };
@@ -115,15 +119,13 @@ export function LogsPage() {
     }
   };
 
-  const runLoki = (input: string) => {
-    const query = input.trim();
+  const runLoki = (input: string, keepHostScope = false) => {
     startTransition(() => {
-      const next = new URLSearchParams(params);
-      if (query !== applied || next.has('q')) next.set('q', query);
+      const { next, changed } = applyLokiQuery(params, lokiRequest, input, keepHostScope);
       applyTimeParams(next);
       setParams(
         next,
-        query === applied ? { replace: true, state: location.state } : { state: { logsDepth: depth + 1 } },
+        changed ? { state: { logsDepth: depth + 1 } } : { replace: true, state: location.state },
       );
       refresh();
       setRunSeq(n => n + 1);
@@ -179,16 +181,16 @@ export function LogsPage() {
   };
 
   const pick = (label: string, value: string) => {
-    if (!isStructured) return runLoki(toggleFacet(applied, label, value, serviceLabel));
+    if (!isStructured) return runLoki(toggleFacet(applied, label, value, serviceLabel), hostScoped);
     const field = label === serviceLabel ? 'service' : 'level';
     runStructured({ ...appliedStructured, [field]: appliedStructured[field] === value ? '' : value });
   };
-  const exclude = (label: string, value: string) => runLoki(toggleExclude(applied, label, value, serviceLabel));
+  const exclude = (label: string, value: string) => runLoki(toggleExclude(applied, label, value, serviceLabel), hostScoped);
 
   const [pageSize, setPageSize] = useState(logLimit);
   const resetKey = isStructured
     ? JSON.stringify([activeSourceKind, appliedStructured, range.start, range.end, runSeq, pageSize])
-    : JSON.stringify(['loki', applied, range.start, range.end, runSeq, pageSize]);
+    : JSON.stringify(['loki', lokiRequest, range.start, range.end, runSeq, pageSize]);
   const pages = useCursorPages(resetKey);
   const defaultFirstPage = !runSeq && pageSize === logLimit && !pages.cursor;
 
@@ -196,12 +198,12 @@ export function LogsPage() {
     queryKey: isStructured
       ? ['telemetry', 'logs', 'structured', activeSourceKind, appliedStructured, range.start, range.end, runSeq, pageSize, pages.cursor]
       : defaultFirstPage
-        ? ['telemetry', 'logs', 'query', applied, range.start, range.end]
-        : ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
+        ? ['telemetry', 'logs', 'query', lokiRequest, range.start, range.end]
+        : ['telemetry', 'logs', 'query', lokiRequest, range.start, range.end, runSeq, pageSize, pages.cursor],
     queryFn: () =>
       isStructured
         ? fetchStructuredLogs(appliedStructured, range, { cursor: pages.cursor, limit: pageSize })
-        : fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
+        : fetchLogs(lokiRequest, range, { cursor: pages.cursor, limit: pageSize }),
     enabled: queryReady,
     placeholderData: pages.page > 0 ? keepPreviousData : undefined,
     staleTime: 30_000,
@@ -211,7 +213,7 @@ export function LogsPage() {
   const missingCode = `${activeSourceKind}_not_configured`;
   const sourceMissing = missingInConfig || (logs.error instanceof ApiError &&
     (logs.error.code === `telemetry.${missingCode}` || logs.error.code === 'telemetry.log_source_not_configured'));
-  const statsScope = { query: isStructured ? appliedStructured : applied, range, runSeq };
+  const statsScope = { query: isStructured ? appliedStructured : lokiRequest, range, runSeq };
   const facets = useQuery({
     ...logFacetsQuery(statsScope),
     enabled: queryReady && !sourceMissing,
@@ -256,7 +258,7 @@ export function LogsPage() {
               onSubmit={event => {
                 event.preventDefault();
                 if (structuredDraft) runStructured(structuredDraft);
-                else runLoki(draft);
+                else runLoki(draft, hostScoped && editedQuery === undefined);
               }}
             >
               <IconButton size="md" label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}>

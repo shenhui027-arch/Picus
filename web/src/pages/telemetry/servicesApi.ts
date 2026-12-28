@@ -18,6 +18,8 @@ export interface ServiceDependency {
 
 /** A service with trace metrics: identified by namespace, environment and name together. */
 export interface ServiceSummary {
+  /** Overrides the page dialect when this identity reports through another collector. */
+  trace_metrics?: TraceMetricNames;
   /** Topology link for this exact scope when the page resolved its nodes. */
   node_id?: number;
   name: string;

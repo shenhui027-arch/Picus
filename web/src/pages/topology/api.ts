@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect } from 'react';
 import { recordMiddlewareSnapshot } from '../../app/navApi';
 import { api, ApiError } from '../../lib/api';
+import type { MetricsStatus } from '../devices/api';
 import type { IncidentTitle } from '../incidents/api';
 
 /** The node kinds the server knows. */
@@ -59,6 +60,9 @@ export interface HostViewInfo {
   edge_runtimes?: string[];
   online: boolean;
   last_seen?: string;
+  /** Only managed hosts report sample freshness. */
+  metrics_status?: MetricsStatus;
+  metrics_at?: string;
   metrics?: HostMetrics;
   health: 'ok' | 'warn' | 'bad' | 'unknown';
   stale: boolean;

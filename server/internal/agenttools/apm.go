@@ -54,8 +54,8 @@ type apmArgs struct {
 	Service           string  `json:"service"`
 	Endpoint          string  `json:"endpoint"`
 	Instance          string  `json:"instance"`
-	Namespace         string  `json:"namespace"`
-	Environment       string  `json:"environment"`
+	Namespace         *string `json:"namespace"`
+	Environment       *string `json:"environment"`
 	Client            string  `json:"client"`
 	Server            string  `json:"server"`
 	ClientNamespace   *string `json:"client_service_namespace"`
@@ -121,8 +121,8 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 	}
 	q.Set("limit", strconv.Itoa(min(limit, 30)))
 	for k, v := range map[string]string{
-		"service": a.Service, "endpoint": a.Endpoint, "instance": a.Instance, "namespace": a.Namespace,
-		"environment": a.Environment, "client": a.Client, "server": a.Server, "sort": a.Sort,
+		"service": a.Service, "endpoint": a.Endpoint, "instance": a.Instance,
+		"client": a.Client, "server": a.Server, "sort": a.Sort,
 		"span_id": a.SpanID, "slow_trace_id": a.SlowTraceID, "normal_trace_id": a.NormalTraceID, "profile_type": a.ProfileType,
 	} {
 		if v != "" {
@@ -130,6 +130,7 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		}
 	}
 	for k, v := range map[string]*string{
+		"namespace": a.Namespace, "environment": a.Environment,
 		"client_service_namespace": a.ClientNamespace, "server_service_namespace": a.ServerNamespace,
 		"client_deployment_environment": a.ClientEnvironment, "server_deployment_environment": a.ServerEnvironment,
 		"connection_type": a.ConnectionType, "virtual_node": a.VirtualNode,
@@ -199,7 +200,7 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		}
 	}
 	switch {
-	case string(out["truncated"]) == "true", string(out["partial"]) == "true", string(out["search_limit_reached"]) == "true":
+	case string(out["metrics_status"]) == `"partial"`, string(out["truncated"]) == "true", string(out["partial"]) == "true", string(out["search_limit_reached"]) == "true":
 		res.Observation = agent.ObservationPartialScan
 	case noData:
 		res.Observation = agent.ObservationNoData

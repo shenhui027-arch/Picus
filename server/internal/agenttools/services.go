@@ -131,13 +131,14 @@ type ServiceErrorRanking struct {
 
 // RankedService preserves the source precision and the full service identity.
 type RankedService struct {
-	ServiceLabel string  `json:"service_label"`
-	Name         string  `json:"name"`
-	Namespace    string  `json:"namespace"`
-	Environment  string  `json:"environment"`
-	Status       string  `json:"status"`
-	RPS          float64 `json:"rps"`
-	ErrorRate    float64 `json:"error_rate"`
+	TraceMetrics map[string]string `json:"trace_metrics,omitempty"`
+	ServiceLabel string            `json:"service_label"`
+	Name         string            `json:"name"`
+	Namespace    string            `json:"namespace"`
+	Environment  string            `json:"environment"`
+	Status       string            `json:"status"`
+	RPS          float64           `json:"rps"`
+	ErrorRate    float64           `json:"error_rate"`
 }
 
 func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -169,16 +170,17 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	var resp struct {
 		Total int `json:"total"`
 		Items []struct {
-			Name         string         `json:"name"`
-			Namespace    string         `json:"namespace"`
-			Environment  string         `json:"environment"`
-			Status       string         `json:"status"`
-			ReasonCode   string         `json:"reason_code"`
-			ReasonParams map[string]any `json:"reason_params"`
-			RPS          *float64       `json:"rps"`
-			ErrorRate    *float64       `json:"error_rate"`
-			P99Seconds   *float64       `json:"p99_seconds"`
-			Instances    *int           `json:"instances"`
+			Name         string            `json:"name"`
+			TraceMetrics map[string]string `json:"trace_metrics"`
+			Namespace    string            `json:"namespace"`
+			Environment  string            `json:"environment"`
+			Status       string            `json:"status"`
+			ReasonCode   string            `json:"reason_code"`
+			ReasonParams map[string]any    `json:"reason_params"`
+			RPS          *float64          `json:"rps"`
+			ErrorRate    *float64          `json:"error_rate"`
+			P99Seconds   *float64          `json:"p99_seconds"`
+			Instances    *int              `json:"instances"`
 			Dependencies []struct {
 				Name   string `json:"name"`
 				Status string `json:"status"`
@@ -201,16 +203,17 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		Status string `json:"status"`
 	}
 	type service struct {
-		Name         string       `json:"name"`
-		Status       string       `json:"status"`
-		Reason       string       `json:"reason,omitempty"`
-		RPS          any          `json:"rps"`
-		ErrorRate    any          `json:"error_rate"`
-		P99Seconds   any          `json:"p99_seconds"`
-		Instances    *int         `json:"instances"`
-		Namespace    string       `json:"namespace,omitempty"`
-		Environment  string       `json:"environment,omitempty"`
-		Dependencies []dependency `json:"dependencies,omitempty"`
+		Name         string            `json:"name"`
+		TraceMetrics map[string]string `json:"trace_metrics,omitempty"`
+		Status       string            `json:"status"`
+		Reason       string            `json:"reason,omitempty"`
+		RPS          any               `json:"rps"`
+		ErrorRate    any               `json:"error_rate"`
+		P99Seconds   any               `json:"p99_seconds"`
+		Instances    *int              `json:"instances"`
+		Namespace    string            `json:"namespace,omitempty"`
+		Environment  string            `json:"environment,omitempty"`
+		Dependencies []dependency      `json:"dependencies,omitempty"`
 	}
 	out := struct {
 		Window        windowOut         `json:"window"`
@@ -229,11 +232,21 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			RoleCounts: map[string]int{"application": 0, "middleware": 0, "observability": 0, "system": 0},
 		},
 	}
+	var probeWarning string
 	for _, warning := range resp.Warnings {
-		out.Warnings = append(out.Warnings, telemetry.ReasonText(warning.Code, warning.Params))
+		message := telemetry.ReasonText(warning.Code, warning.Params)
+		out.Warnings = append(out.Warnings, message)
+		if warning.Code == "trace_probe_unavailable" {
+			probeWarning = message
+		}
 	}
 
 	var targets []agent.Target
+	partial := func(value any) (agent.ToolResult, error) {
+		res, err := result(value, probeWarning)
+		res.Observation = agent.ObservationPartialScan
+		return win.withTargets(targets)(res, err)
+	}
 	if n := a.TopErrorRate; n != nil {
 		// The requested lookback is for discovery. The ranking only covers the rate window.
 		win.start = win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second)
@@ -252,12 +265,16 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 				label = escape.Replace(item.Namespace) + "/" + escape.Replace(item.Environment) + "/" + label
 			}
 			ranking.Services = append(ranking.Services, RankedService{
+				TraceMetrics: item.TraceMetrics,
 				ServiceLabel: label, Name: item.Name, Namespace: item.Namespace, Environment: item.Environment,
 				Status: item.Status, RPS: *item.RPS, ErrorRate: *item.ErrorRate,
 			})
 			targets = appendTarget(targets, map[string]string{
 				"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
 			})
+		}
+		if probeWarning != "" {
+			return partial(ranking)
 		}
 		if len(ranking.Services) == 0 {
 			ranking.Note = "没有同时具备入站请求和可用错误率的服务。"
@@ -275,7 +292,8 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
 		})
 		s := service{
-			Name: item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
+			TraceMetrics: item.TraceMetrics,
+			Name:         item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
 			RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
 			P99Seconds: numberPtr(item.P99Seconds), Instances: item.Instances, Namespace: item.Namespace, Environment: item.Environment,
 		}
@@ -290,6 +308,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		out.StatusCounts[status]++
 	}
 	out.Total = len(out.Services)
+	if out.Total == 1 && out.Services[0].TraceMetrics != nil {
+		out.TraceMetrics = out.Services[0].TraceMetrics
+		out.Services[0].TraceMetrics = nil
+	}
 
 	comps := &out.Components
 	for _, c := range resp.Components {
@@ -309,6 +331,9 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		comps.Note = fmt.Sprintf("其余 %d 个组件的存活检查通过或结果未知，详情可按名称用 service 参数查询。", rest)
 	}
 
+	if probeWarning != "" {
+		return partial(out)
+	}
 	if want != "" && out.Total == 0 && comps.Total == 0 {
 		if len(names) == 0 {
 			return agent.ToolResult{}, userError("没有找到服务「%s」：当前没有发现任何服务", want)

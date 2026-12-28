@@ -216,7 +216,7 @@ func TestLegacyEdgeIdentityKeepsBothDevicesAndHistory(t *testing.T) {
 			}
 			conn := e.bringOnline(pod, "1.0")
 			reportMachine(t, conn, "k8s", machineA, bootB)
-			send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+			send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(21)}})
 			eventually(t, "legacy Edge facts and subsequent heartbeat stored", func() bool {
 				return e.count("SELECT count(*) FROM edge_agents WHERE id = $1 AND boot_id = $2 AND metrics IS NOT NULL",
 					agentIDs[1], bootB) == 1
@@ -388,7 +388,7 @@ func TestConfirmDeviceMergeAfterBothEdgesReportNewBoot(t *testing.T) {
 	}
 	hostConn := e.bringOnline(host, "1.1")
 	reportMachine(t, hostConn, "host", machineA, bootB)
-	send(t, hostConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+	send(t, hostConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(21)}})
 	eventually(t, "restarted host facts and subsequent heartbeat stored", func() bool {
 		return e.count("SELECT count(*) FROM edge_agents WHERE runtime = 'host' AND boot_id = $1 AND metrics IS NOT NULL",
 			bootB) == 1
@@ -460,7 +460,7 @@ func TestSplitAgentStopsMerging(t *testing.T) {
 	}
 	reportMachine(t, podConn, "k8s", machineA, bootB)
 	// The same connection handles this frame after the facts report.
-	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(21)}})
+	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(21)}})
 	eventually(t, "split agent keeps sending to the new device", func() bool {
 		device := e.getDevice(out.DeviceID)
 		return device.Metrics != nil && device.Metrics.CPUPercent != nil && *device.Metrics.CPUPercent == 21
@@ -468,6 +468,120 @@ func TestSplitAgentStopsMerging(t *testing.T) {
 	if n := len(e.listDevices()); n != 2 || e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND merge_blocked", out.DeviceID) != 1 {
 		t.Errorf("split device remerged: %+v", e.listDevices())
 	}
+}
+
+func TestSampleDoesNotFollowEdgeToAnotherMachineOrBoot(t *testing.T) {
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", machineA, bootA)
+	conn := e.bringOnline(host, "1.0")
+	sample := func() {
+		t.Helper()
+		at := *e.getDevice(host.ID).LastSeenAt
+		send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
+			At: at, CPUPercent: pct(10), MemoryPercent: pct(20), DiskPercent: pct(30),
+		}})
+		eventually(t, "current healthy sample", func() bool { return e.getDevice(host.ID).Health == "ok" })
+	}
+	report := func(machine, boot string, keep bool) {
+		t.Helper()
+		reportMachine(t, conn, "host", machine, boot)
+		send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{})
+		// The reply on this tunnel follows both the facts and the empty heartbeat.
+		expectCall(t, e, host, conn, edgeproto.MethodPing, nil)
+		got := e.getDevice(host.ID)
+		if got.Status != "online" {
+			t.Fatal("identity change disconnected the device")
+		}
+		if keep {
+			if got.Health != "ok" || got.CurrentMetrics() == nil {
+				t.Fatalf("an unchanged or unreadable identity erased the sample: %+v", got)
+			}
+		} else if got.Health != "unknown" || got.MetricsStatus != "missing" || got.Metrics != nil ||
+			e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND metrics IS NOT NULL", host.ID) != 0 {
+			t.Fatalf("new machine or boot inherited its predecessor's sample: %+v", got)
+		}
+	}
+	sample()
+	report(machineA, bootA, true)
+	report("", "", true)
+	report(machineA, bootA, true)
+	report(machineB, bootB, false)
+	sample()
+	report(machineB, bootA, false) // Same machine, new boot.
+	sample()
+	report("", "", true)
+	report(machineA, bootA, false) // The ID changed across a gap in identity reporting.
+}
+
+func TestDifferentBootCannotSupplyHostSample(t *testing.T) {
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", machineA, bootA)
+	pod := e.enrollAs("node", "k8s", machineA, bootA)
+	hostConn, podConn := e.bringOnline(host, "1.0"), e.bringOnline(pod, "1.0")
+	sendPodSample := func() {
+		t.Helper()
+		send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
+			At: *e.getDevice(host.ID).LastSeenAt, CPUPercent: pct(95),
+		}})
+		expectCall(t, e, host, podConn, edgeproto.MethodKubeGet, nil)
+	}
+	sendPodSample()
+	if got := e.getDevice(host.ID); got.Health != "warn" {
+		t.Fatalf("same-boot backup sample unavailable: %+v", got)
+	}
+	reportMachine(t, hostConn, "host", machineA, bootB)
+	expectCall(t, e, host, hostConn, edgeproto.MethodPing, nil)
+	sendPodSample()
+	if got := e.getDevice(host.ID); got.Health != "unknown" || got.Metrics != nil ||
+		e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND runtime = 'k8s' AND metrics IS NOT NULL", host.ID) != 1 {
+		t.Fatalf("different-boot sample misattributed or discarded: %+v", got)
+	}
+	reportMachine(t, podConn, "k8s", machineA, bootB)
+	sendPodSample()
+	if got := e.getDevice(host.ID); got.Health != "warn" {
+		t.Fatalf("matching backup did not resume: %+v", got)
+	}
+}
+
+func TestLatestSampleSurvivesEdgeHandover(t *testing.T) {
+	e := setup(t, t.TempDir())
+	host := e.enrollAs("node", "host", machineA, bootA)
+	pod := e.enrollAs("node", "k8s", machineA, bootA)
+	hostConn, podConn := e.bringOnline(host, "1.0"), e.bringOnline(pod, "1.0")
+	d := e.getDevice(host.ID)
+	at := *d.LastSeenAt
+	pulse := func(c *websocket.Conn, when time.Time, cpu float64) {
+		t.Helper()
+		before := *d.LastSeenAt
+		send(t, c, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: when, CPUPercent: pct(cpu)}})
+		eventually(t, "edge frame received", func() bool {
+			d = e.getDevice(host.ID)
+			return d.LastSeenAt.After(before)
+		})
+	}
+	check := func(when time.Time, cpu float64, health string) {
+		t.Helper()
+		m := d.CurrentMetrics()
+		if m == nil || !m.At.Equal(when) || m.CPUPercent == nil || *m.CPUPercent != cpu || d.Health != health {
+			t.Fatalf("sample = %+v, health = %s, want %v, CPU %v, %s", m, d.Health, when, cpu, health)
+		}
+	}
+	pulse(hostConn, at.Add(-time.Hour), 12)
+	backup := at.Add(-time.Second)
+	pulse(podConn, backup, 96)
+	check(backup, 96, "warn")
+	// A late frame from the primary is newer only within its own stream.
+	pulse(hostConn, at.Add(-2*time.Second), 31)
+	check(backup, 96, "warn")
+	_ = hostConn.CloseNow()
+	hostConn = e.bringOnline(host, "2.0")
+	d = e.getDevice(host.ID)
+	check(backup, 96, "warn")
+	pulse(hostConn, at, 25)
+	check(at, 25, "unknown")
+	// For simultaneous samples, the primary wins regardless of arrival order.
+	pulse(podConn, at, 99)
+	check(at, 25, "unknown")
 }
 
 func TestDeviceOnlineWhileAnyEdgeIsConnected(t *testing.T) {
@@ -487,7 +601,7 @@ func TestDeviceOnlineWhileAnyEdgeIsConnected(t *testing.T) {
 		t.Fatalf("device with one Edge: status %s, online events %d, offline events %d", device.Status, count("online"), count("offline"))
 	}
 	// Grace expiry of a recent connection must still wait for its last frame.
-	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{CPUPercent: pct(11)}})
+	send(t, podConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(11)}})
 	eventually(t, "pod heartbeat stored", func() bool {
 		return e.count("SELECT count(*) FROM edge_agents WHERE device_id = $1 AND runtime = 'k8s' AND metrics IS NOT NULL", d.ID) == 1
 	})
@@ -510,6 +624,20 @@ func TestSameRuntimeReplacementRequiresApproval(t *testing.T) {
 			t.Fatalf("pending replacement displaced the active agent: %+v", d)
 		}
 		expectCapabilities(t, d.Agents[1])
+		// Even a newer sample is private to the replacement until an administrator accepts it.
+		send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
+			At: *d.Agents[1].LastSeenAt, CPUPercent: pct(99),
+		}})
+		eventually(t, "pending sample stored", func() bool {
+			return e.count("SELECT count(*) FROM edge_agents WHERE id = $1 AND metrics IS NOT NULL", d.Agents[1].ID) == 1
+		})
+		send(t, oldConn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
+			At: d.Agents[1].LastSeenAt.Add(-time.Second), CPUPercent: pct(25),
+		}})
+		eventually(t, "active edge still owns visible sample", func() bool {
+			m := e.getDevice(old.ID).CurrentMetrics()
+			return m != nil && m.At.Equal(d.Agents[1].LastSeenAt.Add(-time.Second)) && m.CPUPercent != nil && *m.CPUPercent == 25
+		})
 		expectCall(t, e, old, oldConn, edgeproto.MethodActionRun, nil)
 		path := deviceAgentPath(d.ID, d.Agents[1].ID)
 		if !approve {
@@ -529,6 +657,9 @@ func TestSameRuntimeReplacementRequiresApproval(t *testing.T) {
 		waitClosed(t, gone, "replaced Edge")
 		expectRevoked(t, e, old.Credential)
 		expectAllCapabilities(t, e.getDevice(old.ID))
+		if got := e.getDevice(old.ID); got.Health != "warn" || got.Metrics == nil || !got.Metrics.At.Equal(*d.Agents[1].LastSeenAt) {
+			t.Fatalf("replacement sample missing after approval: %+v", got)
+		}
 		expectCall(t, e, old, conn, edgeproto.MethodActionRun, nil)
 	}
 	for _, action := range []string{"device.agent.reject", "device.agent.approve"} {

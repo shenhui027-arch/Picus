@@ -270,6 +270,37 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 	}
 }
 
+func TestPartialLogStatisticsPreserveFindingsWithoutExactAggregates(t *testing.T) {
+	for _, flag := range []string{`"partial":true`, `"coverage":{"complete":false}`, `"status":"partial"`} {
+		source := testSource("log_stats", `{`+flag+`,"total":3,"levels":[{"level":"error","count":2}],"timeline":{"points":[{"time":"2026-11-24T08:00:00Z","counts":{"error":2}}]}}`)
+		source.State, source.Summary = "abnormal", "Errors observed in a partial scan"
+		sources := map[string]Source{"E1": source}
+		field, err := newResolver(sources).field("stats", Field{Ref: "E1", Pick: "count"})
+		if err != nil || field.State != "missing" || field.Value != nil {
+			t.Errorf("partial log count shown as exact: %+v, %v", field, err)
+		}
+		doc := Document{Header: Header{Title: "Log review"}, Blocks: []Block{
+			{Type: "chart", Key: "trend", Kind: "line", Ref: "E1", Pick: "series"},
+			{Type: "ranking", Key: "levels", Ref: "E1", Pick: "levels", Limit: 5},
+			{Type: "evidence", Key: "observations", EvidenceRows: []EvidenceRow{{Ref: "E1"}}},
+		}}
+		snapshot, err := Resolve(doc, "en", sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range snapshot.Blocks {
+			if block.Type == "evidence" {
+				row := block.Data.(map[string]any)["rows"].([]map[string]any)[0]
+				if row["summary"] != source.Summary || row["state"] != "abnormal" {
+					t.Errorf("lost observed signal: %+v", row)
+				}
+			} else if block.State != "missing" {
+				t.Errorf("partial %s passed as complete: %+v", flag, block)
+			}
+		}
+	}
+}
+
 func TestReportVisualMetadata(t *testing.T) {
 	sources := map[string]Source{
 		"E1": testSource("log_stats", `{"timeline":{"points":[{"time":"2026-11-24T08:00:00Z","counts":{"error":2,"info":8,"warn":1}},{"time":"2026-11-24T08:05:00Z","counts":{"error":3,"info":12,"warn":1}}]}}`),

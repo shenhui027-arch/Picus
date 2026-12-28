@@ -95,7 +95,7 @@ function HostRackIcon() {
 }
 
 function HostMetricBar({ label, value }: { label: string; value: number }) {
-  const pct = Math.max(0, Math.min(100, Math.round(value)));
+  const pct = Math.max(0, Math.min(100, value));
   const barCls = pct >= 90 ? 'bg-bad' : pct >= 80 ? 'bg-warn' : 'bg-muted/70';
   const textCls = pct >= 90 ? 'font-medium text-bad-text' : pct >= 80 ? 'font-medium text-warn' : 'text-muted';
   return (
@@ -120,7 +120,7 @@ function leftHealthBarClass(host: DeployHostInfo): string {
 /**
  * A single host card in the deployment grid (§5.6, audit §2.3):
  * - Left bar exclusively encodes host health.
- * - Metrics row is omitted entirely when the host reports no metrics.
+ * - Managed hosts explain missing or expired samples separately from connection state.
  * - Sections follow business systems -> middleware & data -> platform, with 24px member chips.
  */
 export function DeployHostCard({
@@ -238,7 +238,11 @@ export function DeployHostCard({
         )}
       </div>
 
-      {/* Optional CPU / MEM / DISK metrics row (omitted entirely when no metrics exist) */}
+      {host.sampleIssue && (
+        <div className="shrink-0 pb-1.5 pl-4 pr-3 text-xs text-muted">
+          {t('devices:status.online')} · {t(`devices:status.${host.sampleIssue}`)}
+        </div>
+      )}
       {hasAnyMetric && (
         <div className="@container flex shrink-0 items-center gap-3 pb-2 pl-4 pr-3">
           {hasCpu && <HostMetricBar label={t('summary.cpu')} value={metrics!.cpu!} />}

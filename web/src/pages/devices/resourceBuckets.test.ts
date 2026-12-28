@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Device, MiddlewareInstance } from './api';
-import { bucketUsagePercent, buildHostResourceBuckets, deriveMiddlewareSummary, groupHostPlatforms } from './resourceBuckets';
+import { bucketUsagePercent, buildHostQuadrant, buildHostResourceBuckets, deriveMiddlewareSummary, groupHostPlatforms } from './resourceBuckets';
 
 const baseHost: Device = {
   id: 1,
@@ -8,7 +8,8 @@ const baseHost: Device = {
   edge_runtime: 'host',
   edge_version: '0.1.0',
   status: 'online',
-  health: 'ok',
+  health: 'unknown',
+  metrics_status: 'missing',
   warning_codes: [],
   primary_ip: '10.0.0.1',
   enrolled_at: '2026-12-19T00:00:00Z',
@@ -44,9 +45,10 @@ describe('resourceBuckets', () => {
     });
   });
 
-  it('ignores offline host snapshots when building live host resource buckets', () => {
+  it('counts each fresh reading independently, excluding retained snapshots and empty reports', () => {
     const online: Device = {
       ...baseHost,
+      metrics_status: 'fresh',
       metrics: { at: '2026-12-19T00:00:00Z', cpu_percent: 25, memory_percent: 82, disk_percent: null, disk_mountpoint: '/' },
     };
     const offline: Device = {
@@ -54,13 +56,34 @@ describe('resourceBuckets', () => {
       id: 2,
       status: 'offline',
       health: 'offline',
+      metrics_status: 'fresh',
       metrics: { at: '2026-12-18T00:00:00Z', cpu_percent: 99, memory_percent: 99, disk_percent: 99, disk_mountpoint: '/' },
     };
-    const dist = buildHostResourceBuckets([online, offline]);
+    const stale: Device = { ...baseHost, id: 3, metrics_status: 'stale', metrics: offline.metrics };
+    const empty: Device = {
+      ...baseHost, id: 4,
+      metrics: { at: '2026-12-19T00:00:00Z', cpu_percent: null, memory_percent: null, disk_percent: null, disk_mountpoint: '' },
+    };
+    const dist = buildHostResourceBuckets([online, offline, stale, empty]);
     expect(dist.hasAny).toBe(true);
     expect(dist.cpu).toEqual({ lt50: 1, mid: 0, warn: 0, high: 0, measured: 1 });
     expect(dist.memory).toEqual({ lt50: 0, mid: 0, warn: 1, high: 0, measured: 1 });
     expect(dist.disk).toEqual({ lt50: 0, mid: 0, warn: 0, high: 0, measured: 0 });
+    expect(buildHostResourceBuckets([offline, stale, empty]).hasAny).toBe(false);
+  });
+
+  it('keeps an incomplete point neutral and omits stale or unmeasured axes from both host quadrants', () => {
+    const metrics = { at: '2026-12-19T00:00:00Z', cpu_percent: 0, memory_percent: 35, disk_percent: null, disk_mountpoint: '' };
+    const fresh: Device = { ...baseHost, metrics_status: 'fresh', metrics };
+    const { points, missingCount } = buildHostQuadrant([
+      fresh, { ...fresh, id: 2, metrics_status: 'stale' }, { ...fresh, id: 3, metrics: { ...metrics, cpu_percent: null } },
+      { ...fresh, id: 4, health: 'warn', metrics: { ...metrics, memory_percent: 90 } },
+    ], 'Disk');
+    expect(missingCount).toBe(2);
+    expect(points).toHaveLength(2);
+    expect(points[0]).toMatchObject({ x: 0, y: 35, tone: 'neutral', detail: 'Disk: —' });
+    expect(points[0].size).toBeUndefined();
+    expect(points[1]).toMatchObject({ x: 0, y: 90, tone: 'bad' });
   });
 
   it('derives middleware liveness, stale count, and sorted subtypes', () => {

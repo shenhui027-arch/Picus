@@ -24,6 +24,7 @@ import {
   IconButton,
   Switch,
 } from '../../../ui';
+import { currentMetrics, sampleIssue } from '../../devices/status';
 import { useGraph } from '../api';
 import { NodeRestartMark } from '../../restarts/RestartMark';
 import { ComponentTooltip } from './ComponentTooltip';
@@ -142,24 +143,10 @@ export function DeployView({
     for (const n of hostNodes) {
       if (n.same_machine_as && hostNodeById.has(n.same_machine_as)) continue;
       seenIds.add(n.id);
-      const rawM = n.host?.metrics;
-      const cpu =
-        typeof rawM?.cpu_percent === 'number' && Number.isFinite(rawM.cpu_percent)
-          ? rawM.cpu_percent
-          : undefined;
-      const memory =
-        typeof rawM?.memory_percent === 'number' && Number.isFinite(rawM.memory_percent)
-          ? rawM.memory_percent
-          : undefined;
-      const disk =
-        typeof rawM?.disk_percent === 'number' && Number.isFinite(rawM.disk_percent)
-          ? rawM.disk_percent
-          : undefined;
-      const metrics =
-        cpu !== undefined || memory !== undefined || disk !== undefined
-          ? { cpu, memory, disk }
-          : undefined;
-      const online = !goneState(n.presence?.state) && !n.host?.stale && n.status !== 'offline';
+      // Unmanaged hosts can be discovered without an Edge. Only their graph presence is known.
+      const managed = n.host?.metrics_status ? n.host : undefined;
+      const online = managed ? managed.online : !goneState(n.presence?.state) && n.status !== 'offline';
+      const sample = managed ? currentMetrics(managed) : null;
       const status = toMapStatus(n.host?.health ?? n.status);
       out.push({
         id: n.id,
@@ -169,7 +156,8 @@ export function DeployView({
         online,
         group: n.namespace || undefined,
         ...(n.host?.edge_runtimes?.length ? { edgeRuntimes: n.host.edge_runtimes } : {}),
-        ...(metrics ? { metrics } : {}),
+        sampleIssue: managed?.online ? sampleIssue(managed.metrics_status, sample) : undefined,
+        metrics: sample ? { cpu: sample.cpu_percent, memory: sample.memory_percent, disk: sample.disk_percent } : undefined,
       });
     }
 

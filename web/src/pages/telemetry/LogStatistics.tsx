@@ -8,6 +8,7 @@ import { useTimezone } from '../../lib/session';
 import { Button, HierarchyTreemapChart, HorizontalBarChart, IconButton, Segmented, Tooltip, TrendComboChart, type HierarchyNode, type TrendSeries } from '../../ui';
 import { errorMessage, formatTime, isErrorLevel, isWarnLevel, Skeleton, type TimeRange } from './common';
 import { toLogBuckets } from './logBuckets';
+import { logQueryValue, scopedLokiQuery } from './logExplore';
 import { fetchFacets, fetchLogStats, fetchVolume, type LogAnalysisQuery, type LogFacetsResult } from './logsApi';
 import { excludedValues, facetValue, withoutFacet } from './logqlFacets';
 
@@ -36,7 +37,7 @@ function AggregationError({ label, error, onRetry }: { label: string; error?: un
   );
 }
 
-export function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomRange, shown, hitsTotal }: LogStatsScope & {
+export function VolumeSection({ query: request, range, runSeq, pickedLevel, onPickLevel, onZoomRange, shown, hitsTotal }: LogStatsScope & {
   pickedLevel?: string;
   onPickLevel: (level: string) => void;
   onZoomRange: (window: TimeRange) => void;
@@ -46,9 +47,10 @@ export function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, 
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
   const [stackMode, setStackMode] = useState<'stacked' | 'percent'>('stacked');
+  const query = logQueryValue(request);
   const volume = useQuery({
-    queryKey: runSeq ? ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq] : ['telemetry', 'logs', 'volume', query, range.start, range.end],
-    queryFn: () => fetchVolume(query, range),
+    queryKey: runSeq ? ['telemetry', 'logs', 'volume', request, range.start, range.end, runSeq] : ['telemetry', 'logs', 'volume', request, range.start, range.end],
+    queryFn: () => fetchVolume(request, range),
     staleTime: 30_000,
     retry: false,
   });
@@ -169,16 +171,17 @@ export function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, 
   );
 }
 
-export function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickService, hitsTotal }: LogStatsScope & {
+export function TopServicesStatsSection({ query: request, serviceLabel, range, runSeq, onPickService, hitsTotal }: LogStatsScope & {
   hitsTotal?: number;
   serviceLabel: string;
   onPickService: (label: string, service: string) => void;
 }) {
   const { t } = useTranslation('telemetry');
   const [open, setOpen] = useState(false);
+  const query = logQueryValue(request);
   const stats = useQuery({
-    queryKey: ['telemetry', 'logs', 'stats', query, range.start, range.end, runSeq],
-    queryFn: () => fetchLogStats(query, range),
+    queryKey: ['telemetry', 'logs', 'stats', request, range.start, range.end, runSeq],
+    queryFn: () => fetchLogStats(request, range),
     enabled: open,
     staleTime: 30_000,
     retry: false,
@@ -282,7 +285,7 @@ function readFacetsFolded(): boolean {
   }
 }
 
-export function FacetsAside({ query, facets, serviceLabel, levelLabel, range, runSeq, onPick, onExclude }: LogStatsScope & {
+export function FacetsAside({ query: request, facets, serviceLabel, levelLabel, range, runSeq, onPick, onExclude }: LogStatsScope & {
   facets: UseQueryResult<LogFacetsResult>;
   serviceLabel: string;
   levelLabel: string;
@@ -290,16 +293,16 @@ export function FacetsAside({ query, facets, serviceLabel, levelLabel, range, ru
   onExclude?: (label: string, value: string) => void;
 }) {
   const { t } = useTranslation('telemetry');
+  const query = logQueryValue(request);
   const lokiQuery = typeof query === 'string' ? query : '';
   const groups = (facets.data?.items ?? []).filter(group =>
     group.values.length > 0 && (typeof query === 'string' || group.label === serviceLabel || group.label === levelLabel));
   const pickedGroups = lokiQuery ? groups.filter(g => facetValue(lokiQuery, g.label, serviceLabel) !== undefined) : [];
   const unpicked = useQueries({
-    queries: pickedGroups.map(group => logFacetsQuery({
-      query: withoutFacet(lokiQuery, group.label, serviceLabel),
-      range,
-      runSeq,
-    })),
+    queries: pickedGroups.map(group => {
+      const text = withoutFacet(lokiQuery, group.label, serviceLabel);
+      return logFacetsQuery({ query: typeof request === 'string' ? text : scopedLokiQuery(text), range, runSeq });
+    }),
   });
 
   const [folded, setFolded] = useState(readFacetsFolded);

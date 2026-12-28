@@ -42,6 +42,9 @@ type traceMetrics struct {
 type traceMetricSet struct {
 	traceMetrics
 	alt *traceMetrics
+	// Set only on a request-local copy. A missing percentile or status label must
+	// never switch the service to the other collector.
+	alternate map[serviceIdentity]bool
 }
 
 type traceProbeResult struct {
@@ -100,6 +103,20 @@ func (t traceMetrics) serviceRate(selector, window string) string {
 	return fmt.Sprintf(`sum by (%s) (rate(%s{%s}[%s]))`, t.serviceDims(), t.span.requests, selector, window)
 }
 
+// The page-wide Explore link must include secondary-only identities too.
+// Match by the normalized service label and both scope labels, never by name alone.
+func (s traceMetricSet) requestsQuery(window string) string {
+	primary := s.serviceRate(traceInboundKinds, window)
+	if s.alt == nil {
+		return primary
+	}
+	other := s.alt.serviceRate(traceInboundKinds, window)
+	if s.service != s.alt.service {
+		other = fmt.Sprintf(`label_replace(%s, %q, "$1", %q, "(.*)")`, other, s.service, s.alt.service)
+	}
+	return fmt.Sprintf(`%s or on (%s) %s`, primary, s.serviceDims(), other)
+}
+
 func (t traceMetrics) identity(metric model.Metric) serviceIdentity {
 	if t.service == "" {
 		t.service = "service"
@@ -139,6 +156,33 @@ func (t traceMetrics) mergeVectors(primary model.Vector, alt traceMetrics, other
 		alt.alignServiceLabel(row.Metric, t.service)
 	}
 	return mergeTraceRows(primary, other, func(row *model.Sample) serviceIdentity { return t.identity(row.Metric) })
+}
+
+// Select once by inbound counter presence, including flat counters. Outbound-only
+// discovery cannot displace an inbound service in the other dialect.
+func (s *traceMetricSet) selectServices(primary, other model.Vector) {
+	s.alternate = make(map[serviceIdentity]bool, len(primary)+len(other))
+	for _, row := range other {
+		if row.Value == 1 {
+			s.alternate[s.alt.identity(row.Metric)] = true
+		}
+	}
+	for _, row := range primary {
+		if row.Value == 1 {
+			s.alternate[s.identity(row.Metric)] = false
+		}
+	}
+}
+
+func (s traceMetricSet) accepts(id serviceIdentity, alternate bool) bool {
+	chosen, ok := s.alternate[id]
+	return !ok || chosen == alternate
+}
+
+func (s traceMetricSet) mergeServiceVectors(primary, other model.Vector) model.Vector {
+	primary = slices.DeleteFunc(primary, func(row *model.Sample) bool { return !s.accepts(s.identity(row.Metric), false) })
+	other = slices.DeleteFunc(other, func(row *model.Sample) bool { return !s.accepts(s.alt.identity(row.Metric), true) })
+	return s.mergeVectors(primary, *s.alt, other)
 }
 
 // traceMetricProbe keeps the current-window behavior for callers without a query window.
@@ -230,6 +274,7 @@ func (m *Module) traceMetricProbeAt(ctx context.Context, prom v1.API, base confi
 		}
 		primary := selectGroup(spans, values)
 		graph := metricGroup(selectGroup(graphs, values), values)
+		var labelErr error
 		read := func(d *Dialect) traceMetrics {
 			var labels []string
 			requests := actual(d.Trace.Requests)
@@ -239,6 +284,12 @@ func (m *Module) traceMetricProbeAt(ctx context.Context, prom v1.API, base confi
 					labels = found
 				} else {
 					ttl = time.Minute
+					if err == nil {
+						err = fmt.Errorf("trace label probe: %s", strings.Join(warnings, ", "))
+					}
+					if labelErr == nil {
+						labelErr = err
+					}
 				}
 			}
 			return selectMetrics(d, graph, values, labels)
@@ -251,7 +302,7 @@ func (m *Module) traceMetricProbeAt(ctx context.Context, prom v1.API, base confi
 				break
 			}
 		}
-		return traceProbeResult{metrics: set}, ttl
+		return traceProbeResult{metrics: set, err: labelErr}, ttl
 	})
 	if ctx.Err() != nil {
 		return result.metrics, ctx.Err()

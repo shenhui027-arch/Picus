@@ -42,6 +42,18 @@ func (m LogEvidence) Partial() bool {
 	return m.Coverage != nil && !m.Coverage.Complete
 }
 
+// IncompleteLogStats checks the bounded log_stats payload, including archived
+// results written before the tool added its top-level partial flag. Historical
+// Loki results can lack both status and coverage.
+func IncompleteLogStats(raw json.RawMessage) bool {
+	var header struct {
+		LogEvidence
+		PartialResult bool `json:"partial"`
+	}
+	return json.Unmarshal(raw, &header) != nil || header.PartialResult || header.Partial() ||
+		(header.Status != "" && header.Status != "complete")
+}
+
 // NormalizeTraceLogEvidence keeps the remaining trace fields as received.
 func NormalizeTraceLogEvidence(out map[string]json.RawMessage) error {
 	var rawMeta, meta LogEvidence

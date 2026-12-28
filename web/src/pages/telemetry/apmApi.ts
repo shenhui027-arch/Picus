@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import type { TimeRange } from './common';
+import type { TimeRange, TraceMetricNames } from './common';
 
 export interface ApmServiceSelector {
   service: string;
@@ -15,6 +15,7 @@ export type ApmEdgeSelector = Record<string, string>;
 export type ApmSort = 'requests' | 'error_rate' | 'p50' | 'p95' | 'p99';
 
 export interface ApmCapabilities {
+  trace_metrics?: TraceMetricNames;
   metrics_status: 'ok' | 'partial' | 'unconfigured';
   metrics?: Record<
     'requests' | 'errors' | 'endpoints' | 'instances' | 'latency' | 'edges' | 'edge_errors' | 'edge_latency',
@@ -158,8 +159,8 @@ export interface ApmProfilesResult {
 
 function appendServiceParams(params: URLSearchParams, sel: ApmServiceSelector) {
   params.set('service', sel.service);
-  if (sel.namespace) params.set('namespace', sel.namespace);
-  if (sel.environment) params.set('environment', sel.environment);
+  if (sel.namespace !== undefined) params.set('namespace', sel.namespace);
+  if (sel.environment !== undefined) params.set('environment', sel.environment);
   if (sel.endpoint) params.set('endpoint', sel.endpoint);
   if (sel.instance) params.set('instance', sel.instance);
 }
@@ -189,13 +190,13 @@ function buildScopeParams(target: ApmScopeTarget, range?: TimeRange): URLSearchP
   return params;
 }
 
-export function fetchApmCapabilities(range: TimeRange, service?: string): Promise<ApmCapabilities> {
+export function fetchApmCapabilities(range: TimeRange, service?: string | ApmServiceSelector): Promise<ApmCapabilities> {
   const params = new URLSearchParams({ start: String(range.start), end: String(range.end) });
-  if (service) params.set('service', service);
+  if (service) appendServiceParams(params, typeof service === 'string' ? { service } : service);
   return api<ApmCapabilities>(`/telemetry/apm/capabilities?${params}`);
 }
 
-export function useApmCapabilities(range: TimeRange, service?: string, enabled = true) {
+export function useApmCapabilities(range: TimeRange, service?: string | ApmServiceSelector, enabled = true) {
   return useQuery({
     queryKey: ['telemetry', 'apm', 'capabilities', service ?? '', range.start, range.end],
     queryFn: () => fetchApmCapabilities(range, service),

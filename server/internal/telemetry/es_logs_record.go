@@ -132,13 +132,29 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 			return esRecordResult{Reason: reason, RecordRef: ref, Coverage: coverage}, nil
 		}
 	}
-	return esRecordResult{
+	record := esRecordResult{
 		Available: true,
 		RecordRef: *item.RecordRef,
 		Item:      &item,
 		Document:  docResp.Source,
 		Coverage:  coverage,
-	}, nil
+	}
+	// The original can be read by ID, but a mixed document cannot supply
+	// one service or host for a neighborhood query.
+	if !hit.singleValues(esRecordFields(store)) {
+		record.Item = nil
+		record.Coverage.markPartial()
+	}
+	return record, nil
+}
+
+func esRecordFields(store esStoreResolved) []string {
+	fields := store.cfg.EffectiveFields()
+	scope := []string{fields.Service, fields.Level, fields.Host, fields.Environment}
+	if store.cfg.Fields.Environment == "" {
+		scope = append(scope, "deployment.environment")
+	}
+	return scope
 }
 
 type esContextResult struct {
@@ -208,12 +224,14 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		indexIDs = m.esIndexIdentities(ctx, store, indices)
 	}
 	effectiveEnv := cmp.Or(anchor.Environment, store.cfg.Environment)
-	query := buildESBoolQuery(store.cfg, esQueryFilter{
+	filter := esQueryFilter{
 		Start: anchorTime.Add(-win), End: anchorTime.Add(win),
 		Service: anchor.Service, Host: anchor.Host, Environment: effectiveEnv,
-	})
+	}
+	query := buildESBoolQuery(store.cfg, filter)
+	scope := esRecordFields(store)
 	search := func(ref *LogRecordRef, order string, size int, pos esLogPosition) ([]esSearchHit, error) {
-		opts := esHitOptions{anchor: ref, lookahead: len(pos.SearchAfter) > 0}
+		opts := esHitOptions{anchor: ref, lookahead: len(pos.SearchAfter) > 0, scope: scope}
 		resp, err := m.searchESHits(ctx, store, &activePIT, query, order, size, pos, opts)
 		if err != nil {
 			return nil, err
@@ -240,14 +258,19 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	}
 	// GET is realtime, while this PIT can still see a different revision.
 	// Do not combine the original with another document's neighborhood.
+	current, ok := extractESLogItem(store, hits[0], effectiveEnv, indexIDs)
+	if !ok {
+		result.Coverage.markPartial()
+		return esContextResult{reason: "record_unavailable", Coverage: result.Coverage}, nil
+	}
 	if ref.Revision != "" {
-		current, ok := extractESLogItem(store, hits[0], effectiveEnv, indexIDs)
-		if !ok {
-			return esContextResult{reason: "record_unavailable", Coverage: result.Coverage}, nil
-		}
 		if reason := esRevisionProblem(ref.Revision, current.RecordRef.Revision); reason != "" {
 			return esContextResult{reason: reason, Coverage: result.Coverage}, nil
 		}
+	}
+	if !hits[0].singleValues(scope) || current.Service != anchor.Service || current.Host != anchor.Host || current.Environment != anchor.Environment {
+		result.Coverage.markPartial()
+		return result, nil
 	}
 	position := store.dialect.position(hits[0], nil)
 	indexedNS, err := esSortTime(hits[0])
@@ -275,7 +298,8 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 				break
 			}
 			item, ok := extractESLogItem(store, h, effectiveEnv, indexIDs)
-			if !ok {
+			if !ok || !h.singleValues(scope) {
+				result.Coverage.markPartial()
 				continue
 			}
 			if ns == indexedNS {

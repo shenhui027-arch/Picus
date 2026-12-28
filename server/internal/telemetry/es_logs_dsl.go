@@ -513,9 +513,9 @@ func esFieldString(v any) string {
 	case bool:
 		return strconv.FormatBool(x)
 	case []any:
-		if len(x) > 0 {
-			if s, ok := x[0].(string); ok {
-				return s
+		for _, v := range x {
+			if v != nil {
+				return esFieldString(v)
 			}
 		}
 	}

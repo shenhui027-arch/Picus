@@ -224,7 +224,7 @@ func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	upstream, hostStage := lokiHostQuery(query)
+	upstream, hostStage := lokiHostQuery(r, query)
 	if order == "peak" {
 		tr, err = m.logPeakSpan(ctx, upstream, tr)
 		if err != nil {

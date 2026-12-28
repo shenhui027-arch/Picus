@@ -49,7 +49,7 @@ func (data *fetched) readServiceLatency(dialects traceMetricSet, window string, 
 		}
 		for _, row := range rows {
 			id := source.identity(row.Metric)
-			if _, seen := data.p99[id]; seen || id.name == "" {
+			if _, seen := data.p99[id]; seen || id.name == "" || !dialects.accepts(id, i == 1) {
 				continue
 			}
 			value := float64(row.Value)
@@ -156,6 +156,8 @@ func (m *Module) serviceTrends(ctx context.Context, prom v1.API, tr timeRange, d
 		if err != nil {
 			return nil, err
 		}
+		matrix = slices.DeleteFunc(matrix, func(row *model.SampleStream) bool { return !dialects.accepts(dialects.identity(row.Metric), false) })
+		other = slices.DeleteFunc(other, func(row *model.SampleStream) bool { return !dialects.accepts(alt.identity(row.Metric), true) })
 		for _, row := range other {
 			alt.alignServiceLabel(row.Metric, dialects.service)
 		}

@@ -30,15 +30,17 @@ func TestPresent(t *testing.T) {
 		wantWarnings []string
 	}{
 		{"never connected", row{}, "offline", "offline", nil},
-		{"recent without metrics", row{Online: true, LastSeenAt: seen(time.Second)}, "online", "ok", nil},
-		{"recent and healthy", row{Online: true, Metrics: metrics(10, 20, 30)}, "online", "ok", nil},
-		{"offline hides warnings", row{LastSeenAt: seen(time.Hour), Metrics: metrics(99, 99, 99)}, "offline", "offline", nil},
-		{"cpu at threshold", row{Online: true, Metrics: metrics(WarnPercent, 0, 0)}, "online", "warn", []string{"CPU"}},
-		{"just under threshold", row{Online: true, Metrics: metrics(89.9, 89.9, 89.9)}, "online", "ok", nil},
-		{"memory and disk", row{Online: true, Metrics: metrics(5, 95, 91)}, "online", "warn", []string{"内存", "磁盘"}},
-		{"all three", row{Online: true, Metrics: metrics(100, 100, 100)}, "online", "warn", []string{"CPU", "内存", "磁盘"}},
-		{"unreadable figures are neither healthy nor unhealthy", row{Online: true, Metrics: &edgeproto.Metrics{}}, "online", "ok", nil},
-		{"one unreadable figure does not hide the others", row{Online: true, Metrics: &edgeproto.Metrics{DiskPercent: pct(97)}}, "online", "warn", []string{"磁盘"}},
+		{"recent without metrics", row{Online: true, LastSeenAt: seen(time.Second), MetricsStatus: "missing"}, "online", "unknown", nil},
+		{"recent and healthy", row{Online: true, MetricsStatus: "fresh", Metrics: metrics(10, 20, 30)}, "online", "ok", nil},
+		{"offline hides warnings", row{LastSeenAt: seen(time.Hour), MetricsStatus: "fresh", Metrics: metrics(99, 99, 99)}, "offline", "offline", nil},
+		{"stale hides warnings", row{Online: true, MetricsStatus: "stale", Metrics: metrics(99, 99, 99)}, "online", "unknown", nil},
+		{"cpu at threshold", row{Online: true, MetricsStatus: "fresh", Metrics: metrics(WarnPercent, 0, 0)}, "online", "warn", []string{"CPU"}},
+		{"just under threshold", row{Online: true, MetricsStatus: "fresh", Metrics: metrics(89.9, 89.9, 89.9)}, "online", "ok", nil},
+		{"memory and disk", row{Online: true, MetricsStatus: "fresh", Metrics: metrics(5, 95, 91)}, "online", "warn", []string{"内存", "磁盘"}},
+		{"all three", row{Online: true, MetricsStatus: "fresh", Metrics: metrics(100, 100, 100)}, "online", "warn", []string{"CPU", "内存", "磁盘"}},
+		{"all unreadable", row{Online: true, MetricsStatus: "missing", Metrics: &edgeproto.Metrics{}}, "online", "unknown", nil},
+		{"partial cannot prove health", row{Online: true, MetricsStatus: "fresh", Metrics: &edgeproto.Metrics{MemoryPercent: pct(0)}}, "online", "unknown", nil},
+		{"a single readable disk warns", row{Online: true, MetricsStatus: "fresh", Metrics: &edgeproto.Metrics{DiskPercent: pct(97)}}, "online", "warn", []string{"磁盘"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -62,14 +64,14 @@ func TestPresent(t *testing.T) {
 
 	t.Run("offline keeps last snapshot and last seen", func(t *testing.T) {
 		ls := seen(time.Hour)
-		d := present(row{LastSeenAt: ls, Metrics: metrics(7, 8, 9)})
+		d := present(row{LastSeenAt: ls, MetricsStatus: "stale", Metrics: metrics(7, 8, 9)})
 		if d.Metrics == nil || *d.Metrics.CPUPercent != 7 || d.LastSeenAt == nil || !d.LastSeenAt.Equal(*ls) {
 			t.Fatalf("snapshot or last seen lost: %+v", d)
 		}
 	})
 
 	t.Run("unreadable figures are null in the JSON", func(t *testing.T) {
-		d := present(row{Online: true, Metrics: &edgeproto.Metrics{MemoryPercent: pct(0)}})
+		d := present(row{Online: true, MetricsStatus: "fresh", Metrics: &edgeproto.Metrics{MemoryPercent: pct(0)}})
 		raw, err := json.Marshal(d)
 		if err != nil {
 			t.Fatal(err)

@@ -23,14 +23,14 @@ const (
 	symbolRefs    = "GET /api/v1/knowledge/symbols/references"
 )
 
-const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_runtime":"host","edge_version":"0.1.0",
+const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","metrics_status":"fresh","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_runtime":"host","edge_version":"0.1.0",
  "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":"2026-11-13T01:59:50Z",
  "facts":{"hostname":"web-01.lan","os":"linux","platform":"ubuntu","platform_version":"24.04","kernel_version":"6.8.0","arch":"x86_64","cpu_model":"Xeon","cpu_cores":8,"memory_bytes":17179869184,
   "boot_time":"2026-11-01T00:00:00Z","disks":[{"mountpoint":"/","device":"/dev/sda1","fstype":"ext4","total_bytes":107374182400}],
   "interfaces":[{"name":"eth0","mac":"aa:bb","addrs":["10.0.0.5/24"],"up":true}]},
  "metrics":{"at":"2026-11-13T01:59:50Z","cpu_percent":12.5,"memory_percent":null,"disk_percent":93.2,"disk_mountpoint":"/"}}`
 
-const offlineDeviceJSON = `{"id":4,"name":"db-01","status":"offline","health":"offline","warnings":[],"primary_ip":"","edge_version":"0.1.0",
+const offlineDeviceJSON = `{"id":4,"name":"db-01","status":"offline","health":"offline","metrics_status":"missing","warnings":[],"primary_ip":"","edge_version":"0.1.0",
  "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":null,"facts":{"hostname":"db-01","os":"linux","platform":"rocky","platform_version":"9","disks":[],"interfaces":[]},"metrics":null}`
 
 func devicesFake() *fakeModules {
@@ -67,6 +67,28 @@ func TestDevicesDetailByIDAndByName(t *testing.T) {
 	}
 	if f.only(t).path != "/api/v1/devices" {
 		t.Error("a lookup by name reads the list once")
+	}
+}
+
+func TestDevicesSeparateConnectionAndSample(t *testing.T) {
+	const stale = `{"id":5,"name":"old","status":"online","health":"unknown","metrics_status":"stale",
+		"last_seen_at":"2026-11-13T01:59:55Z","metrics":{"at":"2026-11-13T01:45:00Z","disk_percent":99}}`
+	f := newFake(map[string]reply{
+		devicesList: ok(`{"items":[` + stale + `,` + deviceJSON + `,` + offlineDeviceJSON + `]}`),
+		deviceByID:  ok(`{"device":` + stale + `}`),
+	})
+	_, out := mustRun(t, f, "query_devices", `{}`)
+	items := asList(t, out["devices"])
+	old, fresh := asMap(t, items[0]), asMap(t, items[1])
+	if out["online"] != float64(2) || out["warn"] != float64(1) || old["health"] != "unknown" ||
+		old["metrics_status"] != "stale" || old["disk_percent"] != nil || old["metrics_at"] != "2026-11-13T09:45:00+08:00" ||
+		old["last_seen_at"] != "2026-11-13T09:59:55+08:00" || fresh["disk_percent"] != 93.2 || fresh["memory_percent"] != nil {
+		t.Fatalf("device list mixed connection and sample state: %v", out)
+	}
+	_, detail := mustRun(t, f, "query_devices", `{"id":5}`)
+	if detail["status"] != "online" || detail["health"] != "unknown" || detail["metrics_status"] != "stale" ||
+		detail["metrics_at"] != old["metrics_at"] || detail["latest_metrics"] != nil {
+		t.Fatalf("stale sample in current readings: %v", detail)
 	}
 }
 

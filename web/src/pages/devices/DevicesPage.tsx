@@ -7,7 +7,7 @@ import { MissingValue } from '../../../packages/ui/src/data.js';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatAgo, formatNumber, formatPercent } from '../../lib/format';
 import { useIsAdmin, useTimezone } from '../../lib/session';
-import { Button, EmptyState, HorizontalBarChart, Pagination, PinnedPage, Panel, QuadrantScatterChart, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type BubblePoint, type Tone } from '../../ui';
+import { Button, EmptyState, HorizontalBarChart, Pagination, PinnedPage, Panel, QuadrantScatterChart, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
 import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import { useDevices, type Device } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
@@ -15,7 +15,7 @@ import { multiAgentSegments } from './edgeAgents';
 import { MachineConflictBanner, MultiEdgePill } from './EdgeAgentsSection';
 import { formatAt } from './format';
 import { MiddlewareList } from './MiddlewareList';
-import { buildHostResourceBuckets } from './resourceBuckets';
+import { buildHostQuadrant, buildHostResourceBuckets } from './resourceBuckets';
 import { ResourcesHeader } from './ResourcesHeader';
 import { currentMetrics, DeviceStatus } from './status';
 
@@ -172,33 +172,9 @@ function HostList({ origin }: { origin: AssetOrigin }) {
       values: [resourceDist.disk.lt50, resourceDist.disk.mid, resourceDist.disk.warn, resourceDist.disk.high],
     },
   ], [resourceDist, t]);
-  const { quadrantPoints, missingQuadrantCount } = useMemo(() => {
-    const pts: BubblePoint[] = [];
-    let missing = 0;
-    for (const device of items ?? []) {
-      const m = currentMetrics(device);
-      const cpu = m?.cpu_percent;
-      const mem = m?.memory_percent;
-      if (cpu === null || cpu === undefined || !Number.isFinite(cpu) || mem === null || mem === undefined || !Number.isFinite(mem)) {
-        missing += 1;
-        continue;
-      }
-      const disk = m?.disk_percent;
-      const hasDisk = disk !== null && disk !== undefined && Number.isFinite(disk);
-      const maxReading = Math.max(cpu, mem, hasDisk ? disk : 0);
-      const tone: Tone = maxReading >= 90 ? 'bad' : maxReading >= 75 ? 'warn' : 'ok';
-      pts.push({
-        key: String(device.id),
-        label: device.name,
-        x: cpu,
-        y: mem,
-        size: hasDisk ? Math.max(6, disk) : 6,
-        tone,
-        detail: `${t('columns.disk')}: ${hasDisk ? formatPercent(disk, 'percent') : '—'}`,
-      });
-    }
-    return { quadrantPoints: pts, missingQuadrantCount: missing };
-  }, [items, t]);
+  const { points: quadrantPoints, missingCount: missingQuadrantCount } = useMemo(
+    () => buildHostQuadrant(items ?? [], t('columns.disk')), [items, t],
+  );
   const { filtered, abnormal } = useMemo(() => {
     const text = query.toLowerCase();
     const found = text ? items?.filter(device => matches(device, text)) ?? [] : items ?? [];
@@ -281,7 +257,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
     requestedScrollRef.current = true;
     select(id);
   };
-  // "Abnormal only" lives in the URL (?health=abnormal) so the home page can link straight to it.
+  // Keep the existing deep link for hosts needing attention, including those with unknown health.
   const setOnlyAbnormal = (on: boolean) => {
     setParams(previous => {
       const next = new URLSearchParams(previous);
@@ -348,7 +324,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
           <section aria-label={t('overview.label')} className="shrink-0 rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
               <span className="inline-flex items-center gap-1.5 font-medium text-fg tabular-nums">
-                <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.abnormal > 0 ? 'bg-warn' : 'bg-ok'}`} />
+                <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.online < clusterSummary.total ? 'bg-warn' : 'bg-ok'}`} />
                 {t('overview.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
               </span>
               {clusterSummary.abnormal > 0 && (

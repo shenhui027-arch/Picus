@@ -90,7 +90,7 @@ func (l lokiLogs) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	step := max(1, (tr.seconds()+statsBuckets-1)/statsBuckets)
-	query, _ = lokiHostQuery(query)
+	query, _ = lokiHostQuery(r, query)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	serviceLabel := m.lokiServiceLabel(ctx)

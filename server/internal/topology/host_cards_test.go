@@ -26,10 +26,10 @@ func TestGraphHostSummaries(t *testing.T) {
 	f.snap.aliases = []aliasRow{{4, "ip", "10.0.0.2"}, {2, "mac", "02:00:00:00:00:02"}, {7, "mac", "02:00:00:00:00:02"}}
 	zero, disk := 0.0, 91.5
 	devs := map[int64]devices.Device{
-		10: {Status: "online", Health: "ok", EdgeRuntime: "k8s", Metrics: &edgeproto.Metrics{}},
+		10: {Status: "online", Health: "unknown", EdgeRuntime: "k8s", MetricsStatus: "missing"},
 		20: {Status: "online", Health: "warn", EdgeRuntime: "host", PrimaryIP: "10.0.0.2", LastSeenAt: &testNow,
-			Metrics: &edgeproto.Metrics{CPUPercent: &zero, DiskPercent: &disk}},
-		30: {Status: "offline", Health: "offline", EdgeRuntime: "host", Metrics: &edgeproto.Metrics{DiskPercent: &disk}},
+			MetricsStatus: "fresh", Metrics: &edgeproto.Metrics{At: testNow, CPUPercent: &zero, DiskPercent: &disk}},
+		30: {Status: "offline", Health: "offline", EdgeRuntime: "host", MetricsStatus: "stale", Metrics: &edgeproto.Metrics{At: testNow.Add(-time.Hour), DiskPercent: &disk}},
 	}
 	g := build(f.snap, staleAfter, true, false)
 	g.judge(statusData{devices: devs})
@@ -39,6 +39,10 @@ func TestGraphHostSummaries(t *testing.T) {
 		t.Fatalf("expected all seven host nodes, got %d", len(nodes))
 	}
 	host := nodes[1].Host
+	if !nodes[0].Host.Online || nodes[0].Host.Health != "unknown" || nodes[0].Host.MetricsStatus != "missing" ||
+		host.MetricsStatus != "fresh" || host.MetricsAt == nil || !host.MetricsAt.Equal(testNow) {
+		t.Errorf("host sample states: %+v, %+v", nodes[0].Host, host)
+	}
 	if host.PrimaryIP != "10.0.0.2" || !slices.Equal(host.IPs, []string{"10.0.0.1", "10.0.0.2"}) ||
 		host.EdgeRuntime != "host" || !host.Online || host.LastSeen == nil || !host.LastSeen.Equal(testNow) || host.Health != "warn" {
 		t.Errorf("host summary = %+v", host)
@@ -71,6 +75,30 @@ func TestGraphHostSummaries(t *testing.T) {
 	}
 	if filtered := graphNodes(g, f.snap.aliases, devs, keepSet{1: true}); len(filtered) != 1 || filtered[0].SameMachineAs != 0 {
 		t.Errorf("unexpected hint to filtered-out host: %+v", filtered)
+	}
+}
+
+func TestStaleHostSampleIsNotCurrentInCardOrSummary(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "node", 0)
+	f.snap.nodes[0].Attrs[discover.AttrDeviceID] = float64(7)
+	disk := 99.0
+	at := testNow.Add(-time.Hour)
+	devs := map[int64]devices.Device{7: {
+		Status: "online", LastSeenAt: &testNow, Health: "unknown", MetricsStatus: "stale",
+		Metrics: &edgeproto.Metrics{At: at, DiskPercent: &disk},
+	}}
+	g := build(f.snap, staleAfter, true, false)
+	data := statusData{devices: devs}
+	g.judge(data)
+	g.present(f.snap, newSourceHealth(f.snap, staleAfter, devs))
+	host := graphNodes(g, nil, devs, nil)[0].Host
+	if !host.Online || host.Stale || host.Health != "unknown" || host.Metrics != nil ||
+		host.MetricsStatus != "stale" || host.MetricsAt == nil || !host.MetricsAt.Equal(at) {
+		t.Fatalf("host card: %+v", host)
+	}
+	if items := summary(g, g.nodes[1], data); len(items) != 3 || items[2].Value != nil || items[2].Tone != "neutral" {
+		t.Errorf("host summary: %+v", items)
 	}
 }
 

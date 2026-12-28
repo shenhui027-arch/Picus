@@ -104,7 +104,9 @@ func (s indexedLogs) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := list(page.Items)
-	body["hits_total"] = page.HitsTotal
+	if page.Coverage.Complete {
+		body["hits_total"] = page.HitsTotal
+	}
 	body["source"] = page.SourceLabel
 	body["source_kind"] = page.SourceKind
 	body["engine"] = page.Engine
@@ -168,10 +170,12 @@ func (m *Module) logRecord(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		"source_kind": store.kind,
 		"engine":      store.cfg.Engine,
 		"record_ref":  res.RecordRef,
-		"item":        res.Item,
 		"document":    res.Document,
 		"status":      res.Coverage.Status,
 		"coverage":    res.Coverage,
+	}
+	if res.Item != nil {
+		out["item"] = res.Item
 	}
 	if ctxLines > 0 && res.Item != nil {
 		winSec, _ := strconv.Atoi(q.Get("window_seconds"))

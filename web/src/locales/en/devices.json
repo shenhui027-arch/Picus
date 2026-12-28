@@ -142,7 +142,7 @@
   "overview": {
     "label": "Host summary",
     "hostsOnline": "{{online}} / {{total}} online",
-    "abnormal": "{{count}} abnormal",
+    "abnormal": "Needs attention · {{count}}",
     "avgCpu": "Avg CPU",
     "avgMemory": "Avg memory",
     "avgDisk": "Avg disk",
@@ -171,7 +171,7 @@
   "filters": {
     "searchLabel": "Search hosts",
     "searchPlaceholder": "Search name, #ID, IP, OS",
-    "onlyAbnormal": "Abnormal only · {{count}}",
+    "onlyAbnormal": "Needs attention · {{count}}",
     "clear": "Clear filters",
     "matches": "Matches {{total}}"
   },
@@ -200,6 +200,11 @@
   },
   "status": {
     "online": "Edge online",
+    "healthy": "Healthy",
+    "healthUnknown": "Health unknown",
+    "metricsMissing": "No sample",
+    "metricsStale": "Stale sample",
+    "metricsPartial": "Partial sample",
     "warning": "Warning",
     "warningWith": "Warning · {{items}}",
     "separator": ", ",

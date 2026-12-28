@@ -149,21 +149,22 @@ type dependency struct {
 }
 
 type serviceItem struct {
-	NodeID         int64          `json:"node_id,omitempty"`
-	Name           string         `json:"name"`
-	Namespace      string         `json:"namespace"`
-	Environment    string         `json:"environment"`
-	Source         string         `json:"source"`
-	Status         string         `json:"status"`
-	ReasonCode     string         `json:"reason_code,omitempty"`
-	ReasonParams   map[string]any `json:"reason_params,omitempty"`
-	RPS            *float64       `json:"rps"`
-	ErrorRate      *float64       `json:"error_rate"`
-	P99Seconds     *float64       `json:"p99_seconds"`
-	Instances      *int           `json:"instances"`
-	Trend          []point        `json:"trend"`
-	Dependencies   []dependency   `json:"dependencies"`
-	LastSampleAt   *time.Time     `json:"last_inbound_sample,omitempty"`
+	NodeID         int64             `json:"node_id,omitempty"`
+	Name           string            `json:"name"`
+	Namespace      string            `json:"namespace"`
+	Environment    string            `json:"environment"`
+	Source         string            `json:"source"`
+	TraceMetrics   map[string]string `json:"trace_metrics,omitempty"`
+	Status         string            `json:"status"`
+	ReasonCode     string            `json:"reason_code,omitempty"`
+	ReasonParams   map[string]any    `json:"reason_params,omitempty"`
+	RPS            *float64          `json:"rps"`
+	ErrorRate      *float64          `json:"error_rate"`
+	P99Seconds     *float64          `json:"p99_seconds"`
+	Instances      *int              `json:"instances"`
+	Trend          []point           `json:"trend"`
+	Dependencies   []dependency      `json:"dependencies"`
+	LastSampleAt   *time.Time        `json:"last_inbound_sample,omitempty"`
 	historicalOnly bool
 }
 
@@ -201,8 +202,7 @@ func (m *Module) UseServiceNodes(lookup func(context.Context) (map[ServiceID]int
 type fetched struct {
 	timing               serviceLoadTiming
 	end                  time.Time
-	trace                traceMetrics
-	alt                  *traceMetrics
+	trace                traceMetricSet
 	all                  model.Vector                // by service identity: 1 in range, 0 only in the extended lookback
 	lastSample           map[serviceIdentity]float64 // newest sample per identity, within the lookback
 	rps                  map[serviceIdentity]float64
@@ -351,10 +351,38 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User
 		"step_seconds": serviceTrendStep(tr),
 	}
 	body["trace_metrics"] = snapshot.trace.labelsAndMetrics()
-	body["requests_query"] = snapshot.trace.serviceRate(traceInboundKinds, promDuration(int(rateWindow.Seconds())))
+	body["requests_query"] = snapshot.trace.requestsQuery(promDuration(int(rateWindow.Seconds())))
 	body["warnings"] = warnings
 	w.Header().Set("Server-Timing", strings.Join(timings, ", "))
 	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+func (m *Module) serviceVector(ctx context.Context, prom v1.API, query string, end time.Time) (model.Vector, error) {
+	vector, warnings, err := m.instantVector(ctx, prom, query, end)
+	if err == nil && len(warnings) > 0 {
+		return nil, &statusError{http.StatusBadGateway, "Prometheus returned a partial service metrics response"}
+	}
+	return vector, err
+}
+
+func (m *Module) selectSpanServices(ctx context.Context, prom v1.API, end time.Time, dialects *traceMetricSet, query func(traceMetrics) string) (model.Vector, error) {
+	reads, readCtx := errgroup.WithContext(ctx)
+	var primary, other model.Vector
+	reads.Go(func() error {
+		var err error
+		primary, err = m.serviceVector(readCtx, prom, query(dialects.traceMetrics), end)
+		return err
+	})
+	reads.Go(func() error {
+		var err error
+		other, err = m.serviceVector(readCtx, prom, query(*dialects.alt), end)
+		return err
+	})
+	if err := reads.Wait(); err != nil {
+		return nil, err
+	}
+	dialects.selectServices(primary, other)
+	return dialects.mergeServiceVectors(primary, other), nil
 }
 
 // fetchServices reads the stores and the evidence used to classify components.
@@ -363,11 +391,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	group, ctx := errgroup.WithContext(requestCtx)
 
 	readVector := func(ctx context.Context, query string) (model.Vector, error) {
-		vector, warnings, err := m.instantVector(ctx, prom, query, tr.end)
-		if err == nil && len(warnings) > 0 {
-			return nil, &statusError{http.StatusBadGateway, "Prometheus returned a partial service metrics response"}
-		}
-		return vector, err
+		return m.serviceVector(ctx, prom, query, tr.end)
 	}
 	instant := func(query string, handle func(model.Vector)) {
 		group.Go(func() error {
@@ -419,9 +443,26 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	dialects, probeErr := m.traceMetricProbeAt(ctx, prom, base, tr)
 	data.timing.probe = time.Since(probeStart)
 	trace := dialects.traceMetrics
-	data.trace, data.alt, data.traceProbeErr = trace, dialects.alt, probeErr
+	data.traceProbeErr = probeErr
 	k := traceInboundKinds
 	win := promDuration(int(rateWindow.Seconds()))
+	seconds := tr.seconds()
+	// Reuse the discovery rows in mixed stores. No additional probe or
+	// serial dependency is needed when the store has only one dialect.
+	var current model.Vector
+	if dialects.alt != nil {
+		start := time.Now()
+		var err error
+		current, err = m.selectSpanServices(ctx, prom, tr.end, &dialects, func(trace traceMetrics) string {
+			return serviceDiscovery(trace, seconds)
+		})
+		if err != nil {
+			group.Go(func() error { return err })
+			return nil, group.Wait()
+		}
+		data.timing.discovery = time.Since(start)
+	}
+	data.trace = dialects
 
 	// Both dialects must answer before a missing value can carry meaning.
 	spanVector := func(ctx context.Context, query func(traceMetrics) string) (model.Vector, error) {
@@ -434,7 +475,7 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			if err != nil {
 				return nil, err
 			}
-			vector = trace.mergeVectors(vector, *alt, other)
+			vector = dialects.mergeServiceVectors(vector, other)
 		}
 		return vector, nil
 	}
@@ -469,10 +510,6 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 			}
 		}
 	}
-	seconds := tr.seconds()
-	discover := func(trace traceMetrics) string {
-		return serviceDiscovery(trace, seconds)
-	}
 	discovered := func(v model.Vector) {
 		data.all = v
 		if m.liveness == nil || len(v) == 0 {
@@ -491,15 +528,18 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 	}
 	group.Go(func() error {
 		reads, readCtx := errgroup.WithContext(ctx)
-		var vector, edges, middle model.Vector
+		vector := current
+		var edges, middle model.Vector
 		var edgesErr, middleErr error
-		reads.Go(func() error {
-			var err error
-			start := time.Now()
-			vector, err = spanVector(readCtx, discover)
-			data.timing.discovery = time.Since(start)
-			return err
-		})
+		if dialects.alt == nil {
+			reads.Go(func() error {
+				var err error
+				start := time.Now()
+				vector, err = readVector(readCtx, serviceDiscovery(trace, seconds))
+				data.timing.discovery = time.Since(start)
+				return err
+			})
+		}
 		if seconds < historySeconds {
 			reads.Go(func() error {
 				start := time.Now()
@@ -661,13 +701,21 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 	items := make([]serviceItem, 0, len(traced))
 	var newest *time.Time
 	var recentInbound bool
+	var alternateMetrics map[string]string
+	if data.trace.alt != nil {
+		alternateMetrics = data.trace.alt.labelsAndMetrics()
+	}
 	for id, recent := range traced {
 		recentInbound = recentInbound || (recent && !callerOnly[id])
 		at := data.serviceLastSample(id)
-		items = append(items, serviceItem{
+		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces",
 			LastSampleAt: at, historicalOnly: !recent,
-		})
+		}
+		if data.trace.alternate[id] {
+			item.TraceMetrics = alternateMetrics
+		}
+		items = append(items, item)
 		if at != nil && (newest == nil || at.After(*newest)) {
 			newest = at
 		}

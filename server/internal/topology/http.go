@@ -619,8 +619,8 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 			break
 		}
 		var metrics [3]*float64
-		if d, ok := data.devices[deviceID]; ok && d.Status == "online" && d.Metrics != nil {
-			metrics = [3]*float64{d.Metrics.CPUPercent, d.Metrics.MemoryPercent, d.Metrics.DiskPercent}
+		if m := data.devices[deviceID].CurrentMetrics(); m != nil {
+			metrics = [3]*float64{m.CPUPercent, m.MemoryPercent, m.DiskPercent}
 		}
 		for i, key := range []string{"cpu", "memory", "disk"} {
 			it := item(key, metrics[i], "percent")

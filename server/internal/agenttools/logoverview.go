@@ -199,7 +199,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	var resp struct {
 		telemetry.LogEvidence
 		ServiceLabel  string            `json:"service_label"`
-		Total         int64             `json:"total"`
+		Total         *int64            `json:"total"`
 		Levels        []logStatsLevel   `json:"levels"`
 		Services      []logStatsService `json:"services"`
 		OtherServices logOtherServices  `json:"other_services"`
@@ -218,9 +218,10 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	}
 	out := struct {
 		telemetry.LogEvidence
+		PartialResult bool              `json:"partial,omitempty"`
 		Selector      string            `json:"selector"`
 		Window        windowOut         `json:"window"`
-		Total         int64             `json:"total"`
+		Total         *int64            `json:"total,omitempty"`
 		Levels        []logStatsLevel   `json:"levels"`
 		Services      []logStatsService `json:"services"`
 		OtherServices logOtherServices  `json:"other_services"`
@@ -237,23 +238,32 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	}
 	out.Include(resp.LogEvidence)
 	if out.Partial() {
+		// A seen error remains evidence, but cannot make a partial distribution
+		// eligible for a chart or ranking that requires a complete result.
+		out.PartialResult = true
 		out.Note = partialLogsNote
-	} else if resp.Total == 0 {
+	} else if resp.Total == nil {
+		return agent.ToolResult{}, userError("日志统计缺少总行数，无法确认查询结果")
+	} else if *resp.Total == 0 {
 		out.Note = noLogsNote
 	}
 	k := len(resp.Services) + resp.OtherServices.Services
-	var errors, warnPlus, unknown int64
+	var errors, fatal, warnings, unknown int64
 	for _, level := range resp.Levels {
-		if level.Level == "error" {
+		switch logpattern.NormalizeLevel(level.Level) {
+		case logpattern.LevelError:
 			errors += level.Count
-		}
-		switch {
-		case logWarnPlus(level.Level):
-			warnPlus += level.Count
-		case level.Level == "" || strings.EqualFold(level.Level, "unknown"):
-			unknown += level.Count
+		case logpattern.LevelFatal:
+			fatal += level.Count
+		case logpattern.LevelWarn:
+			warnings += level.Count
+		case logpattern.LevelUnknown:
+			if level.Level == "" || strings.EqualFold(level.Level, "unknown") {
+				unknown += level.Count
+			}
 		}
 	}
+	warnPlus := errors + fatal + warnings
 	for {
 		size, err := logJSONSize(out)
 		if err != nil {
@@ -270,9 +280,27 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		out.OtherServices.Count += out.Services[i].Count
 		out.Services = out.Services[:i]
 	}
-	summary := fmt.Sprintf("共 %d 行，error %d 行，%d 个服务", resp.Total, errors, k)
+	// An unverified scope has no total. Preserve that distinction from both
+	// a verified empty range and an incomplete read that returned zero rows.
+	if resp.Total == nil || (out.Partial() && *resp.Total == 0) {
+		return w.withSpan(result(out, summaryPartial))
+	}
+	total := *resp.Total
+	summary := fmt.Sprintf("共 %d 行，%d 个服务", total, k)
+	if out.Partial() {
+		summary = fmt.Sprintf("已统计 %d 行", total)
+	}
+	if errors > 0 {
+		summary += fmt.Sprintf("，error %d 行", errors)
+	}
+	if fatal > 0 {
+		summary += fmt.Sprintf("，fatal %d 行", fatal)
+	}
+	if warnings > 0 {
+		summary += fmt.Sprintf("，warn %d 行", warnings)
+	}
 	var targets []agent.Target
-	if resp.Total == 0 {
+	if total == 0 {
 		summary = summaryNoLogs
 	} else {
 		for _, item := range resp.Services {
@@ -285,14 +313,13 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	}
 	finish := w.withTargets(targets)
 	if out.Partial() {
-		read := fmt.Sprintf("已统计 %d 行，其中 error %d 行", resp.Total, errors)
-		return finish(result(out, partialLogSummary(read, warnPlus > 0)))
+		return finish(result(out, partialLogSummary(summary, warnPlus > 0)))
 	}
 	if t.verdicts.Off {
 		return finish(result(out, summary))
 	}
 	source := cmp.Or(out.SourceKind, "Loki")
-	if resp.Total == 0 {
+	if total == 0 {
 		return w.withSpan(concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), source, "没有日志", noLogsCaveat)))
 	}
 	gaps := 0
@@ -309,9 +336,9 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	if warnPlus > t.verdicts.LogWarnLines || gaps > 0 || len(resp.Points) == 0 {
 		return finish(result(out, summary))
 	}
-	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, len(resp.Points))
+	found := fmt.Sprintf("共 %d 行、%d 个服务，没有 warn 及以上级别的日志，%d 个时间桶（全部服务合计）都有日志、没有中断", total, k, len(resp.Points))
 	if warnPlus > 0 {
-		found = fmt.Sprintf("共 %d 行、%d 个服务，warn 及以上只有 %d 行，未超过阈值 %d 行，%d 个时间桶（全部服务合计）都有日志、没有中断", resp.Total, k, warnPlus, t.verdicts.LogWarnLines, len(resp.Points))
+		found = fmt.Sprintf("共 %d 行、%d 个服务，warn 及以上只有 %d 行，未超过阈值 %d 行，%d 个时间桶（全部服务合计）都有日志、没有中断", total, k, warnPlus, t.verdicts.LogWarnLines, len(resp.Points))
 	}
 	var blind []string
 	if unknown > 0 {

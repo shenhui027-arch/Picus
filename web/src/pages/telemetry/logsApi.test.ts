@@ -1,13 +1,54 @@
 import { stringify } from 'lossless-json';
 import { expect, it, vi } from 'vitest';
 import { extractRecordRefs, recordRefExploreHref } from '../evidence/logReplay';
-import { clearLogRecord, resolveLogExplore } from './logExplore';
+import { applyLokiQuery, clearLogRecord, exploreLokiRequest, logSourceParams, resolveLogExplore, scopedLokiQuery } from './logExplore';
 
 vi.mock('../../i18n', () => ({ default: { exists: () => false, t: (key: string) => key } }));
 
-const { fetchLogRecord, logAnalysisPath, logContextPath, logLabelPath, logRecordPath, structuredLogsPath } = await import('./logsApi');
+const { fetchLogRecord, fetchLogs, logAnalysisPath, logContextPath, logLabelPath, logRecordPath, structuredLogsPath } = await import('./logsApi');
 const { toLogBuckets } = await import('./logBuckets');
-const { logServiceSelector } = await import('./links');
+const { exploreLogQuery, hostLogQuery, logServiceSelector } = await import('./links');
+
+it('keeps generated host filters distinct from identical native LogQL on pages and aggregations', async () => {
+  const range = { start: 101, end: 120 };
+  const host = 'node-"2"';
+  const params = new URLSearchParams({ host });
+  const query = exploreLogQuery(params, 'app');
+  const generated = exploreLokiRequest(params, query);
+  expect(generated).toEqual(scopedLokiQuery(hostLogQuery(host, 'app')));
+  const refresh = applyLokiQuery(params, generated, query, true);
+  expect(refresh.changed).toBe(false);
+  expect(refresh.next.has('q')).toBe(false);
+  const filter = applyLokiQuery(params, generated, query + ' | detected_level="warn"', true);
+  expect(filter.next.get('loki_host_scope')).toBe('1');
+  expect(logSourceParams(filter.next, 'loki', 'opensearch', 'app').has('loki_host_scope')).toBe(false);
+  const edit = applyLokiQuery(params, generated, query, false);
+  expect(edit.changed).toBe(true);
+  const native = exploreLokiRequest(edit.next, exploreLogQuery(edit.next, 'app'));
+  expect(native).toBe(query);
+
+  const fetchPage = vi.fn(async (_path: string) => new Response('{"items":[],"total":0}'));
+  vi.stubGlobal('fetch', fetchPage);
+  try {
+    for (const request of [native, generated]) {
+      await fetchLogs(request, range, { cursor: 'page-2', limit: 50 });
+      const page = new URL(fetchPage.mock.lastCall![0], 'http://localhost');
+      expect(page.pathname).toBe('/api/v1/telemetry/logs/query');
+      expect(page.searchParams.get('cursor')).toBe('page-2');
+      expect(page.searchParams.get('limit')).toBe('50');
+      expect(page.searchParams.get('query')).toBe(query);
+      expect(page.searchParams.get('loki_host_scope')).toBe(request === native ? null : '1');
+      page.searchParams.delete('limit');
+      page.searchParams.delete('cursor');
+      for (const kind of ['volume', 'stats', 'facets'] as const) {
+        const url = new URL(logAnalysisPath(kind, request, range), 'http://localhost');
+        expect(Object.fromEntries(url.searchParams)).toEqual(Object.fromEntries(page.searchParams));
+      }
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('keeps exact numeric tokens in the indexed document shown and copied from the drawer', async () => {
   const ref = { source: 'opensearch' as const, index: 'events', doc_id: 'alpha', revision: 'v1.a' };

@@ -9,6 +9,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
 
@@ -240,13 +241,14 @@ SELECT jsonb_build_object(
 	'total', (SELECT count(*) FROM actions)
 )::text FROM period p`
 
-// The heartbeat reports the fullest mount of each device and retains the last snapshot after it goes offline.
+// A live tunnel can outlast its last disk sample.
 const hostDiskSQL = `
 WITH ranked AS (
 	SELECT id, concat_ws(' · ', name, NULLIF(metrics->>'disk_mountpoint', '')) AS label,
 		(metrics->'disk_percent')::numeric AS value
 	FROM devices
 	WHERE last_seen_at > now() - make_interval(secs => $1)
+	  AND (` + devices.MetricsStatusSQL + `) = 'fresh'
 	  AND jsonb_typeof(metrics->'disk_percent') = 'number'
 	ORDER BY value DESC, id
 	LIMIT 10

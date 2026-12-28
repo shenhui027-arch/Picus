@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"picus/internal/redact"
+	"picus/internal/telemetry"
 )
 
 // Source is supplied by the publisher after checking access to the masked result. The snapshot
@@ -225,6 +226,11 @@ func (r *resolver) object(s Source) (map[string]any, error) {
 		if err := json.Unmarshal(s.Result, &data); err != nil {
 			return nil, Issue{Code: "source_invalid", Hint: s.Ref}
 		}
+	}
+	// Preserve the source and its observed findings for evidence rows. A
+	// partial scan cannot supply exact totals, rankings or trend buckets.
+	if s.Kind == "log_stats" && telemetry.IncompleteLogStats(s.Result) {
+		data = choose(data, "selector", "window", "note", "source_kind", "status", "coverage")
 	}
 	r.decoded[s.Ref] = data
 	return data, nil

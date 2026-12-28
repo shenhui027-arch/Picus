@@ -88,6 +88,25 @@ it('retains asset navigation when a previously counted host is absent from the i
   expect(html.match(/href="\/devices"/g)).toHaveLength(3);
 });
 
+it('counts live connections separately from health and averages only fresh host readings', () => {
+  const entry = { state: 'ok', counts: { hosts: 3, total: 3 } } as const;
+  const now = '2026-11-25T00:00:00Z';
+  const base = { status: 'online', health: 'unknown', last_seen_at: now, facts: {}, warning_codes: [] };
+  const items = [
+    { ...base, id: 1, name: 'sample-expired', metrics_status: 'stale', metrics: { at: '2026-11-24T22:00:00Z', cpu_percent: 99 } },
+    { ...base, id: 2, name: 'edge-disconnected', status: 'offline', health: 'offline', metrics_status: 'missing', metrics: null },
+    { ...base, id: 3, name: 'high-cpu', health: 'warn', metrics_status: 'fresh', warning_codes: ['cpu'],
+      metrics: { at: now, cpu_percent: 90, memory_percent: null, disk_percent: 0 } },
+  ];
+  const html = render('assets', { devices: entry }, 'viewer', client => client.setQueryData(['devices'], { items, total: 3, now }));
+  expect(html).toContain(i18n.t('overview.dashboard.hostsSummaryPartial', { online: 2, total: 3, abnormal: 3 }));
+  expect(html).toContain(i18n.t('overview.dashboard.avgUsage', { cpu: '90.00%', mem: '—', disk: '0.00%' }));
+  expect(html).toContain(devices.status.metricsStale);
+  expect(html).not.toContain('99.00%');
+  expect(html.indexOf('high-cpu')).toBeLessThan(html.indexOf('edge-disconnected'));
+  expect(html.indexOf('edge-disconnected')).toBeLessThan(html.indexOf('sample-expired'));
+});
+
 it('does not report an inspection without samples as healthy', () => {
   const run: Run = {
     id: 1, task_id: 2, trigger: 'schedule', triggered_by: '', status: 'done',

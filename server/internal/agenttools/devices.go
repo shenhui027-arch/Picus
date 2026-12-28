@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/devices"
 )
 
 const devicesSchema = `{
@@ -28,10 +28,10 @@ type deviceListDigest struct {
 func (t *toolset) queryDevices() agent.Tool {
 	out := tool("query_devices", "主机", []string{"设备清单", "服务器", "hosts", "inventory"},
 		brief("要查主机是否在线、资源是否吃紧或软硬件信息时用：返回设备列表或单台设备的详情。"),
-		"查询接入平台的设备（装了 Edge 的主机）及其事实。不带参数时列出全部设备的紧凑信息：Edge 运行形态、状态（online 在线、offline 离线）、健康（ok、warn、offline）、需要关注的项、主要 IP、系统、"+
-			"最近一次上报的 CPU / 内存 / 磁盘使用率（百分比）和最后上报时间；给 id 或唯一的 name 时返回这台设备的详细事实：系统与内核、CPU 型号与核数、内存大小、启动时间、磁盘与网卡。"+
-			"使用率是最近一次心跳的快照；设备离线时它可能已经过期，请先看 status 和 last_seen_at。读不到的数值是 null，不是 0。"+
-			"何时用：确认告警对应的主机是什么、在不在线、资源是否吃紧。",
+		"查询接入平台的主机。不带参数时列出 Edge 运行形态、连接状态、资源健康、告警项、主要 IP、系统和当前 CPU、内存、磁盘使用率（百分比）。"+
+			"指定 id 或唯一名称可查看系统与内核、CPU、内存、启动时间、磁盘与网卡。"+
+			"status 和 last_seen_at 反映连接，metrics_status 说明采样是否新鲜（fresh）、过期（stale）或缺失（missing）。"+
+			"health 为 ok、warn、unknown 或 offline。单项超阈值即可告警，缺失项为 null，不能据此确认资源正常。",
 		devicesSchema, t.runDevices)
 	out.Digest = digestOf(t.verdicts, func(v *deviceListDigest) (any, string) {
 		if v.Total == nil || *v.Total != 0 {
@@ -43,52 +43,9 @@ func (t *toolset) queryDevices() agent.Tool {
 	return out
 }
 
-// deviceView is a device as the devices route answers it.
-type deviceView struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	Status      string     `json:"status"`
-	Health      string     `json:"health"`
-	Warnings    []string   `json:"warnings"`
-	PrimaryIP   string     `json:"primary_ip"`
-	EdgeRuntime string     `json:"edge_runtime"`
-	EdgeVersion string     `json:"edge_version"`
-	EnrolledAt  time.Time  `json:"enrolled_at"`
-	LastSeenAt  *time.Time `json:"last_seen_at"`
-	Facts       struct {
-		Hostname        string    `json:"hostname"`
-		OS              string    `json:"os"`
-		Platform        string    `json:"platform"`
-		PlatformVersion string    `json:"platform_version"`
-		KernelVersion   string    `json:"kernel_version"`
-		Arch            string    `json:"arch"`
-		CPUModel        string    `json:"cpu_model"`
-		CPUCores        int       `json:"cpu_cores"`
-		MemoryBytes     uint64    `json:"memory_bytes"`
-		BootTime        time.Time `json:"boot_time"`
-		Disks           []struct {
-			Mountpoint string `json:"mountpoint"`
-			Device     string `json:"device"`
-			FSType     string `json:"fstype"`
-			TotalBytes uint64 `json:"total_bytes"`
-		} `json:"disks"`
-		Interfaces []struct {
-			Name  string   `json:"name"`
-			MAC   string   `json:"mac"`
-			Addrs []string `json:"addrs"`
-			Up    bool     `json:"up"`
-		} `json:"interfaces"`
-	} `json:"facts"`
-	Metrics *struct {
-		At             time.Time `json:"at"`
-		CPUPercent     *float64  `json:"cpu_percent"`
-		MemoryPercent  *float64  `json:"memory_percent"`
-		DiskPercent    *float64  `json:"disk_percent"`
-		DiskMountpoint string    `json:"disk_mountpoint"`
-	} `json:"metrics"`
-}
+type deviceView = devices.Device
 
-func (d deviceView) system() string {
+func deviceSystem(d deviceView) string {
 	return strings.TrimSpace(d.Facts.Platform + " " + d.Facts.PlatformVersion)
 }
 
@@ -128,18 +85,20 @@ func (t *toolset) runDevices(ctx context.Context, user auth.User, raw json.RawMe
 
 func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 	type item struct {
-		ID          int64    `json:"id"`
-		Name        string   `json:"name"`
-		Status      string   `json:"status"`
-		Health      string   `json:"health"`
-		Warnings    []string `json:"warnings,omitempty"`
-		PrimaryIP   string   `json:"primary_ip,omitempty"`
-		EdgeRuntime string   `json:"edge_runtime"`
-		System      string   `json:"system,omitempty"`
-		CPUPercent  any      `json:"cpu_percent"`
-		MemPercent  any      `json:"memory_percent"`
-		DiskPercent any      `json:"disk_percent"`
-		LastSeenAt  string   `json:"last_seen_at,omitempty"`
+		ID            int64    `json:"id"`
+		Name          string   `json:"name"`
+		Status        string   `json:"status"`
+		Health        string   `json:"health"`
+		Warnings      []string `json:"warnings,omitempty"`
+		PrimaryIP     string   `json:"primary_ip,omitempty"`
+		EdgeRuntime   string   `json:"edge_runtime"`
+		System        string   `json:"system,omitempty"`
+		CPUPercent    any      `json:"cpu_percent"`
+		MemPercent    any      `json:"memory_percent"`
+		DiskPercent   any      `json:"disk_percent"`
+		MetricsStatus string   `json:"metrics_status"`
+		MetricsAt     string   `json:"metrics_at,omitempty"`
+		LastSeenAt    string   `json:"last_seen_at,omitempty"`
 	}
 	out := struct {
 		Total   int    `json:"total"`
@@ -157,10 +116,13 @@ func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 		}
 		it := item{
 			ID: d.ID, Name: d.Name, Status: d.Status, Health: d.Health, Warnings: d.Warnings, PrimaryIP: d.PrimaryIP,
-			EdgeRuntime: d.EdgeRuntime, System: d.system(), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
+			EdgeRuntime: d.EdgeRuntime, System: deviceSystem(d), LastSeenAt: t.formatTimePtr(d.LastSeenAt), MetricsStatus: d.MetricsStatus,
 		}
 		if d.Metrics != nil {
-			it.CPUPercent, it.MemPercent, it.DiskPercent = numberPtr(d.Metrics.CPUPercent), numberPtr(d.Metrics.MemoryPercent), numberPtr(d.Metrics.DiskPercent)
+			it.MetricsAt = t.formatTime(d.Metrics.At)
+		}
+		if m := d.CurrentMetrics(); m != nil {
+			it.CPUPercent, it.MemPercent, it.DiskPercent = numberPtr(m.CPUPercent), numberPtr(m.MemoryPercent), numberPtr(m.DiskPercent)
 		}
 		out.Devices = append(out.Devices, it)
 	}
@@ -168,7 +130,7 @@ func (t *toolset) deviceList(devices []deviceView) (agent.ToolResult, error) {
 		out.Note = "还没有设备接入。"
 		return result(out, "没有接入的设备")
 	}
-	out.Note = "使用率是各设备最近一次心跳的快照，离线设备的数值可能已过期。"
+	out.Note = "使用率只展示在线主机的新鲜样本。metrics_at 是采样时间，last_seen_at 是最近连接活动时间。"
 	summary := fmt.Sprintf("%d 台设备，%d 台在线", out.Total, out.Online)
 	if out.Warn > 0 {
 		summary += fmt.Sprintf("，%d 台资源告警", out.Warn)
@@ -221,34 +183,37 @@ func (t *toolset) deviceDetail(d deviceView) (agent.ToolResult, error) {
 		DiskMountpoint string `json:"disk_mountpoint,omitempty"`
 	}
 	out := struct {
-		ID          int64    `json:"id"`
-		Name        string   `json:"name"`
-		Status      string   `json:"status"`
-		Health      string   `json:"health"`
-		Warnings    []string `json:"warnings,omitempty"`
-		PrimaryIP   string   `json:"primary_ip,omitempty"`
-		EdgeRuntime string   `json:"edge_runtime"`
-		EdgeVersion string   `json:"edge_version,omitempty"`
-		EnrolledAt  string   `json:"enrolled_at"`
-		LastSeenAt  string   `json:"last_seen_at,omitempty"`
-		Hostname    string   `json:"hostname"`
-		OS          string   `json:"os"`
-		System      string   `json:"system,omitempty"`
-		Kernel      string   `json:"kernel,omitempty"`
-		Arch        string   `json:"arch,omitempty"`
-		CPUModel    string   `json:"cpu_model,omitempty"`
-		CPUCores    int      `json:"cpu_cores"`
-		MemoryGB    any      `json:"memory_gb"`
-		BootTime    string   `json:"boot_time,omitempty"`
-		Disks       []disk   `json:"disks"`
-		Interfaces  []iface  `json:"interfaces"`
-		Metrics     *metrics `json:"latest_metrics"`
-		Note        string   `json:"note,omitempty"`
+		ID            int64    `json:"id"`
+		Name          string   `json:"name"`
+		Status        string   `json:"status"`
+		Health        string   `json:"health"`
+		Warnings      []string `json:"warnings,omitempty"`
+		PrimaryIP     string   `json:"primary_ip,omitempty"`
+		EdgeRuntime   string   `json:"edge_runtime"`
+		EdgeVersion   string   `json:"edge_version,omitempty"`
+		EnrolledAt    string   `json:"enrolled_at"`
+		LastSeenAt    string   `json:"last_seen_at,omitempty"`
+		Hostname      string   `json:"hostname"`
+		OS            string   `json:"os"`
+		System        string   `json:"system,omitempty"`
+		Kernel        string   `json:"kernel,omitempty"`
+		Arch          string   `json:"arch,omitempty"`
+		CPUModel      string   `json:"cpu_model,omitempty"`
+		CPUCores      int      `json:"cpu_cores"`
+		MemoryGB      any      `json:"memory_gb"`
+		BootTime      string   `json:"boot_time,omitempty"`
+		Disks         []disk   `json:"disks"`
+		Interfaces    []iface  `json:"interfaces"`
+		Metrics       *metrics `json:"latest_metrics"`
+		MetricsStatus string   `json:"metrics_status"`
+		MetricsAt     string   `json:"metrics_at,omitempty"`
+		Note          string   `json:"note,omitempty"`
 	}{
 		ID: d.ID, Name: d.Name, Status: d.Status, Health: d.Health, Warnings: d.Warnings, PrimaryIP: d.PrimaryIP,
 		EdgeRuntime: d.EdgeRuntime, EdgeVersion: d.EdgeVersion, EnrolledAt: t.formatTime(d.EnrolledAt), LastSeenAt: t.formatTimePtr(d.LastSeenAt),
-		Hostname: d.Facts.Hostname, OS: d.Facts.OS, System: d.system(), Kernel: d.Facts.KernelVersion, Arch: d.Facts.Arch,
-		CPUModel: d.Facts.CPUModel, CPUCores: d.Facts.CPUCores, MemoryGB: number(float64(d.Facts.MemoryBytes) / gib),
+		Hostname: d.Facts.Hostname, OS: d.Facts.OS, System: deviceSystem(d), Kernel: d.Facts.KernelVersion, Arch: d.Facts.Arch,
+		MetricsStatus: d.MetricsStatus,
+		CPUModel:      d.Facts.CPUModel, CPUCores: d.Facts.CPUCores, MemoryGB: number(float64(d.Facts.MemoryBytes) / gib),
 		Disks: []disk{}, Interfaces: []iface{},
 	}
 	if !d.Facts.BootTime.IsZero() {
@@ -260,13 +225,19 @@ func (t *toolset) deviceDetail(d deviceView) (agent.ToolResult, error) {
 	for _, x := range d.Facts.Interfaces {
 		out.Interfaces = append(out.Interfaces, iface{x.Name, x.Up, x.Addrs})
 	}
-	if m := d.Metrics; m != nil {
-		out.Metrics = &metrics{t.formatTime(m.At), numberPtr(m.CPUPercent), numberPtr(m.MemoryPercent), numberPtr(m.DiskPercent), m.DiskMountpoint}
-		out.Note = "latest_metrics 是最近一次心跳的快照，时间见 at；设备离线时可能已过期。"
+	if d.Metrics != nil {
+		out.MetricsAt = t.formatTime(d.Metrics.At)
+	}
+	if m := d.CurrentMetrics(); m != nil {
+		out.Metrics = &metrics{out.MetricsAt, numberPtr(m.CPUPercent), numberPtr(m.MemoryPercent), numberPtr(m.DiskPercent), m.DiskMountpoint}
+		out.Note = "latest_metrics 是最近有效样本，null 表示该项缺失。"
 	} else {
-		out.Note = "这台设备还没有上报过使用率。"
+		out.Note = "当前没有可用的资源读数，不能据此判断资源正常。"
 	}
 	summary := fmt.Sprintf("设备 %s，%s", d.Name, map[string]string{"online": "在线", "offline": "离线"}[d.Status])
+	if d.Health == "unknown" {
+		summary += "，资源健康未知"
+	}
 	if len(d.Warnings) > 0 {
 		summary += "，需要关注：" + strings.Join(d.Warnings, "、")
 	}

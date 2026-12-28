@@ -120,7 +120,6 @@ type agentRow struct {
 	BootID             string
 	Hostname           string
 	Facts              edgeproto.HostFacts
-	Metrics            *edgeproto.Metrics
 	EdgeVersion        string
 	Capabilities       []Capability
 	MergeBlocked       bool
@@ -648,7 +647,7 @@ func (s *store) agentsOf(ctx context.Context, deviceIDs ...int64) (map[int64][]a
 const pendingKey = "_replacement_pending"
 
 func readAgents(ctx context.Context, query func(context.Context, string, ...any) (pgx.Rows, error), where string, args ...any) (map[int64][]agentRow, error) {
-	rows, err := query(ctx, `SELECT id, device_id, runtime, machine_id, boot_id, hostname, facts, metrics,
+	rows, err := query(ctx, `SELECT id, device_id, runtime, machine_id, boot_id, hostname, facts,
 		edge_version, capabilities, merge_blocked, enrolled_at, last_seen_at,
 		COALESCE(last_seen_at > now() - make_interval(secs => $1), false), facts ? '`+pendingKey+`'
 		FROM edge_agents `+where, append([]any{edgeproto.OfflineAfter.Seconds()}, args...)...)
@@ -659,19 +658,14 @@ func readAgents(ctx context.Context, query func(context.Context, string, ...any)
 	out := map[int64][]agentRow{}
 	for rows.Next() {
 		var a agentRow
-		var facts, metrics []byte
+		var facts []byte
 		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Runtime, &a.MachineID, &a.BootID, &a.Hostname,
-			&facts, &metrics, &a.EdgeVersion, &a.Capabilities, &a.MergeBlocked, &a.EnrolledAt, &a.LastSeenAt,
+			&facts, &a.EdgeVersion, &a.Capabilities, &a.MergeBlocked, &a.EnrolledAt, &a.LastSeenAt,
 			&a.Online, &a.PendingReplacement); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(facts, &a.Facts); err != nil {
 			a.Facts = edgeproto.HostFacts{}
-		}
-		if len(metrics) != 0 {
-			if err := json.Unmarshal(metrics, &a.Metrics); err != nil {
-				a.Metrics = nil
-			}
 		}
 		out[a.DeviceID] = append(out[a.DeviceID], a)
 	}
@@ -750,15 +744,16 @@ func recordOnline(ctx context.Context, tx pgx.Tx, deviceID int64) error {
 	return err
 }
 
+// A missing ID is not evidence that the machine changed. Keep the last known value
+// privately for sample comparisons only, never for routing or merging devices.
+const sampleIdentitySQL = `COALESCE(NULLIF(machine_id, ''), facts->>'_sample_machine_id') AS sample_machine,
+	COALESCE(NULLIF(boot_id, ''), facts->>'_sample_boot_id') AS sample_boot`
+
 // saveAgentFacts stores an agent's facts and refreshes the device's merged facts. identityChanged
 // is true when the agent reported a machine ID or boot ID different from the stored ones, and the
 // caller then runs reconcileAgent.
 func (s *store) saveAgentFacts(ctx context.Context, agentID int64, facts edgeproto.HostFacts) (identityChanged bool, err error) {
 	cleanMachineIdentity(&facts)
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return false, err
-	}
 	var oldMachineID, oldBootID string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		deviceID, err := lockAgentDevice(ctx, tx, agentID)
@@ -766,8 +761,9 @@ func (s *store) saveAgentFacts(ctx context.Context, agentID int64, facts edgepro
 			return err
 		}
 		var pending bool
-		if err := tx.QueryRow(ctx, `SELECT machine_id, boot_id, facts ? $2 FROM edge_agents
-			WHERE id = $1 FOR UPDATE`, agentID, pendingKey).Scan(&oldMachineID, &oldBootID, &pending); err != nil {
+		var sampleMachine, sampleBoot *string
+		if err := tx.QueryRow(ctx, `SELECT machine_id, boot_id, facts ? $2, `+sampleIdentitySQL+` FROM edge_agents
+			WHERE id = $1 FOR UPDATE`, agentID, pendingKey).Scan(&oldMachineID, &oldBootID, &pending, &sampleMachine, &sampleBoot); err != nil {
 			return err
 		}
 		if pending {
@@ -779,9 +775,27 @@ func (s *store) saveAgentFacts(ctx context.Context, agentID int64, facts edgepro
 		if err := tx.QueryRow(ctx, "SELECT facts FROM devices WHERE id = $1", deviceID).Scan(&previous); err != nil {
 			return err
 		}
+		reset := sampleMachine != nil && facts.MachineID != "" && *sampleMachine != facts.MachineID ||
+			sampleBoot != nil && facts.BootID != "" && *sampleBoot != facts.BootID
+		stored := struct {
+			edgeproto.HostFacts
+			SampleMachine *string `json:"_sample_machine_id,omitempty"`
+			SampleBoot    *string `json:"_sample_boot_id,omitempty"`
+		}{HostFacts: facts}
+		if !reset && facts.MachineID == "" {
+			stored.SampleMachine = sampleMachine
+		}
+		if !reset && facts.BootID == "" {
+			stored.SampleBoot = sampleBoot
+		}
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE edge_agents SET facts = $2, runtime = $3, machine_id = $4,
-			boot_id = $5, hostname = $6, last_seen_at = greatest(last_seen_at, now()) WHERE id = $1`,
-			agentID, raw, agentRuntime(facts), facts.MachineID, facts.BootID, facts.Hostname); err != nil {
+			boot_id = $5, hostname = $6, last_seen_at = greatest(last_seen_at, now()),
+			metrics = CASE WHEN $7 THEN NULL ELSE metrics END WHERE id = $1`,
+			agentID, raw, agentRuntime(facts), facts.MachineID, facts.BootID, facts.Hostname, reset); err != nil {
 			return err
 		}
 		identityChanged = facts.MachineID != "" && facts.MachineID != oldMachineID || facts.BootID != oldBootID
@@ -820,8 +834,22 @@ func (s *store) saveAgentFacts(ctx context.Context, agentID int64, facts edgepro
 	return identityChanged, err
 }
 
-// saveAgentMetrics stores an agent's heartbeat; the device shows its host layer owner's figures.
+// Select a whole snapshot, never mixing readings across times or Edges. A host Edge wins
+// a tie. A hello, facts refresh or ownership change must use the same ordering as a heartbeat.
+// A second Edge may still be reporting the previous boot. Leave its own snapshot
+// intact but do not attribute it to a host with a conflicting known identity.
+const latestMetricsSQL = `(WITH candidates AS (
+	SELECT id, metrics, 'host' = ANY(capabilities) AS owns_host, ` + sampleIdentitySQL + `
+	FROM edge_agents WHERE device_id = $1 AND NOT (facts ? '` + pendingKey + `')
+) SELECT metrics FROM candidates a WHERE ` + validSampleSQL + ` AND NOT EXISTS (
+	SELECT 1 FROM candidates h WHERE h.owns_host AND (a.sample_machine <> h.sample_machine OR a.sample_boot <> h.sample_boot)
+) ORDER BY ` + sampleTimeSQL + ` DESC, owns_host DESC, id DESC LIMIT 1)`
+
+// Every frame proves liveness. Only a newer sample advances the sending Edge's snapshot.
 func (s *store) saveAgentMetrics(ctx context.Context, agentID int64, metrics edgeproto.Metrics) error {
+	if !metrics.At.After(time.Time{}) || (metrics.CPUPercent == nil && metrics.MemoryPercent == nil && metrics.DiskPercent == nil) {
+		return s.touchAgent(ctx, agentID)
+	}
 	raw, err := json.Marshal(metrics)
 	if err != nil {
 		return err
@@ -831,18 +859,19 @@ func (s *store) saveAgentMetrics(ctx context.Context, agentID int64, metrics edg
 		if err != nil {
 			return err
 		}
-		var pending, owner bool
-		if err := tx.QueryRow(ctx, `UPDATE edge_agents SET metrics = $2, last_seen_at = greatest(last_seen_at, now()) WHERE id = $1
-			RETURNING facts ? $3, 'host' = ANY(capabilities)`, agentID, raw, pendingKey).Scan(&pending, &owner); err != nil {
+		var pending bool
+		if err := tx.QueryRow(ctx, `UPDATE edge_agents SET last_seen_at = greatest(last_seen_at, now()),
+			metrics = CASE WHEN $4::timestamptz <= statement_timestamp()
+				AND (`+validSampleSQL+` IS NOT TRUE OR $4 > `+sampleTimeSQL+`)
+				THEN $2::jsonb ELSE metrics END WHERE id = $1
+			RETURNING facts ? $3`, agentID, raw, pendingKey, metrics.At).Scan(&pending); err != nil {
 			return err
 		}
 		if pending {
 			return nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE devices SET last_seen_at = greatest(last_seen_at, now()), metrics = CASE
-			WHEN $3 OR NOT EXISTS (SELECT 1 FROM edge_agents WHERE device_id = $1 AND 'host' = ANY(capabilities)
-				AND last_seen_at > now() - make_interval(secs => $4)) THEN $2::jsonb ELSE metrics END
-			WHERE id = $1`, deviceID, raw, owner, edgeproto.OfflineAfter.Seconds())
+		_, err = tx.Exec(ctx, `UPDATE devices SET last_seen_at = greatest(last_seen_at, now()),
+			metrics = `+latestMetricsSQL+` WHERE id = $1`, deviceID)
 		return err
 	})
 }
@@ -907,21 +936,13 @@ func (s *store) refreshDevice(ctx context.Context, tx pgx.Tx, deviceID int64) er
 	if err != nil {
 		return err
 	}
-	var metrics []byte
-	if owner.Metrics != nil {
-		metrics, err = json.Marshal(owner.Metrics)
-		if err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(ctx, `UPDATE devices SET name = COALESCE(NULLIF($2, ''), name), facts = $3,
-		machine_id = $4, edge_version = $5, metrics = $6, last_seen_at = $7 WHERE id = $1`,
-		deviceID, facts.Hostname, rawFacts, machineID, owner.EdgeVersion, metrics, lastSeenAt); err != nil {
-		return err
-	}
 	batch := &pgx.Batch{}
 	for _, a := range agents {
 		batch.Queue("UPDATE edge_agents SET capabilities = $2 WHERE id = $1", a.ID, capabilitiesFor(assign, a.ID))
 	}
+	// The sample projection uses the new host owner, including on a split or handover.
+	batch.Queue(`UPDATE devices SET name = COALESCE(NULLIF($2, ''), name), facts = $3,
+		machine_id = $4, edge_version = $5, metrics = `+latestMetricsSQL+`, last_seen_at = $6 WHERE id = $1`,
+		deviceID, facts.Hostname, rawFacts, machineID, owner.EdgeVersion, lastSeenAt)
 	return tx.SendBatch(ctx, batch).Close()
 }

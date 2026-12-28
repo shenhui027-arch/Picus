@@ -1,5 +1,6 @@
 import type { MapComponent, MapStatus, MapTier, MapView } from './api';
 import type { TopoEdge, TopoNode } from '../api';
+import type { sampleIssue } from '../../devices/status';
 import { componentAbbr, STATUS_RANK } from './visual';
 
 /**
@@ -19,6 +20,7 @@ export interface DeployHostInfo {
   online: boolean;
   group?: string; // cluster / room, for ordering
   edgeRuntimes?: string[];
+  sampleIssue?: ReturnType<typeof sampleIssue>;
   metrics?: { cpu?: number; memory?: number; disk?: number }; // percent 0–100
 }
 

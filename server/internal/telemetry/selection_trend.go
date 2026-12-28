@@ -31,7 +31,7 @@ func (m *Module) selectedServiceTrend(w http.ResponseWriter, r *http.Request, _ 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	dialects, err := m.traceMetricProbeAt(ctx, prom, base, tr)
+	dialects, err := m.serviceTraceMetrics(ctx, prom, base, tr, q)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return

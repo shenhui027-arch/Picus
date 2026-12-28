@@ -51,6 +51,41 @@ func TestGeneratedLogScopesUseDetectedLabel(t *testing.T) {
 	}
 }
 
+func TestLogStatsSeverityCoverage(t *testing.T) {
+	const args = `{"service":"checkout"}`
+	const partial = `"source_kind":"elasticsearch","status":"partial","coverage":{"status":"partial","complete":false}`
+	for _, tc := range []struct {
+		name, body, signal string
+	}{
+		{"unverified scope", `{` + partial + `,"levels":[],"services":[],"points":[]}`, ""},
+		{"unclassified tail", `{` + partial + `,"total":3,"levels":[{"level":"info","count":2},{"level":"other","count":1}]}`, ""},
+		{"observed severe alias", `{` + partial + `,"total":3,"levels":[{"level":"CrIt","count":2},{"level":"other","count":1}]}`, "fatal 2 行"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, out := mustRun(t, newFake(map[string]reply{logStatsAPI: ok(tc.body)}), "log_stats", args)
+			if out["partial"] != true || asMap(t, out["coverage"])["complete"] != false || res.Conclusion != "" ||
+				!strings.Contains(res.Summary, summaryPartial) || strings.Contains(res.Summary, "error 0") {
+				t.Fatalf("incomplete statistics presented as exact: %+v", res)
+			}
+			if tc.signal == "" {
+				if res.Observation != agent.ObservationPartialScan {
+					t.Fatalf("inconclusive read marked as evidence: %+v", res)
+				}
+			} else if res.Observation != "" || !strings.Contains(res.Summary, tc.signal) {
+				t.Fatalf("lost observed signal: %+v", res)
+			}
+			levels := asList(t, out["levels"])
+			if len(levels) == 0 {
+				if _, ok := out["total"]; ok || strings.Contains(res.Summary, "0 行") {
+					t.Fatalf("missing scope total became zero: %+v", res)
+				}
+			} else if len(levels) != 2 || out["total"] != float64(3) || asMap(t, levels[1])["level"] != "other" || asMap(t, levels[1])["count"] != float64(1) {
+				t.Fatalf("lost omitted counts: %s", res.Content)
+			}
+		})
+	}
+}
+
 func TestLogOverviewEnvironment(t *testing.T) {
 	const plainArgs = `{"services":["payments"],"lookback_minutes":10}`
 	const scopedArgs = `{"services":["payments"],"environment":" prod ","lookback_minutes":10}`

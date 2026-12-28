@@ -769,7 +769,7 @@ func TestUnreadableMetricsStayMissing(t *testing.T) {
 	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
 
 	got := e.getDevice(d.ID)
-	if got.Status != "online" || got.Health != "ok" || len(got.Warnings) != 0 {
+	if got.Status != "online" || got.MetricsStatus != "fresh" || got.Health != "unknown" || len(got.Warnings) != 0 {
 		t.Errorf("status/health/warnings = %s/%s/%v", got.Status, got.Health, got.Warnings)
 	}
 	if got.Metrics.CPUPercent != nil || got.Metrics.DiskPercent != nil || got.Metrics.MemoryPercent == nil {
@@ -779,6 +779,59 @@ func TestUnreadableMetricsStayMissing(t *testing.T) {
 	for _, want := range []string{`"cpu_percent":null`, `"disk_percent":null`, `"memory_percent":40`} {
 		if !bytes.Contains(body, []byte(want)) {
 			t.Errorf("response lacks %s: %s", want, body)
+		}
+	}
+}
+
+func TestHeartbeatLivenessDoesNotRefreshSamples(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	conn := e.bringOnline(d, "1.0")
+	got := e.getDevice(d.ID)
+	at := *got.LastSeenAt
+	pulse := func(sample edgeproto.Metrics) {
+		t.Helper()
+		before := *got.LastSeenAt
+		send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: sample})
+		eventually(t, "connection advanced", func() bool {
+			got = e.getDevice(d.ID)
+			return got.LastSeenAt.After(before)
+		})
+	}
+	for _, sample := range []edgeproto.Metrics{
+		{}, {At: at}, {CPUPercent: pct(30)}, {At: at.Add(time.Hour), CPUPercent: pct(99)},
+	} {
+		pulse(sample)
+		if got.Status != "online" || got.Health != "unknown" || got.MetricsStatus != "missing" || got.Metrics != nil {
+			t.Fatalf("heartbeat without usable sample: %+v", got)
+		}
+	}
+	// An older server could store a timestamp with three nulls. It cannot outrank a
+	// real measurement or establish health while the new server waits for one.
+	mustExec(t, e.pool, `WITH seeded AS (
+		UPDATE edge_agents SET metrics = jsonb_build_object('at', now(), 'cpu_percent', null,
+			'memory_percent', null, 'disk_percent', null) WHERE device_id = $1 RETURNING metrics)
+		UPDATE devices SET metrics = seeded.metrics FROM seeded WHERE id = $1`, d.ID)
+	if got = e.getDevice(d.ID); got.MetricsStatus != "missing" || got.Health != "unknown" || got.Metrics != nil {
+		t.Fatalf("legacy empty sample: %+v", got)
+	}
+	old := at.Add(-edgeproto.OfflineAfter)
+	pulse(edgeproto.Metrics{At: old, DiskPercent: pct(98)})
+	pulse(edgeproto.Metrics{At: at})
+	if got.MetricsStatus != "stale" || got.Metrics == nil || !got.Metrics.At.Equal(old) ||
+		got.CurrentMetrics() != nil || got.Health != "unknown" || len(got.WarningCodes) != 0 {
+		t.Fatalf("keepalive refreshed or lost old sample: %+v", got)
+	}
+	pulse(edgeproto.Metrics{At: at, MemoryPercent: pct(devices.WarnPercent)})
+	pulse(edgeproto.Metrics{At: at.Add(-time.Second), CPUPercent: pct(1), MemoryPercent: pct(2), DiskPercent: pct(3)})
+	pulse(edgeproto.Metrics{At: at, MemoryPercent: pct(0)})
+	pulse(edgeproto.Metrics{})
+	for _, item := range []devices.Device{got, e.listDevices()[0]} {
+		m := item.CurrentMetrics()
+		if m == nil || !m.At.Equal(at) || m.CPUPercent != nil || m.DiskPercent != nil ||
+			m.MemoryPercent == nil || *m.MemoryPercent != devices.WarnPercent ||
+			item.Health != "warn" || len(item.WarningCodes) != 1 || item.WarningCodes[0] != "memory" {
+			t.Fatalf("late, duplicate or empty frame changed a warning: %+v", item)
 		}
 	}
 }
