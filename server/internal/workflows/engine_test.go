@@ -34,13 +34,16 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// fakeNotifier records what it was asked to send; a delivery stays "queued" until the test says otherwise.
+// fakeNotifier records what it was asked to send; a delivery stays "pending" until the test says otherwise.
 type fakeNotifier struct {
 	mu     sync.Mutex
 	sent   []string // titles
 	outs   []notify.Outgoing
 	status map[int64]string
 	next   int64
+}
+
+func (*fakeNotifier) UseWorkflowDeadline(func(context.Context, pgx.Tx, int64, int64) (*time.Time, error)) {
 }
 
 func (f *fakeNotifier) Channels(context.Context) ([]notify.ChannelRef, error) {
@@ -70,7 +73,7 @@ func (f *fakeNotifier) SendTo(_ context.Context, _ pgx.Tx, out notify.Outgoing) 
 	if f.status == nil {
 		f.status = map[int64]string{}
 	}
-	f.status[f.next] = "queued"
+	f.status[f.next] = "pending"
 	return []int64{f.next}, nil
 }
 
@@ -84,15 +87,20 @@ func (f *fakeNotifier) Deliveries(_ context.Context, ids []int64) ([]notify.Deli
 	return out, nil
 }
 
-func (f *fakeNotifier) Abandon(_ context.Context, _ pgx.Tx, ids []int64, _ string) error {
+func (f *fakeNotifier) Abandon(_ context.Context, _ pgx.Tx, _ int64, ids []int64, reason string) ([]notify.DeliveryState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	var states []notify.DeliveryState
 	for _, id := range ids {
-		if f.status[id] == "queued" {
-			f.status[id] = "failed"
+		d := notify.DeliveryState{ID: id, Channel: "ops", Status: f.status[id]}
+		if d.Status == "pending" || d.Status == "retrying" {
+			d.Status, d.ErrorCode = "failed", "notify.delivery_abandoned"
+			d.ErrorParams = map[string]any{"reason": reason}
+			f.status[id] = d.Status
 		}
+		states = append(states, d)
 	}
-	return nil
+	return states, nil
 }
 
 func (f *fakeNotifier) setAll(status string) {

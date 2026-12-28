@@ -47,7 +47,8 @@ func (s *Service) recordCycleTriggers(ctx context.Context, tx pgx.Tx, incidentID
 		if err != nil {
 			return nil, err
 		}
-		return append(changes, Change{Kind: ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity, Quiet: quiet}), nil
+		return append(changes, Change{Kind: ChangeCycleTriggered, Incident: inc, Cycle: inc.Activity, Quiet: quiet,
+			Escalated: before.ID == inc.ID && inc.Severity < before.Severity}), nil
 	}
 
 	if err := tx.QueryRow(ctx, `INSERT INTO incident_alert_cycles

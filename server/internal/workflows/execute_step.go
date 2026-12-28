@@ -491,7 +491,7 @@ func (m *Module) runNotify(ctx context.Context, run Run, stepID string, cfg Noti
 			return err
 		}
 		ids, err := m.deps.Notifier.SendTo(ctx, tx, notify.Outgoing{ChannelID: cfg.ChannelID, Title: cfg.Title,
-			Text: text, Actor: workflowUser.Username, Origin: runTarget(run.ID)})
+			Text: text, Actor: workflowUser.Username, Origin: runTarget(run.ID), WorkflowRunID: run.ID})
 		if err != nil || len(ids) == 0 {
 			return err
 		}

@@ -250,8 +250,13 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1, 0)
+	// Explicit evidence may confirm the exact timestamp previously inferred by reconciliation.
+	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET reconciled_at=ends_at, resolved_received_at=ends_at+interval '1m' WHERE fingerprint='escalated'`); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0)
 	// An end copied from receipt time gives only an upper bound, even with no reconciliation.
-	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET resolved_received_at=ends_at WHERE fingerprint='escalated'`); err != nil {
+	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET reconciled_at=NULL, resolved_received_at=ends_at WHERE fingerprint='escalated'`); err != nil {
 		t.Fatal(err)
 	}
 	check(0, 1)

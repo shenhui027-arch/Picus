@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/alertmanager"
+	"picus/internal/config"
 )
 
 func TestReconcile(t *testing.T) {
@@ -307,6 +309,203 @@ func TestReconcile(t *testing.T) {
 	})
 }
 
+func TestRetractInferredRecovery(t *testing.T) {
+	ctx := t.Context()
+	start := t0.Truncate(time.Microsecond)
+	inferred := start.Add(reconcileGrace + reconcileInterval)
+	confirmed := inferred.Add(reconcileInterval)
+	alert := firing("CPU", "fp1", start)
+	snapshot := func(rounds alertmanager.AlertRounds) ActiveFingerprints {
+		return func(context.Context) (alertmanager.AlertRounds, error) { return rounds, nil }
+	}
+	listed := func(fp string, at time.Time, state string) alertmanager.AlertRounds {
+		return alertmanager.AlertRounds{fp: {at.Truncate(time.Millisecond): {
+			AlertState: alertmanager.AlertState{State: state},
+		}}}
+	}
+	active := snapshot(listed("fp1", start, "active"))
+	empty := snapshot(nil)
+	check := func(e *testEnv, source ActiveFingerprints, at time.Time, previous map[string]struct{}) map[string]struct{} {
+		e.t.Helper()
+		missing, err := e.service.reconcileOnce(ctx, source, at, previous)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		return missing
+	}
+	infer := func(e *testEnv, source ActiveFingerprints) {
+		e.t.Helper()
+		previous := check(e, source, inferred.Add(-reconcileInterval), nil)
+		check(e, source, inferred, previous)
+	}
+	t.Run("only a fresh complete snapshot can restore the original settled card", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert)
+		inc := e.only()
+		cycle := e.cycles(inc.ID)[0]
+		if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/acknowledge", inc.ID), "{}", e.login("ops", "operator")); rec.Code != http.StatusOK {
+			t.Fatal(rec.Body)
+		}
+		infer(e, empty)
+		e.passStabilityWindow()
+		e.restart(e.changes)
+		e.mustSend(alert)
+		if err := e.service.refreshSuppression(ctx, active); err != nil {
+			t.Fatal(err)
+		}
+		check(e, active, inferred, nil)
+		check(e, snapshot(listed("fp1", start.Add(time.Second), "active")), confirmed, nil)
+		uncertain := alertmanager.AlertRounds{"fp1": {start.Truncate(time.Millisecond): {
+			AlertState: alertmanager.AlertState{State: "active"}, Uncertain: true,
+		}}}
+		check(e, snapshot(uncertain), confirmed, nil)
+		failed := func(ctx context.Context) (alertmanager.AlertRounds, error) {
+			rounds, _ := active(ctx)
+			return rounds, errors.New("one member failed")
+		}
+		if _, err := e.service.reconcileOnce(ctx, failed, confirmed, nil); err == nil {
+			t.Fatal("failed lookup was accepted")
+		}
+		if got := e.only(); got.Status != StatusResolved || got.FiringCount != 0 {
+			t.Fatalf("replay or inconclusive evidence retracted the recovery: %+v", got)
+		}
+		suppressed := snapshot(alertmanager.AlertRounds{"fp1": {start.Truncate(time.Millisecond): {
+			AlertState: alertmanager.AlertState{State: "suppressed", SilencedBy: []string{"s1"}},
+		}}})
+		check(e, suppressed, confirmed, nil)
+		check(e, suppressed, confirmed.Add(reconcileInterval), nil)
+		items, total, err := e.service.ActiveAlerts(ctx, nil, 10, 0)
+		if err != nil || total != 1 || len(items) != 1 || items[0].Activity == nil {
+			t.Fatalf("active alerts=%+v total=%d err=%v", items, total, err)
+		}
+		got, card := items[0], items[0].Activity
+		if got.ID != inc.ID || got.GroupID != inc.GroupID || got.Status != StatusAcknowledged || got.Assignee != "ops" ||
+			got.ResolvedAt != nil || got.FiringCount != 1 || got.AlertCount != 1 || !got.Suppressed || !slices.Equal(got.SilencedBy, []string{"s1"}) ||
+			card.ID != cycle.ID || card.Status != "firing" || card.TriggerCount != 1 || card.ResolveAfter != nil || card.ResolvedAt != nil {
+			t.Fatalf("restored incident=%+v card=%+v", got, card)
+		}
+		if group := e.group(inc.ID); group.Status != StatusAcknowledged || group.EndedAt != nil {
+			t.Fatalf("restored group=%+v", group)
+		}
+		if len(e.changes.of(ChangeCycleOpened)) != 1 || len(e.changes.of(ChangeCycleTriggered)) != 0 || len(e.changes.of(ChangeReopened)) != 0 {
+			t.Fatalf("correction emitted a new opening or trigger: %+v", e.changes.changes)
+		}
+		retractions := e.changes.of(ChangeCycleRecoveryRetracted)
+		if len(retractions) != 1 || retractions[0].Cycle == nil || retractions[0].Cycle.ID != cycle.ID ||
+			retractions[0].Cycle.Status != "firing" || retractions[0].Incident.ID != inc.ID {
+			t.Fatalf("wrong cycle retracted: %+v", retractions)
+		}
+		alerts, err := listAlerts(ctx, e.pool, inc.ID)
+		if err != nil || len(alerts) != 1 || alerts[0].Status != "firing" || alerts[0].EndsAt != nil || alerts[0].ReconciledAt != nil {
+			t.Fatalf("restored alerts=%+v err=%v", alerts, err)
+		}
+		var episodes, generations, audits int
+		if err := e.pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM incident_episodes WHERE incident_id = $1),
+			(SELECT count(*) FROM incident_alert_generations WHERE incident_id = $1),
+			(SELECT count(*) FROM audit_log l JOIN incident_episodes e ON e.id = (l.detail->>'episode_id')::bigint
+			 WHERE l.action = 'incident.reconciliation_retracted' AND e.incident_id = $1 AND e.ended_at IS NULL AND e.ended_by IS NULL
+			   AND l.detail->>'fingerprint' = 'fp1' AND (l.detail->>'cycle_id')::bigint = $2
+			   AND (l.detail->>'reconciled_at')::timestamptz = $3 AND (l.detail->>'confirmed_at')::timestamptz = $4)`,
+			inc.ID, cycle.ID, inferred, confirmed).Scan(&episodes, &generations, &audits); err != nil || episodes != 1 || generations != 1 || audits != 1 {
+			t.Fatalf("episodes=%d generations=%d audits=%d err=%v", episodes, generations, audits, err)
+		}
+		lines := e.timeline(inc.ID)
+		if len(lines) != 4 || lines[0].Code != TimelineAutoReconciliationRetracted || lines[1].Code != TimelineAlertReconciliationRetracted {
+			t.Fatalf("correction timeline=%+v", lines)
+		}
+		for i, code := range []string{TimelineAutoReconciled, TimelineAlertReconciled} {
+			line := lines[i]
+			if !line.At.Equal(confirmed) || len(line.PreviousVersions) != 1 || line.PreviousVersions[0].Code != code ||
+				!line.PreviousVersions[0].At.Equal(inferred) {
+				t.Fatalf("missing correction evidence: %+v", line)
+			}
+		}
+		e.mustSend(recoveredAt(alert, confirmed.Add(time.Minute)))
+		e.mustSend(alert)
+		check(e, active, confirmed.Add(2*reconcileInterval), nil)
+		if got := e.only(); got.Status != StatusResolved || got.FiringCount != 0 || got.AlertCount != 1 {
+			t.Fatalf("a reported recovery was undone: %+v", got)
+		}
+	})
+	t.Run("a reported end during the lookup wins even at the inferred time", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert)
+		infer(e, empty)
+		check(e, func(ctx context.Context) (alertmanager.AlertRounds, error) {
+			e.mustSend(recoveredAt(alert, inferred))
+			return active(ctx)
+		}, confirmed, nil)
+		e.mustSend(alert)
+		if inc := e.only(); inc.Status != StatusResolved || inc.FiringCount != 0 {
+			t.Fatalf("reported recovery was undone: %+v", inc)
+		}
+	})
+	t.Run("manual resolution remains final when the alert later disappears", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert)
+		id := e.only().ID
+		if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{"confirm_firing":true}`, e.login("ops", "operator")); rec.Code != http.StatusOK {
+			t.Fatal(rec.Body)
+		}
+		infer(e, empty)
+		check(e, active, confirmed, nil)
+		if inc := e.only(); inc.Status != StatusResolved || inc.FiringCount != 0 || len(e.changes.of(ChangeCycleRecoveryRetracted)) != 0 {
+			t.Fatalf("a manually ended episode was restored: %+v", inc)
+		}
+	})
+	t.Run("a failing hook rolls back the correction and permits a retry", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert)
+		infer(e, empty)
+		fail := errors.New("failed to cancel an obsolete recovery")
+		e.service.OnChange(func(_ context.Context, _ pgx.Tx, change Change) error {
+			if change.Kind == ChangeCycleRecoveryRetracted {
+				return fail
+			}
+			return nil
+		})
+		if _, err := e.service.reconcileOnce(ctx, active, confirmed, nil); !errors.Is(err, fail) {
+			t.Fatalf("hook failure lost: %v", err)
+		}
+		if inc := e.only(); inc.Status != StatusResolved || inc.FiringCount != 0 || e.cycles(inc.ID)[0].Status != "resolving" ||
+			e.timeline(inc.ID)[0].Code != TimelineAutoReconciled {
+			t.Fatalf("partial correction committed: %+v", inc)
+		}
+		e.restart(&recorder{})
+		check(e, active, confirmed.Add(reconcileInterval), nil)
+		if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 1 || len(e.changes.of(ChangeCycleRecoveryRetracted)) != 1 {
+			t.Fatalf("retry after rollback: %+v", inc)
+		}
+	})
+	t.Run("restore one alert before another in the same episode is inferred recovered", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert, firing("CPU", "fp2", start))
+		infer(e, snapshot(listed("fp2", start, "active")))
+		missing := check(e, empty, confirmed, nil)
+		check(e, active, confirmed.Add(reconcileInterval), missing)
+		inc := e.only()
+		alerts, err := listAlerts(ctx, e.pool, inc.ID)
+		if err != nil || len(alerts) != 2 || alerts[0].Fingerprint != "fp1" || alerts[0].Status != "firing" || alerts[1].Status != "resolved" ||
+			inc.FiringCount != 1 || inc.AlertCount != 2 || len(e.changes.of(ChangeResolved)) != 0 {
+			t.Fatalf("incident=%+v alerts=%+v err=%v", inc, alerts, err)
+		}
+	})
+	t.Run("a newer episode excludes an old generation even with a different fingerprint", func(t *testing.T) {
+		e := newEnv(t, testToken)
+		e.mustSend(alert)
+		infer(e, empty)
+		e.passStabilityWindow()
+		e.mustSend(firing("CPU", "fp2", inferred.Add(time.Minute)))
+		check(e, active, confirmed, nil)
+		inc := e.only()
+		cycles := e.cycles(inc.ID)
+		if inc.FiringCount != 1 || len(cycles) != 2 || cycles[0].Status != "resolved" || cycles[1].Status != "firing" {
+			t.Fatalf("historical recovery attached to new episode: incident=%+v cycles=%+v", inc, cycles)
+		}
+	})
+}
+
 func TestRefreshSuppression(t *testing.T) {
 	e := newEnv(t, testToken)
 	ctx := t.Context()
@@ -345,6 +544,43 @@ func TestRefreshSuppression(t *testing.T) {
 	}
 }
 
+type reconcileMember string
+
+func (m reconcileMember) Source(string) config.Component { return config.Component{URL: string(m)} }
+
+func TestReconcileResetsMissesWhenMembersChange(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("CPU", "fp1", t0))
+	member := func() *alertmanager.Client {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		}))
+		t.Cleanup(server.Close)
+		return alertmanager.New(reconcileMember(server.URL), nil)
+	}
+	first, next := member(), member()
+	var history reconciliationHistory
+	for i, client := range []*alertmanager.Client{first, next, next} {
+		at := t0.Add(reconcileGrace + time.Duration(i)*reconcileInterval)
+		if err := e.service.reconcileSource(t.Context(), client.ReconciliationSource(), at, &history); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.only(); (got.Status == StatusResolved) != (i == 2) {
+			t.Fatalf("snapshot %d: %+v", i, got)
+		}
+	}
+}
+
+type refreshClient struct{ read ActiveFingerprints }
+
+func (c refreshClient) ActiveFingerprints(ctx context.Context) (alertmanager.AlertRounds, error) {
+	return c.read(ctx)
+}
+
+func (c refreshClient) ReconciliationSource() alertmanager.ReconciliationSource {
+	return alertmanager.ReconciliationSource{Read: c.read}
+}
+
 func TestSuppressionRefreshRunsInReconciler(t *testing.T) {
 	e := newEnv(t, testToken)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -352,12 +588,12 @@ func TestSuppressionRefreshRunsInReconciler(t *testing.T) {
 	deadline := make(chan bool, 1)
 	go func() {
 		defer close(done)
-		e.service.Reconcile(ctx, func(ctx context.Context) (alertmanager.AlertRounds, error) {
+		e.service.Reconcile(ctx, refreshClient{read: func(ctx context.Context) (alertmanager.AlertRounds, error) {
 			until, ok := ctx.Deadline()
 			deadline <- ok && time.Until(until) <= suppressionRefreshTimeout
 			<-ctx.Done()
 			return nil, ctx.Err()
-		})
+		}})
 	}()
 	defer func() {
 		cancel()

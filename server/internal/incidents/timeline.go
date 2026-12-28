@@ -12,14 +12,17 @@ import (
 // console words them (web/src/locales/*/incidents.json, detail.timeline.code); Line words them in
 // Chinese for the model and a postmortem. Text holds what was written with the line, if anything.
 const (
-	TimelineCreated         = "created"             // system: opened by a module that gave no line of its own
-	TimelineAlertFired      = "alert_fired"         // alert {alert}; Text the alert's summary
-	TimelineAlertCreated    = "alert_fired_created" // alert {alert}: the alert that opened the incident; Text its summary
-	TimelineAlertRecovered  = "alert_recovered"     // alert {alert}
-	TimelineAlertReconciled = "alert_reconciled"    // alert {alert}: reconciliation confirmed recovery
-	TimelineReopened        = "reopened"            // system: a resolved incident fired again
-	TimelineAutoResolved    = "auto_resolved"       // system: every alert recovered
-	TimelineAutoReconciled  = "auto_reconciled"     // system: reconciliation determined the episode's end
+	TimelineCreated                      = "created"                        // system: opened by a module that gave no line of its own
+	TimelineAlertFired                   = "alert_fired"                    // alert {alert}; Text the alert's summary
+	TimelineAlertCreated                 = "alert_fired_created"            // alert {alert}: the alert that opened the incident; Text its summary
+	TimelineAlertRecovered               = "alert_recovered"                // alert {alert}
+	TimelineAlertReconciled              = "alert_reconciled"               // alert {alert}: reconciliation confirmed recovery
+	TimelineReopened                     = "reopened"                       // system: a resolved incident fired again
+	TimelineAutoResolved                 = "auto_resolved"                  // system: every alert recovered
+	TimelineAutoReconciled               = "auto_reconciled"                // system: reconciliation determined the episode's end
+	TimelineAlertReconciliationRetracted = "alert_reconciliation_retracted" // alert {alert}: all members still report this generation
+	TimelineAutoReconciliationRetracted  = "auto_reconciliation_retracted"  // system: the same episode is still ongoing
+	TimelineWindowCorrected              = "incident_window_corrected"      // system: a late end separated {other_incident_id}
 	// A person's actions; Text is the note they wrote, if any.
 	TimelineAcknowledged              = "acknowledged"
 	TimelineTakenOver                 = "taken_over" // {previous}: whom it was taken from; absent where names are hidden
@@ -63,7 +66,8 @@ func EpisodeAlertCount(total int, timeline []TimelineEntry) int {
 
 var builtinTimelineCodes = [...]string{
 	TimelineCreated, TimelineAlertFired, TimelineAlertCreated, TimelineAlertRecovered, TimelineReopened,
-	TimelineAlertReconciled, TimelineAutoResolved, TimelineAutoReconciled, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineMarkedResolvedWhileFiring, TimelineClosed,
+	TimelineAlertReconciled, TimelineAutoResolved, TimelineAutoReconciled, TimelineAlertReconciliationRetracted,
+	TimelineAutoReconciliationRetracted, TimelineWindowCorrected, TimelineAcknowledged, TimelineTakenOver, TimelineMarkedResolved, TimelineMarkedResolvedWhileFiring, TimelineClosed,
 	TimelineGroupRemoved, TimelineGroupMoved, TimelineGroupPrimary, TimelineGroupAttached,
 	TimelineAlertRouted, TimelineAlertDirect, TimelineAlertSuppressed, TimelineAlertMuted,
 }
@@ -121,6 +125,12 @@ func (e TimelineEntry) Line() string {
 		return alert + " 恢复"
 	case TimelineAlertReconciled:
 		return alert + " 对账确认恢复，实际时间未知"
+	case TimelineAlertReconciliationRetracted:
+		return "Alertmanager 全部成员确认 " + alert + " 仍在触发，已撤回此前推断的恢复"
+	case TimelineAutoReconciliationRetracted:
+		return "本轮仍有告警在触发，已撤回事件的自动恢复"
+	case TimelineWindowCorrected:
+		return "根据迟到的恢复时间校正事件边界，关联事件 #" + ParamText(e.Params["other_incident_id"])
 	case TimelineAlertRouted:
 		return "经 Alertmanager 路由送达"
 	case TimelineAlertDirect:

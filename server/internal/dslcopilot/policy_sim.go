@@ -341,7 +341,8 @@ func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indic
 		       COALESCE(a.labels, i.labels) AS labels,
 		       COALESCE(g.starts_at, a.starts_at, i.started_at) AS fired_at,
 		       CASE WHEN a.incident_id IS NULL THEN i.resolved_at
-		            WHEN g.ends_at IS DISTINCT FROM g.reconciled_at AND g.ends_at IS DISTINCT FROM g.resolved_received_at
+		            WHEN (g.resolved_received_at IS NOT NULL OR g.ends_at IS DISTINCT FROM g.reconciled_at)
+		                 AND g.ends_at IS DISTINCT FROM g.resolved_received_at
 		            THEN g.ends_at END AS ends_at,
 		       COALESCE(g.superseded_at, g.reconciled_at,
 		                CASE WHEN g.ends_at = g.resolved_received_at THEN g.ends_at

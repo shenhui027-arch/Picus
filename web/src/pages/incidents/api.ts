@@ -134,6 +134,7 @@ export interface IncidentAlert {
   starts_at: string;
   ends_at?: string | null;
   reconciled_at?: string | null;
+  resolved_received_at?: string | null;
   summary?: string;
   description?: string;
   runbook_url?: string;

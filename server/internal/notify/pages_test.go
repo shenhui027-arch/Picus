@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -83,8 +84,17 @@ func (*pageDeliveryTx) Rollback(context.Context) error           { return nil }
 
 func (tx *pageDeliveryTx) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
 	return pageRow(func(out ...any) error {
+		if at, ok := out[0].(*time.Time); ok {
+			*at = time.Now()
+			return nil
+		}
 		if len(args) == 1 {
 			*out[0].(*string) = tx.status
+			if len(out) == 11 {
+				*out[3].(*bool), *out[4].(*string), *out[5].(*[]byte) = true, kindIMBot, tx.sealed
+				*out[7].(*string) = pagePublished
+				return nil
+			}
 			if len(out) == 1 {
 				return nil
 			}
@@ -184,7 +194,7 @@ func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
 	reports.UseSubscriptions(svc)
 	svc.UsePageReader(reports.NotificationPage)
 	router := httpapi.New(users, cfg, "test", fstest.MapFS{}, log, testPool.Ping, reports)
-	sealed, err := testBox.Seal(secretPurpose, []byte(`{"url":"imbot://feishu/@bound"}`))
+	sealed, err := testBox.Seal(secretPurpose, []byte(`{"url":"imbot://feishu/%40bound"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +214,7 @@ func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
 		}
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO notify_channels (name, kind, target_hint, credentials)
-		VALUES ('brief-test', 'imbot', 'imbot://feishu/@bound', $1)`, sealed); err != nil {
+		VALUES ('brief-test', 'imbot', 'imbot://feishu/%40bound', $1)`, sealed); err != nil {
 		t.Fatal(err)
 	}
 	publish := func(tx pgx.Tx, workflow int64, step string, retry bool) pages.Receipt {
@@ -272,6 +282,26 @@ func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE pages SET visibility = 'platform' WHERE id = $1`, second.PageID); err != nil {
 		t.Fatal(err)
 	}
+	// A disabled channel must be stopped even if its subscription and account
+	// still match. Roll this edit back to exercise the valid send afterwards.
+	revoked, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revoked.Exec(ctx, `UPDATE notify_channels SET enabled = false WHERE id = $1`, channelID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.sendPageDelivery(ctx, revoked.Begin, deliveryID, false); err != nil {
+		t.Fatal(err)
+	}
+	var stopped bool
+	if err := revoked.QueryRow(ctx, `SELECT status = 'failed' AND attempts = 0 AND retry_blocked_reason = 'channel_disabled'
+		FROM notify_deliveries WHERE id = $1`, deliveryID).Scan(&stopped); err != nil || !stopped || bot.calls != 0 {
+		t.Fatalf("page notification escaped a disabled channel: stopped=%v calls=%d err=%v", stopped, bot.calls, err)
+	}
+	if err := revoked.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := svc.sendPageDelivery(ctx, tx.Begin, deliveryID, false); err != nil {
 			t.Fatalf("delivery failed: %v", err)
@@ -279,5 +309,50 @@ func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
 	}
 	if bot.calls != 1 || bot.body != fmt.Sprintf("v1\nhttps://picus.example.com/reports/%d/v/1", second.PageID) {
 		t.Fatalf("unexpected notification: %+v", bot)
+	}
+}
+
+func TestBoundBindingSnapshotUsesDecodedIMTarget(t *testing.T) {
+	setup(t)
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var userID, bindingID int64
+	err = tx.QueryRow(ctx, `INSERT INTO imbot_bindings (platform, im_user_id, user_id)
+		SELECT 'feishu', 'personal-recipient', id FROM users WHERE username = 'viewer'
+		RETURNING user_id, id`).Scan(&userID, &bindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{box: testBox, bot: &pageBotStub{}}
+	for _, chat := range []string{"@bound", "%40bound", "%2540bound", "regular-chat"} {
+		channel, err := testService.createChannel(ctx, tx, channelInput{
+			Name: "bound-" + chat, Kind: kindIMBot, URL: "imbot://feishu/" + chat,
+		}, "admin", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := testService.SendTo(ctx, tx, Outgoing{ChannelID: channel, Title: "snapshot", Actor: "admin"})
+		if err != nil || len(ids) != 1 {
+			t.Fatalf("%s: queue returned %v, %v", chat, ids, err)
+		}
+		var snapshot []int64
+		if err := tx.QueryRow(ctx, `SELECT bound_binding_ids FROM notify_deliveries WHERE id = $1`, ids[0]).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		gotChannel, gotBinding, err := svc.PageTarget(ctx, tx, userID, channel, bindingID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if chat == "@bound" || chat == "%40bound" {
+			if len(snapshot) != 1 || snapshot[0] != bindingID || gotChannel != channel || gotBinding != bindingID {
+				t.Fatalf("%s: missing original binding: snapshot=%v page=%d/%d", chat, snapshot, gotChannel, gotBinding)
+			}
+		} else if snapshot != nil || gotChannel != 0 || gotBinding != 0 {
+			t.Fatalf("%s was incorrectly treated as a bound broadcast", chat)
+		}
 	}
 }

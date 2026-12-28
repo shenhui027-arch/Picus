@@ -704,7 +704,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 	bgGo(func() { p.alertPusher.Run(ctx) })
 	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
 	bgGo(func() { sourcewatch.New(pool, p.sources, p.incidents, log).Run(ctx) })
-	bgGo(func() { p.incidents.Reconcile(ctx, p.amClient.ActiveFingerprints) })
+	bgGo(func() { p.incidents.Reconcile(ctx, p.amClient) })
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)

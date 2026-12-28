@@ -35,6 +35,9 @@ type credentials struct {
 	URL    string         `json:"url"`
 	Secret string         `json:"secret"`
 	Email  *emailSettings `json:"email,omitempty"`
+	// The first revision in which each current address was continuously authorized.
+	// Keep this private alongside the credentials, separate from the channel API.
+	RecipientSince map[string]int64 `json:"recipient_since,omitempty"`
 }
 
 // send posts msg to the receiver and judges its answer. Transport errors can expose the

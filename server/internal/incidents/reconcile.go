@@ -33,6 +33,9 @@ import (
 //     listed yet);
 //   - the alert was missing from Alertmanager on the current and previous conclusive checks
 //     (a single empty snapshot from a restarting Alertmanager must not recover everything).
+//
+// Only a later complete snapshot can retract an inferred recovery of the very same round.
+// A repeated webhook is still a replay, and reported ends are final.
 
 // reconcileInterval is how often the reconciler compares with Alertmanager.
 const reconcileInterval = 5 * time.Minute
@@ -47,6 +50,16 @@ const reconcileGrace = 10 * time.Minute
 // inhibited, unprocessed). It must fail unless every configured member answered, and return
 // alertmanager.ErrNotConfigured (or any error) when none is configured.
 type ActiveFingerprints func(ctx context.Context) (alertmanager.AlertRounds, error)
+
+type reconciliationClient interface {
+	ActiveFingerprints(context.Context) (alertmanager.AlertRounds, error)
+	ReconciliationSource() alertmanager.ReconciliationSource
+}
+
+type reconciliationHistory struct {
+	source  alertmanager.ReconciliationSource
+	missing map[string]struct{}
+}
 
 // heldAlert is one alert Picus holds as firing, as the reconciler needs it.
 type heldAlert struct {
@@ -68,29 +81,42 @@ func (s *Service) RequestSuppressionRefresh() {
 
 // Reconcile runs the reconciler until ctx ends. Call it once, in its own goroutine, after
 // UseAlertmanager.
-func (s *Service) Reconcile(ctx context.Context, active ActiveFingerprints) {
+func (s *Service) Reconcile(ctx context.Context, client reconciliationClient) {
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
-	var missing map[string]struct{}
+	var history reconciliationHistory
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.suppressionRefresh:
 			refreshCtx, cancel := context.WithTimeout(ctx, suppressionRefreshTimeout)
-			err := s.refreshSuppression(refreshCtx, active)
+			err := s.refreshSuppression(refreshCtx, client.ActiveFingerprints)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("refresh incident suppression", "error", err)
 			}
 		case now := <-ticker.C:
-			var err error
-			missing, err = s.reconcileOnce(ctx, active, now, missing)
-			if err != nil {
+			if err := s.reconcileSource(ctx, client.ReconciliationSource(), now, &history); err != nil {
 				s.log.Warn("reconcile Alertmanager alerts", "error", err)
 			}
 		}
 	}
+}
+
+// Never combine misses observed against different member sets. A suppression
+// refresh is independent and cannot consume or advance this history.
+func (s *Service) reconcileSource(ctx context.Context, source alertmanager.ReconciliationSource, now time.Time, history *reconciliationHistory) error {
+	if !source.SameMembers(history.source) {
+		history.missing = nil
+	}
+	history.source = source
+	var err error
+	history.missing, err = s.reconcileOnce(ctx, source.Read, now, history.missing)
+	if errors.Is(err, alertmanager.ErrSourceChanged) {
+		history.missing = nil
+	}
+	return err
 }
 
 // reconcileOnce compares once. previouslyMissing is the set returned by the previous call (nil on
@@ -99,6 +125,10 @@ func (s *Service) Reconcile(ctx context.Context, active ActiveFingerprints) {
 func (s *Service) reconcileOnce(ctx context.Context, active ActiveFingerprints, now time.Time, previouslyMissing map[string]struct{}) (map[string]struct{}, error) {
 	held, fingerprints, err := s.syncSuppression(ctx, active)
 	if err != nil {
+		return previouslyMissing, err
+	}
+	// Restore confirmed firings before inferring other ends in their episode.
+	if err := s.retractInferredRecoveries(ctx, fingerprints, now); err != nil {
 		return previouslyMissing, err
 	}
 

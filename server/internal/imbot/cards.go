@@ -253,8 +253,11 @@ func (m *Module) updateCard(ctx context.Context, conn connector, ref, aux string
 }
 
 func deliveryError(err error) error {
+	if err == nil {
+		return nil
+	}
 	var platformErr *platformError
-	if !errors.As(err, &platformErr) {
+	if !errors.As(err, &platformErr) || platformErr == nil {
 		return &notify.DeliveryFailure{Code: "notify.delivery_failed"}
 	}
 	params := map[string]any{"reason": platformErr.Code}
@@ -269,22 +272,6 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 	conn, cfg, enabled := m.connectorOf(platform)
 	if !enabled {
 		return &notify.DeliveryFailure{Code: "notify.delivery_im_disabled"}
-	}
-	var targets []target
-	if chat == "@bound" {
-		bindings, err := m.validBindings(ctx, platform)
-		if err != nil {
-			m.logUnexpected("load IM notification recipients", err)
-			return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
-		}
-		for _, b := range bindings {
-			targets = append(targets, target{User: b.IMUserID})
-		}
-		if len(targets) == 0 {
-			return &notify.DeliveryFailure{Code: "notify.delivery_im_no_recipients"}
-		}
-	} else {
-		targets = []target{{Chat: chat}}
 	}
 	var c card
 	var state string
@@ -306,28 +293,69 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 		inc.Title = initialTitle
 		c, state, final = m.incidentCard(inc, cfg.Language)
 	}
-	var lastErr error
-	for _, to := range targets {
-		var err error
-		if incidentID == 0 {
-			key := to.User + "|" + to.Chat
-			if m.textSentTo(deliveryID, key, false) {
-				continue
-			}
-			if err = m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body)); err == nil {
-				m.textSentTo(deliveryID, key, true)
-			}
-		} else {
-			err = m.deliverIncident(ctx, conn, platform, to, incidentID, cycleID, c, state, final)
+	removed := 0
+	send := func(bindingID int64) error {
+		// Wait for other card sends before checking this recipient's grant.
+		if incidentID != 0 {
+			m.cardsMu.Lock()
+			defer m.cardsMu.Unlock()
 		}
-		if err != nil {
-			lastErr = deliveryError(err)
+		to := target{Chat: chat}
+		if chat == "@bound" {
+			var err error
+			to, err = m.deliveryBinding(ctx, deliveryID, bindingID, platform)
+			if errors.Is(err, pgx.ErrNoRows) {
+				removed++
+				return nil
+			}
+			if err != nil {
+				m.logUnexpected("check IM notification recipient", err)
+				return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
+			}
+		}
+		if incidentID != 0 {
+			return deliveryError(m.deliverIncidentLocked(ctx, conn, platform, to, incidentID, cycleID, c, state, final))
+		}
+		if chat == "@bound" && m.textSentTo(deliveryID, to.User, false) {
+			return nil
+		}
+		err := m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body))
+		if err == nil && chat == "@bound" {
+			m.textSentTo(deliveryID, to.User, true)
+		}
+		return deliveryError(err)
+	}
+	if chat != "@bound" {
+		return send(0)
+	}
+
+	// Each binding has its own ID, even if the same IM identity binds again.
+	// A missing snapshot is never permission to broadcast to today's users.
+	var ids []int64
+	err := m.pool.QueryRow(ctx, `SELECT bound_binding_ids FROM notify_deliveries WHERE id = $1`, deliveryID).Scan(&ids)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		m.logUnexpected("load IM notification recipients", err)
+		return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
+	}
+	var lastErr error
+	for _, id := range ids {
+		if err := send(id); err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return err
+			}
 		}
 	}
-	if lastErr == nil && deliveryID != 0 {
+	if lastErr == nil && incidentID == 0 {
 		m.mu.Lock()
 		delete(m.textSent, deliveryID)
 		m.mu.Unlock()
+	}
+	if removed == len(ids) {
+		return &notify.DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "recipient_removed"}}
+	}
+	if removed != 0 {
+		m.log.Info("skipped revoked IM recipients", "delivery_id", deliveryID, "removed", removed)
 	}
 	return lastErr
 }
@@ -354,11 +382,8 @@ func (m *Module) DeliverToBoundUser(ctx context.Context, deliveryID int64, platf
 }
 
 // textSentTo reports whether the plain text of a delivery already reached key; with mark, it
-// records that it has. A delivery without an id (a test message) is never remembered.
+// records that it has.
 func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {
-	if deliveryID == 0 {
-		return false
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if mark {
@@ -373,9 +398,7 @@ func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {
 	return m.textSent[deliveryID][key]
 }
 
-func (m *Module) deliverIncident(ctx context.Context, conn connector, platform string, to target, id, cycleID int64, c card, state string, final bool) error {
-	m.cardsMu.Lock()
-	defer m.cardsMu.Unlock()
+func (m *Module) deliverIncidentLocked(ctx context.Context, conn connector, platform string, to target, id, cycleID int64, c card, state string, final bool) error {
 	var sent bool
 	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM imbot_cards
 		WHERE cycle_id = $1 AND platform = $2 AND chat_id = $3 AND im_user_id = $4)`,
@@ -612,15 +635,21 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	m.cardsMu.Lock()
 	defer m.cardsMu.Unlock()
 	var item trackedCard
-	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at, cycle_id
-		FROM imbot_cards WHERE id = $1 AND NOT final AND message_ref NOT LIKE 'pending:%'`, id).
+	var targets []string
+	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at, cycle_id,
+		`+incidentCardTargets+`
+		FROM imbot_cards card WHERE id = $1 AND NOT final AND message_ref NOT LIKE 'pending:%'`, id).
 		Scan(&item.ID, &item.Kind, &item.RefID, &item.Platform, &item.ChatID, &item.IMUserID,
-			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt, &item.CycleID)
+			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt, &item.CycleID, &targets)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if item.Kind == "incident" && !matchesIMTarget(item.Platform, item.ChatID, targets...) {
+		m.log.Info("stopped updating revoked IM incident card", "card_id", item.ID)
+		return m.recordCardState(ctx, item.ID, item.State, true)
 	}
 	conn, cfg, enabled := m.connectorOf(item.Platform)
 	if !enabled {
@@ -630,7 +659,7 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	// disabled or no longer bound gets no more of it. The card is closed rather than skipped, so it
 	// does not stay at the head of the sync queue.
 	var recipient auth.User
-	if item.ChatID == "" && item.IMUserID != "" {
+	if item.Kind == "approval" && item.ChatID == "" && item.IMUserID != "" {
 		_, user, bound, err := m.bindingOf(ctx, item.Platform, item.IMUserID)
 		if err != nil && !errors.Is(err, errPasswordChangeRequired) {
 			return err

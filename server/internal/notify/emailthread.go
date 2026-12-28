@@ -37,6 +37,11 @@ func (s *Service) markTriggered(ctx context.Context, tx pgx.Tx, change incidents
 	if err != nil {
 		return err
 	}
+	if change.Escalated && len(channels) > 0 {
+		if err := s.enqueueEscalation(ctx, tx, change, channels); err != nil {
+			return err
+		}
+	}
 	key := fmt.Sprintf("cycle:%d", change.Cycle.ID)
 	for _, ch := range channels {
 		if ch.Kind != kindEmail {
@@ -65,8 +70,10 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 	s := w.service
 	if s.cfg.Notifications.Mode != config.NotifyConclusionsOnly {
 		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			// A delayed update inherits the original thread's authorization, even if
+			// someone removes and re-adds the mailbox before the window opens.
 			rows, err := tx.Query(ctx, `SELECT t.channel_id, t.recipient, t.thread_key, t.subject,
-					t.incident_id, t.cycle_id, cycle.id IS NOT NULL
+					t.incident_id, t.cycle_id, cycle.id IS NOT NULL, t.target_revision
 				FROM notify_email_threads t
 				LEFT JOIN incident_alert_cycles cycle ON cycle.id = t.cycle_id
 				WHERE t.pending_since IS NOT NULL
@@ -81,6 +88,7 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				Recipient, ThreadKey, Subject string
 				IncidentID, CycleID           int64
 				CycleExists                   bool
+				TargetRevision                int64
 			}])
 			if err != nil {
 				return fmt.Errorf("读取待发送的邮件更新：%w", err)
@@ -138,9 +146,9 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 					}
 					var id int64
 					err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries
-						(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy)
-						VALUES ($1, 'updated', $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-						thread.ChannelID, thread.IncidentID, msg.Title, snapshot, thread.Recipient, thread.ThreadKey, thread.CycleID, policy).Scan(&id)
+						(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy, target_revision)
+						VALUES ($1, 'updated', $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+						thread.ChannelID, thread.IncidentID, msg.Title, snapshot, thread.Recipient, thread.ThreadKey, thread.CycleID, policy, thread.TargetRevision).Scan(&id)
 					if err != nil {
 						return fmt.Errorf("记录邮件更新投递：%w", err)
 					}
@@ -189,7 +197,7 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				  AND incident_id IN (`+incidents.SuppressedIncidentIDsSQL+`)
 				RETURNING id
 			)
-			SELECT d.channel_id, (array_agg(d.recipient ORDER BY d.id))[1], array_agg(d.id ORDER BY d.id),
+			SELECT d.channel_id, d.target_revision, (array_agg(d.recipient ORDER BY d.id))[1], array_agg(d.id ORDER BY d.id),
 					jsonb_agg(jsonb_build_object('event', d.event, 'title', d.title, 'link', d.message->>'link',
 						'incident', jsonb_build_object('status', COALESCE(d.message #>> '{incident,activity,status}',
 							d.message #>> '{incident,status}', ''),
@@ -198,15 +206,16 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id AND c.enabled
 				WHERE lower(d.recipient) = $1 AND d.status = 'held'
 				  AND d.id NOT IN (SELECT id FROM skipped)
-				GROUP BY d.channel_id ORDER BY min(d.id) LIMIT $2`, recipient, slots)
+				GROUP BY d.channel_id, d.target_revision ORDER BY min(d.id) LIMIT $2`, recipient, slots)
 			if err != nil {
 				return fmt.Errorf("read held email deliveries: %w", err)
 			}
 			groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-				ChannelID int64
-				Recipient string
-				IDs       []int64
-				Items     []Message
+				ChannelID      int64
+				TargetRevision int64
+				Recipient      string
+				IDs            []int64
+				Items          []Message
 			}])
 			if err != nil {
 				return fmt.Errorf("read held email deliveries: %w", err)
@@ -218,12 +227,13 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 					return err
 				}
 				var id int64
-				err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, title, message, recipient)
-					VALUES ($1, 'digest', $2, $3, $4) RETURNING id`, group.ChannelID, msg.Title, snapshot, group.Recipient).Scan(&id)
+				err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, title, message, recipient, target_revision)
+					VALUES ($1, 'digest', $2, $3, $4, $5) RETURNING id`, group.ChannelID, msg.Title, snapshot, group.Recipient, group.TargetRevision).Scan(&id)
 				if err != nil {
 					return fmt.Errorf("record email digest: %w", err)
 				}
-				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'digested' WHERE id = ANY($1::bigint[])`, group.IDs); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'digested'
+					WHERE id = ANY($1::bigint[]) AND status = 'held'`, group.IDs); err != nil {
 					return fmt.Errorf("merge held email deliveries: %w", err)
 				}
 				if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {

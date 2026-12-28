@@ -8,6 +8,20 @@ export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'work
 
 export type EmailSecurity = 'none' | 'starttls' | 'tls';
 
+/** Shared by channel history, individual deliveries and workflow receipts. */
+export interface DeliveryResult {
+  status: DeliveryStatus;
+  error: string;
+  error_code?: string;
+  error_params?: Record<string, unknown> | null;
+}
+
+export interface DeliveryState extends DeliveryResult {
+  id: number;
+  channel: string;
+  recipient: string;
+}
+
 /** An email channel's settings; the password travels as the channel's `secret` and is never sent back. */
 export interface EmailSettings {
   host: string;
@@ -33,12 +47,12 @@ export interface Channel {
   credentials_ok: boolean;
   created_at: string;
   updated_at: string;
-  last_delivery: { status: DeliveryStatus; event: DeliveryEvent; at: string; error: string } | null;
+  last_delivery: (DeliveryResult & { event: DeliveryEvent; at: string }) | null;
   /** An email channel's settings, without the password; absent for other kinds or undecryptable credentials. */
   email?: EmailSettings;
 }
 
-export interface Delivery {
+export interface Delivery extends DeliveryResult {
   id: number;
   channel_id: number;
   channel_name: string;
@@ -47,9 +61,9 @@ export interface Delivery {
   event: DeliveryEvent;
   incident_id: number | null;
   title: string;
-  status: DeliveryStatus;
   attempts: number;
-  error: string;
+  retry_blocked?: boolean;
+  retry_blocked_reason?: string;
   created_at: string;
   sent_at: string | null;
 }
@@ -147,6 +161,12 @@ function useNotifyMutation<Input, Output>(request: (input: Input) => Promise<Out
   return useMutation({
     mutationFn: request,
     onSuccess: () => client.invalidateQueries({ queryKey: ['notify'] }),
+    onError: error => {
+      // A stale retry can be the first request to discover a revoked target.
+      if (error instanceof ApiError && error.code === 'notify.retry_forbidden') {
+        return client.invalidateQueries({ queryKey: ['notify'] });
+      }
+    },
   });
 }
 

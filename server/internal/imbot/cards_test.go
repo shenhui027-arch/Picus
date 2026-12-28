@@ -336,9 +336,9 @@ func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 	}
 	if err == nil {
 		err = testPool.QueryRow(ctx, `WITH c AS (INSERT INTO notify_channels (name, kind, target_hint, credentials)
-			VALUES ('bot', 'imbot', 'imbot://bot/dingtalk/chat-1', '') RETURNING id)
-			INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message)
-			SELECT id, 'created', $1, '磁盘告警', jsonb_build_object('incident', jsonb_build_object('title', '磁盘告警',
+			VALUES ('bot', 'imbot', 'imbot://dingtalk/chat-1', '') RETURNING id)
+			INSERT INTO notify_deliveries (channel_id, event, incident_id, cycle_id, status, title, message)
+			SELECT id, 'created', $1, $2, 'sent', '磁盘告警', jsonb_build_object('incident', jsonb_build_object('title', '磁盘告警',
 				'activity', jsonb_build_object('id', $2::bigint))) FROM c RETURNING id`, incidentID, cycleID).Scan(&deliveryID)
 	}
 	if err != nil {

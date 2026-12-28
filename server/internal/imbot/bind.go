@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,6 +161,52 @@ func (m *Module) bindingOf(ctx context.Context, platform, imUserID string) (bind
 		}
 	}
 	return binding{}, auth.User{}, false, nil
+}
+
+const activeIMChannel = `
+	JOIN notify_channels c ON c.id = d.channel_id AND c.enabled AND c.target_revision = d.target_revision
+		AND c.kind = 'imbot' AND d.retry_blocked_reason = ''`
+
+const activeIMUser = ` JOIN users u ON u.id = b.user_id AND NOT u.disabled AND NOT u.must_change_password`
+
+// The same incident card can represent multiple channels to one recipient.
+// Both group and personal cards require an original delivery. For personal
+// cards the current binding must also be in that delivery's snapshot.
+const incidentCardTargets = `ARRAY(
+	SELECT c.target_hint FROM notify_deliveries d ` + activeIMChannel + `
+	WHERE card.kind = 'incident' AND d.event = 'created' AND d.cycle_id = card.cycle_id AND d.incident_id = card.ref_id
+		AND (d.status = 'sent' OR d.attempts > 0 OR d.claimed_at IS NOT NULL)
+		AND d.created_at <= card.created_at
+		AND (card.chat_id <> '' OR EXISTS (
+			SELECT 1 FROM imbot_bindings b ` + activeIMUser + `
+			WHERE b.platform = card.platform AND b.im_user_id = card.im_user_id AND b.id = ANY(d.bound_binding_ids))))`
+
+// Match the same decoded path as notify.viaBot, including escaped group IDs.
+func matchesIMTarget(platform, chat string, addresses ...string) bool {
+	if chat == "" {
+		chat = "@bound"
+	}
+	for _, address := range addresses {
+		u, err := url.Parse(address)
+		if err == nil && u.Scheme == "imbot" && u.Host == platform && strings.TrimPrefix(u.Path, "/") == chat {
+			return true
+		}
+	}
+	return false
+}
+
+// Recheck each original binding just before sending. Other recipients' platform
+// calls can take long enough for the user or the channel to lose access.
+func (m *Module) deliveryBinding(ctx context.Context, deliveryID, bindingID int64, platform string) (target, error) {
+	var to target
+	var address string
+	err := m.pool.QueryRow(ctx, `SELECT b.im_user_id, c.target_hint FROM notify_deliveries d `+activeIMChannel+`
+		JOIN imbot_bindings b ON b.id = $2 AND b.platform = $3 `+activeIMUser+` WHERE d.id = $1`,
+		deliveryID, bindingID, platform).Scan(&to.User, &address)
+	if err == nil && !matchesIMTarget(platform, "@bound", address) {
+		return target{}, pgx.ErrNoRows
+	}
+	return to, err
 }
 
 type boundUser struct {

@@ -30,6 +30,9 @@ type Sources interface {
 // ErrNotConfigured is returned by every call while no Alertmanager address is set.
 var ErrNotConfigured = errors.New("alertmanager not configured")
 
+// ErrSourceChanged invalidates any misses counted against the previous membership.
+var ErrSourceChanged = errors.New("Alertmanager configuration changed during reconciliation")
+
 // Client is safe for concurrent use. It reads the data source on every call, so a change saved in
 // the console takes effect at once.
 type Client struct {
@@ -196,7 +199,7 @@ type alertResponse struct {
 // alert is suppressed if any member reports it suppressed, and its suppressing IDs are combined.
 // It returns a joined error only when every member fails.
 func (c *Client) Alerts(ctx context.Context, matchers []Matcher) ([]AlertState, error) {
-	responses, errs := c.fetchAlerts(ctx, matchers)
+	responses, errs := c.fetchAlerts(ctx, c.Addresses(), matchers)
 	if len(responses) == 0 {
 		return nil, ErrNotConfigured
 	}
@@ -252,7 +255,15 @@ func (item alertResponse) mergeStatus(alert *AlertState) {
 // AlertRound holds the routing state of one alert round. Uncertain means some members lack it.
 type AlertRound struct {
 	AlertState
-	Uncertain bool
+	Uncertain   bool
+	unprocessed bool
+}
+
+// ConfirmsActive requires positive evidence from every member. Merely being present
+// (for example, awaiting processing) is enough to prevent a miss, not to undo a recovery.
+func (r AlertRound) ConfirmsActive(at time.Time) bool {
+	return !r.Uncertain && !r.unprocessed && (r.State == "active" || r.State == "suppressed") &&
+		(r.EndsAt.IsZero() || r.EndsAt.After(at))
 }
 
 // AlertRounds is the union of all members' alerts by fingerprint and UTC startsAt at millisecond precision.
@@ -261,6 +272,12 @@ type AlertRounds map[string]map[time.Time]AlertRound
 // Lookup matches the precision of GET /api/v2/alerts, even when StartsAt came from a webhook.
 func (r AlertRounds) Lookup(fingerprint string, startsAt time.Time) (AlertRound, bool) {
 	round, ok := r[fingerprint][roundStart(startsAt)]
+	if !ok {
+		// A member listing this fingerprint without a start cannot establish which round it holds.
+		if _, unknown := r[fingerprint][time.Time{}]; unknown {
+			return AlertRound{Uncertain: true}, true
+		}
+	}
 	return round, ok
 }
 
@@ -271,9 +288,34 @@ func roundStart(startsAt time.Time) time.Time {
 // ActiveFingerprints lists all alert rounds held by any Alertmanager member.
 // Unlike Alerts, it fails if any member fails: a partial list could make a firing alert look resolved.
 func (c *Client) ActiveFingerprints(ctx context.Context) (AlertRounds, error) {
-	responses, errs := c.fetchAlerts(ctx, nil)
-	if len(responses) == 0 {
+	return c.activeFingerprints(ctx, c.Addresses())
+}
+
+// ReconciliationSource binds a read to the exact membership used to count consecutive misses.
+// The addresses stay private to the reader. Callers only need to compare successive sources.
+type ReconciliationSource struct {
+	addresses []Address
+	Read      func(context.Context) (AlertRounds, error)
+}
+
+func (c *Client) ReconciliationSource() ReconciliationSource {
+	addresses := c.Addresses()
+	return ReconciliationSource{addresses: addresses, Read: func(ctx context.Context) (AlertRounds, error) {
+		return c.activeFingerprints(ctx, addresses)
+	}}
+}
+
+func (s ReconciliationSource) SameMembers(previous ReconciliationSource) bool {
+	return slices.Equal(s.addresses, previous.addresses)
+}
+
+func (c *Client) activeFingerprints(ctx context.Context, addresses []Address) (AlertRounds, error) {
+	if len(addresses) == 0 {
 		return nil, ErrNotConfigured
+	}
+	responses, errs := c.fetchAlerts(ctx, addresses, nil)
+	if !slices.Equal(addresses, c.Addresses()) {
+		return nil, ErrSourceChanged
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
@@ -285,7 +327,13 @@ func (c *Client) ActiveFingerprints(ctx context.Context) (AlertRounds, error) {
 	fingerprints := make(AlertRounds)
 	confirmedThrough := make(map[key]int)
 	for member, response := range responses {
+		if response == nil {
+			return nil, errors.New("Alertmanager returned a null alert list")
+		}
 		for _, item := range response {
+			if strings.TrimSpace(item.Fingerprint) == "" || (item.Status.State != "active" && item.Status.State != "suppressed" && item.Status.State != "unprocessed") {
+				return nil, errors.New("Alertmanager returned an incomplete alert")
+			}
 			start := roundStart(item.StartsAt)
 			rounds := fingerprints[item.Fingerprint]
 			if rounds == nil {
@@ -296,6 +344,11 @@ func (c *Client) ActiveFingerprints(ctx context.Context) (AlertRounds, error) {
 			if !exists {
 				round.AlertState = item.initialState()
 			}
+			// The earliest reported expiry bounds the members' agreement.
+			if !item.EndsAt.IsZero() && (round.EndsAt.IsZero() || item.EndsAt.Before(round.EndsAt)) {
+				round.EndsAt = item.EndsAt
+			}
+			round.unprocessed = round.unprocessed || item.Status.State == "unprocessed"
 			item.mergeStatus(&round.AlertState)
 			// Advance once per member, and only if every preceding member listed this round.
 			k := key{item.Fingerprint, start}
@@ -309,8 +362,7 @@ func (c *Client) ActiveFingerprints(ctx context.Context) (AlertRounds, error) {
 	return fingerprints, nil
 }
 
-func (c *Client) fetchAlerts(ctx context.Context, matchers []Matcher) ([][]alertResponse, []error) {
-	addresses := c.Addresses()
+func (c *Client) fetchAlerts(ctx context.Context, addresses []Address, matchers []Matcher) ([][]alertResponse, []error) {
 	query := url.Values{
 		"active": {"true"}, "silenced": {"true"}, "inhibited": {"true"}, "unprocessed": {"true"},
 	}
@@ -324,7 +376,11 @@ func (c *Client) fetchAlerts(ctx context.Context, matchers []Matcher) ([][]alert
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = c.request(ctx, address, http.MethodGet, endpoint, nil, &responses[i])
+			status, err := c.request(ctx, address, http.MethodGet, endpoint, nil, &responses[i])
+			if err == nil && status != http.StatusOK {
+				err = fmt.Errorf("Alertmanager alert list returned HTTP %d", status)
+			}
+			errs[i] = err
 		}()
 	}
 	wg.Wait()
@@ -383,8 +439,12 @@ func (c *Client) request(ctx context.Context, address Address, method, endpoint 
 	}
 	if result != nil {
 		limit := &io.LimitedReader{R: resp.Body, N: maxResponseBytes + 1}
-		if err := json.NewDecoder(limit).Decode(result); err != nil {
+		decoder := json.NewDecoder(limit)
+		if err := decoder.Decode(result); err != nil {
 			return status, addressError(err)
+		}
+		if err := decoder.Decode(&struct{}{}); err != io.EOF {
+			return status, addressError(errors.New("invalid trailing data in Alertmanager response"))
 		}
 		if limit.N <= 0 {
 			return status, addressError(fmt.Errorf("alertmanager response exceeds %d bytes", maxResponseBytes))

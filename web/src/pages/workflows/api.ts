@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiWithStatus } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
+import type { DeliveryState } from '../notify/api';
 import type { Coded } from '../../lib/coded';
 
 export type TriggerType = 'manual' | 'incident' | 'schedule';
@@ -314,13 +315,27 @@ export function useRuns(id: number | null, open: boolean, page: number) {
   });
 }
 
-/** One run with its steps; polled every 2 s until it ends. */
+export function stepDeliveries(step: RunStep | undefined): DeliveryState[] {
+  if (step?.type !== 'notify') return [];
+  const deliveries = (step.output as { deliveries?: unknown } | null)?.deliveries;
+  return Array.isArray(deliveries) ? deliveries : [];
+}
+
+/** A send can outlive the run. Its claim lasts 70 s, including the receipt write. */
+export function runPollInterval(run: Run | undefined): number | false {
+  if (runActive(run?.status)) return 2000;
+  if (!run?.finished_at) return false;
+  const age = Date.now() - Date.parse(run.finished_at);
+  if (!(age >= 0 && age < 70_000)) return false;
+  return run.steps?.some(step => stepDeliveries(step).some(d => d.error_code === 'notify.delivery_unknown')) ? 5000 : false;
+}
+
 export function useRun(id: number, runID: number) {
   return useQuery({
     queryKey: ['workflows', 'run', id, runID],
     queryFn: () => api<Run>(`/workflows/${id}/runs/${runID}`),
     retry: false,
-    refetchInterval: query => (runActive(query.state.data?.status) ? 2000 : false),
+    refetchInterval: query => runPollInterval(query.state.data),
   });
 }
 

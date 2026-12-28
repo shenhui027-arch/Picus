@@ -239,6 +239,8 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "notify.not_found", "记录不存在")
 	case errors.Is(err, errCredentialsLost):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.credentials_lost", "这个渠道的凭据用当前主密钥解不开，请重新填写地址")
+	case errors.Is(err, errRetryForbidden):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.retry_forbidden", "这条投递已停止，不能重发")
 	case errors.Is(err, errNotFailed):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.not_failed", "只有发送失败的记录可以重发")
 	default:

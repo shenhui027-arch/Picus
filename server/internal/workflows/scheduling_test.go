@@ -2,15 +2,303 @@ package workflows
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
+	"picus/internal/config"
+	"picus/internal/jobs"
 	"picus/internal/notify"
+	"picus/internal/secrets"
 )
+
+// Register the real sender before workflows.New so it gets the same deadline
+// lookup as the server. Only notification workers start during these tests.
+func parkedNotifications(t *testing.T, hookHandler http.HandlerFunc, branches ...string) (*env, *jobs.Queue, Run, map[string]int64) {
+	t.Helper()
+	box, err := secrets.New(strings.Repeat("x", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sender *jobs.Queue
+	e := newEnvWith(t, func(e *env, deps *Deps) {
+		sender = jobs.New(testPool, e.log)
+		deps.Notifier = notify.New(testPool, nil, box, sender, config.Config{}, e.log)
+	})
+	hook := httptest.NewServer(hookHandler)
+	t.Cleanup(hook.Close)
+	sealed, err := box.Seal("notify.channel", cfg(map[string]string{"url": hook.URL}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var channelID int64
+	if err := testPool.QueryRow(t.Context(), `INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ($1, 'webhook', 'loopback', $2) RETURNING id`, hook.URL, sealed).Scan(&channelID); err != nil {
+		t.Fatal(err)
+	}
+	def := Definition{Trigger: Trigger{Type: TriggerManual}}
+	for _, id := range branches {
+		def.Steps = append(def.Steps, Step{ID: id, Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: channelID, Title: id, Text: "test"})})
+		def.Edges = append(def.Edges, Edge{From: TriggerNode, To: id})
+	}
+	run := e.runManually(e.create(def))
+	e.start(run.ID, RunWaiting)
+	ids := map[string]int64{}
+	for id, step := range e.steps(run.ID) {
+		if step.wait == nil || len(step.wait.Deliveries) != 1 {
+			t.Fatalf("%s not enqueued: %+v", id, step)
+		}
+		ids[id] = step.wait.Deliveries[0]
+	}
+	return e, sender, run, ids
+}
+
+func waitForNotificationJobs(t *testing.T, ctx context.Context) {
+	t.Helper()
+	for {
+		var pending int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'notify_send'`).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestWorkflowDeliveryClaimHonorsDeadlineBeforeSettlement(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	e, sender, run, ids := parkedNotifications(t, func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}, "expired", "retry", "current")
+	if _, err := testPool.Exec(ctx, `UPDATE workflow_run_steps SET deadline_at = now() - interval '1 second'
+		WHERE run_id = $1 AND step_id IN ('expired', 'retry')`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE notify_deliveries SET status = 'retrying', attempts = 1 WHERE id = $1`, ids["retry"]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE jobs SET run_at = now() + interval '1 hour' WHERE kind <> 'notify_send'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Stop(ctx)
+	waitForNotificationJobs(t, ctx)
+	// No workflow tick has run. The sender alone must stop the expired
+	// attempts without affecting a live sibling on exactly the same channel.
+	steps := e.steps(run.ID)
+	expectStep(t, steps, "expired", StepRunning, "")
+	expectStep(t, steps, "retry", StepRunning, "")
+	if calls.Load() != 1 {
+		t.Fatalf("receiver got %d requests, want only the live branch", calls.Load())
+	}
+	states, err := e.m.deps.Notifier.Deliveries(ctx, []int64{ids["expired"], ids["retry"], ids["current"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := indexDeliveries(states)
+	for _, branch := range []string{"expired", "retry"} {
+		d := byID[ids[branch]]
+		if d.Status != "failed" || d.ErrorCode != "notify.delivery_abandoned" || d.ErrorParams["reason"] != "step_timeout" {
+			t.Fatalf("%s was not stopped at claim time: %+v", branch, d)
+		}
+	}
+	if byID[ids["current"]].Status != "sent" {
+		t.Fatalf("live branch did not send: %+v", states)
+	}
+	if err := e.m.settleRun(ctx, run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	steps = e.steps(run.ID)
+	expectStep(t, steps, "current", StepSucceeded, "")
+	expectStep(t, steps, "expired", StepFailed, "timeout")
+	expectStep(t, steps, "retry", StepFailed, "timeout")
+}
+
+func TestCancelRunSettlesParallelNotifications(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	hold, release := context.WithCancel(ctx)
+	defer release()
+	var calls atomic.Int32
+	e, sender, run, ids := parkedNotifications(t, func(http.ResponseWriter, *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-hold.Done()
+	}, "queued", "retry", "manual", "sent", "sending", "expired")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One timeout must leave the other branches alone. A manual retry can
+	// already have lost its step wait by the time the whole run is cancelled.
+	exec(`UPDATE workflow_run_steps SET deadline_at = now() - interval '1 second' WHERE run_id = $1 AND step_id = 'expired'`, run.ID)
+	exec(`UPDATE notify_deliveries SET status = 'failed' WHERE id = $1`, ids["manual"])
+	if err := e.m.settleRun(ctx, run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	steps := e.steps(run.ID)
+	expectStep(t, steps, "expired", StepFailed, "timeout")
+	expectStep(t, steps, "manual", StepFailed, "delivery_failed")
+	expectStep(t, steps, "queued", StepRunning, "")
+	exec(`UPDATE notify_deliveries SET status = 'pending' WHERE id = $1`, ids["manual"])
+	exec(`UPDATE notify_deliveries SET status = 'retrying', attempts = 1 WHERE id = $1`, ids["retry"])
+	exec(`UPDATE notify_deliveries SET status = 'sent', sent_at = now() WHERE id = $1`, ids["sent"])
+	// Allow just one real HTTP request to start. The rest of the queue
+	// resumes only after cancellation has committed.
+	exec(`UPDATE jobs SET run_at = now() + interval '1 hour'
+		WHERE kind <> 'notify_send' OR (args->>'delivery_id')::bigint <> $1`, ids["sending"])
+	if err := sender.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		release()
+		if err := sender.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("sender never reached the receiver")
+	}
+	abort := errors.New("withdraw failed")
+	e.m.deps.Withdraw = func(context.Context, pgx.Tx, string, string, int64, string) error { return abort }
+	if _, err := e.m.cancelRequestedRun(ctx, run.WorkflowID, run.ID, "alice"); !errors.Is(err, abort) {
+		t.Fatalf("cancel should have rolled back: %v", err)
+	}
+	states, err := e.m.deps.Notifier.Deliveries(ctx, []int64{ids["retry"]})
+	if err != nil || len(states) != 1 || states[0].Status != "retrying" || e.steps(run.ID)["retry"].wait == nil {
+		t.Fatalf("partial cancellation: %+v, %v", states, err)
+	}
+	e.m.deps.Withdraw = e.recordWithdraw
+	if _, err := e.m.cancelRequestedRun(ctx, run.WorkflowID, run.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	steps = e.steps(run.ID)
+	expectStep(t, steps, "sent", StepSucceeded, "")
+	expectStep(t, steps, "sending", StepUnknown, "delivery_unknown")
+	expectStep(t, steps, "manual", StepFailed, "delivery_failed")
+	check := func(step RunStep, status, code, reason string) {
+		t.Helper()
+		var out struct{ Deliveries []notify.DeliveryState }
+		if step.wait != nil || json.Unmarshal(step.Output, &out) != nil || len(out.Deliveries) != 1 {
+			t.Fatalf("missing final receipt: %+v", step)
+		}
+		d := out.Deliveries[0]
+		if d.ID != ids[step.StepID] || d.Status != status || d.ErrorCode != code || (reason != "" && d.ErrorParams["reason"] != reason) {
+			t.Fatalf("%s receipt: %+v", step.StepID, d)
+		}
+	}
+	for _, id := range []string{"queued", "retry"} {
+		expectStep(t, steps, id, StepFailed, "cancelled")
+		check(steps[id], "failed", "notify.delivery_abandoned", "workflow_cancelled")
+	}
+	check(steps["expired"], "failed", "notify.delivery_abandoned", "step_timeout")
+	check(steps["sent"], "sent", "", "")
+	check(steps["sending"], "skipped", "notify.delivery_unknown", "workflow_cancelled")
+	release()
+	exec(`UPDATE jobs SET run_at = now() WHERE kind = 'notify_send' AND attempt = 0`)
+	waitForNotificationJobs(t, ctx)
+	if calls.Load() != 1 {
+		t.Fatalf("receiver got %d requests, expected only the one already in flight", calls.Load())
+	}
+	detail := []RunStep{steps["sending"]}
+	if err := e.m.refreshDeliveryReceipts(ctx, detail); err != nil {
+		t.Fatal(err)
+	}
+	check(detail[0], "sent", "", "")
+	check(e.steps(run.ID)["sending"], "skipped", "notify.delivery_unknown", "workflow_cancelled")
+}
+
+func TestWorkflowLegacyTimeoutRefreshesUnfinishedReceipts(t *testing.T) {
+	old := []notify.DeliveryState{
+		{ID: 11, Status: "pending", Channel: "original", Recipient: "original@example.test"},
+		{ID: 12, Status: "retrying", ErrorCode: "notify.delivery_unreachable"},
+		{ID: 13, Status: "sent"},
+		{ID: 14, Status: "failed", ErrorCode: "notify.delivery_failed"},
+	}
+	steps := []RunStep{{Type: StepNotify, Status: StepUnknown, ReasonCode: "delivery_unknown",
+		Output: cfg(map[string]any{"deliveries": old})}}
+	m := Module{deps: Deps{Notifier: &assertingNotifier{onDeliveries: func(_ context.Context, ids []int64) ([]notify.DeliveryState, error) {
+		if !slices.Equal(ids, []int64{11, 12}) {
+			t.Fatalf("legacy lookup requested %v", ids)
+		}
+		return []notify.DeliveryState{
+			{ID: 12, Status: "failed", ErrorCode: "notify.delivery_abandoned", ErrorParams: map[string]any{"reason": "step_timeout"}},
+			{ID: 11, Status: "sent", Channel: "renamed", Recipient: "new@example.test"},
+		}, nil
+	}}}}
+	if err := m.refreshDeliveryReceipts(t.Context(), steps); err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Deliveries []notify.DeliveryState }
+	if json.Unmarshal(steps[0].Output, &out) != nil || len(out.Deliveries) != 4 {
+		t.Fatalf("legacy output: %s", steps[0].Output)
+	}
+	got := out.Deliveries
+	if steps[0].Status != StepUnknown || steps[0].ReasonCode != "delivery_unknown" ||
+		got[0].Status != "sent" || got[0].Channel != old[0].Channel || got[0].Recipient != old[0].Recipient ||
+		got[1].Status != "failed" || got[1].ErrorParams["reason"] != "step_timeout" ||
+		got[2].Status != "sent" || got[3].Status != "failed" || got[3].ErrorCode != old[3].ErrorCode {
+		t.Fatalf("legacy receipt refresh changed the original decision or missed a result: %+v", steps[0])
+	}
+}
+
+func TestWorkflowDeliveryReceiptVisibility(t *testing.T) {
+	// A partial cancellation must keep every recipient's actual status. Only
+	// the unconfirmed recipient needs refreshing, even after a channel rename.
+	o := deliveryOutcome(&waitState{Deliveries: []int64{1, 2, 3}}, indexDeliveries([]notify.DeliveryState{
+		{ID: 1, Status: "sent"},
+		{ID: 2, Status: "failed", ErrorCode: "notify.delivery_abandoned", ErrorParams: map[string]any{"reason": "workflow_cancelled"}},
+		{ID: 3, Status: "skipped", Channel: "old", ErrorCode: "notify.delivery_unknown"},
+	}), true)
+	if o.status != StepUnknown || o.reasonCode != "delivery_unknown" {
+		t.Fatalf("partial cancellation: %+v", o)
+	}
+	steps := []RunStep{{Type: StepNotify, Status: o.status, ReasonCode: o.reasonCode, Output: cfg(o.output)}}
+	m := Module{deps: Deps{Notifier: &assertingNotifier{onDeliveries: func(_ context.Context, ids []int64) ([]notify.DeliveryState, error) {
+		if !slices.Equal(ids, []int64{3}) {
+			t.Fatalf("refreshed deliveries %v", ids)
+		}
+		return []notify.DeliveryState{{ID: 3, Channel: "new", Status: "failed", ErrorCode: "notify.delivery_receiver_rejected",
+			Error: "private", ErrorParams: map[string]any{"detail": "private"}}}, nil
+	}}}}
+	if err := m.refreshDeliveryReceipts(t.Context(), steps); err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Deliveries []notify.DeliveryState }
+	if json.Unmarshal(steps[0].Output, &out) != nil || len(out.Deliveries) != 3 || out.Deliveries[2].ErrorParams["detail"] != "private" {
+		t.Fatalf("full receipt: %s", steps[0].Output)
+	}
+	hideDetails(steps, operatorUser)
+	out.Deliveries = nil
+	if json.Unmarshal(steps[0].Output, &out) != nil || len(out.Deliveries) != 3 ||
+		out.Deliveries[0].Status != "sent" || out.Deliveries[1].ErrorParams["reason"] != "workflow_cancelled" ||
+		out.Deliveries[2].Channel != "old" || out.Deliveries[2].Status != "failed" ||
+		out.Deliveries[2].Error != "" || out.Deliveries[2].ErrorParams != nil {
+		t.Fatalf("operator receipt: %s", steps[0].Output)
+	}
+}
 
 func TestQuarantineRestored(t *testing.T) {
 	newEnv(t)
@@ -198,6 +486,9 @@ type assertingNotifier struct {
 	onDeliveries func(context.Context, []int64) ([]notify.DeliveryState, error)
 }
 
+func (n *assertingNotifier) UseWorkflowDeadline(read func(context.Context, pgx.Tx, int64, int64) (*time.Time, error)) {
+	n.base.UseWorkflowDeadline(read)
+}
 func (n *assertingNotifier) Channels(ctx context.Context) ([]notify.ChannelRef, error) {
 	return n.base.Channels(ctx)
 }
@@ -210,6 +501,6 @@ func (n *assertingNotifier) SendTo(ctx context.Context, tx pgx.Tx, out notify.Ou
 func (n *assertingNotifier) Deliveries(ctx context.Context, ids []int64) ([]notify.DeliveryState, error) {
 	return n.onDeliveries(ctx, ids)
 }
-func (n *assertingNotifier) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error {
-	return n.base.Abandon(ctx, tx, ids, reason)
+func (n *assertingNotifier) Abandon(ctx context.Context, tx pgx.Tx, runID int64, ids []int64, reason string) ([]notify.DeliveryState, error) {
+	return n.base.Abandon(ctx, tx, runID, ids, reason)
 }

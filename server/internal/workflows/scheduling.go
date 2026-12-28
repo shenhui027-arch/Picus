@@ -218,7 +218,7 @@ func (m *Module) preloadSettle(ctx context.Context, runID int64) (settleSnapshot
 				}
 			}
 		case "delivery":
-			if m.deps.Notifier != nil {
+			if m.deps.Notifier != nil && (step.deadline == nil || time.Now().Before(*step.deadline)) {
 				deliveries, delErr := m.deps.Notifier.Deliveries(callCtx, step.wait.Deliveries)
 				snap.deliveries[step.StepID] = deliverySnapshot{deliveries: deliveries, err: delErr}
 			}
@@ -374,6 +374,16 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 			o = outcome{status: StepUnknown, reasonCode: "delivery_unknown"}
 			break
 		}
+		// On timeout the locked result supersedes any earlier snapshot. A
+		// sender may have completed or claimed the delivery since preload.
+		if expired {
+			deliveries, err := m.deps.Notifier.Abandon(callCtx, tx, 0, s.wait.Deliveries, "step_timeout")
+			if err != nil {
+				return false, err
+			}
+			o = deliveryOutcome(s.wait, indexDeliveries(deliveries), true)
+			break
+		}
 		pre, ok := snap.deliveries[s.StepID]
 		if !ok {
 			if allowReload {
@@ -381,39 +391,10 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 			}
 			return false, nil
 		}
-		deliveries, err := pre.deliveries, pre.err
-		if err != nil {
-			return false, fmt.Errorf("read workflow deliveries: %w", err)
+		if pre.err != nil {
+			return false, fmt.Errorf("read workflow deliveries: %w", pre.err)
 		}
-		if deliveries == nil {
-			deliveries = []notify.DeliveryState{}
-		}
-		o.output = map[string]any{"deliveries": deliveries}
-		byID := map[int64]notify.DeliveryState{}
-		for _, delivery := range deliveries {
-			byID[delivery.ID] = delivery
-		}
-		var unfinished []int64
-		anyFailed := false
-		for _, id := range s.wait.Deliveries {
-			delivery, exists := byID[id]
-			if !exists || (delivery.Status != "sent" && delivery.Status != "failed") {
-				unfinished = append(unfinished, id)
-			}
-			anyFailed = anyFailed || delivery.Status == "failed"
-		}
-		allEnded := len(s.wait.Deliveries) > 0 && len(unfinished) == 0
-		switch {
-		case allEnded && anyFailed:
-			o.status, o.reasonCode, o.wait = StepFailed, "delivery_failed", nil
-		case allEnded:
-			o.status, o.wait = StepSucceeded, nil
-		case expired:
-			if err := m.deps.Notifier.Abandon(callCtx, tx, unfinished, "step_timeout"); err != nil {
-				return false, err
-			}
-			o.status, o.reasonCode, o.wait = StepUnknown, "delivery_unknown", nil
-		}
+		o = deliveryOutcome(s.wait, indexDeliveries(pre.deliveries), false)
 	default:
 		o = failed("internal", nil)
 	}
@@ -430,6 +411,76 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 		}
 	}
 	return changed, nil
+}
+
+// The sender already holds the delivery lock. Never lock the run here:
+// cancellation takes those locks in the opposite order. A manual retry of
+// a completed step has no active wait and keeps its own retry policy.
+func deliveryDeadline(ctx context.Context, tx pgx.Tx, runID, deliveryID int64) (*time.Time, error) {
+	var deadline *time.Time
+	err := tx.QueryRow(ctx, `SELECT deadline_at FROM workflow_run_steps
+		WHERE run_id = $1 AND type = 'notify' AND status = 'running'
+			AND wait->'deliveries' @> jsonb_build_array($2::bigint)`, runID, deliveryID).Scan(&deadline)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read workflow delivery deadline: %w", err)
+	}
+	return deadline, nil
+}
+
+func indexDeliveries(deliveries []notify.DeliveryState) map[int64]notify.DeliveryState {
+	byID := make(map[int64]notify.DeliveryState, len(deliveries))
+	for _, d := range deliveries {
+		byID[d.ID] = d
+	}
+	return byID
+}
+
+// A cancellation or deadline stops retries, but cannot recall a send that
+// already started. Each step records only its own recipients, in queue order.
+func deliveryOutcome(wait *waitState, byID map[int64]notify.DeliveryState, stopped bool) outcome {
+	deliveries := make([]notify.DeliveryState, 0, len(wait.Deliveries))
+	unfinished, unknown := len(wait.Deliveries) == 0, false
+	reason := ""
+	for _, id := range wait.Deliveries {
+		d, ok := byID[id]
+		if !ok {
+			unfinished = true
+			continue
+		}
+		deliveries = append(deliveries, d)
+		switch {
+		case d.Status == "sent":
+		case d.ErrorCode == "notify.delivery_unknown":
+			unknown = true
+		case d.Status == "failed" || d.Status == "skipped":
+			if reason == "" {
+				reason = "delivery_failed"
+			}
+			if d.ErrorCode == "notify.delivery_abandoned" {
+				switch d.ErrorParams["reason"] {
+				case "workflow_cancelled":
+					reason = "cancelled"
+				case "step_timeout":
+					reason = "timeout"
+				}
+			}
+		default:
+			unfinished = true
+		}
+	}
+	o := outcome{status: StepSucceeded, output: map[string]any{"deliveries": deliveries}}
+	switch {
+	case unfinished && !stopped:
+		o.status, o.wait = StepRunning, wait
+	case unfinished || unknown:
+		o.status, o.reasonCode = StepUnknown, "delivery_unknown"
+	case reason != "":
+		o.status, o.reasonCode = StepFailed, reason
+	}
+	return o
 }
 
 // MarkInterrupted is called once at startup, after the queue started. It interrupts runs without a

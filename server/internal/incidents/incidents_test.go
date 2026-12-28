@@ -56,7 +56,7 @@ func (r *recorder) hook(_ context.Context, _ pgx.Tx, change Change) error {
 }
 
 func isCycleKind(kind ChangeKind) bool {
-	return kind == ChangeCycleOpened || kind == ChangeCycleSettled || kind == ChangeCycleTriggered
+	return kind == ChangeCycleOpened || kind == ChangeCycleSettled || kind == ChangeCycleTriggered || kind == ChangeCycleRecoveryRetracted
 }
 
 // kinds lists the incident lifecycle changes; alert cycle changes are read with of.
@@ -676,8 +676,11 @@ func TestLateRecoveryDoesNotResolveANewerFiring(t *testing.T) {
 	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
 	// The recovery of the first firing arrives after the alert fired again.
 	e.mustSend(resolved(first))
-	if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 1 {
-		t.Fatalf("late recovery resolved the newer firing: %+v", inc)
+	items := e.all()
+	if len(items) != 2 || !items[0].StartedAt.Equal(t0.Add(time.Hour).Truncate(time.Microsecond)) ||
+		items[0].Status != StatusFiring || items[0].FiringCount != 1 ||
+		!items[1].StartedAt.Equal(t0.Truncate(time.Microsecond)) || items[1].Status != StatusResolved || items[1].FiringCount != 0 {
+		t.Fatalf("late recovery must end only the earlier incident: %+v", items)
 	}
 }
 
@@ -719,8 +722,8 @@ func TestListAndDetail(t *testing.T) {
 
 	e.mustSend(firing("A", "fp1", t0, "severity", "critical"))
 	e.mustSend(firing("B", "fp2", t0.Add(time.Minute), "severity", "warning"))
-	e.mustSend(firing("C", "fp3", t0.Add(2*time.Minute), "severity", "error"))
-	closedID := e.all()[0].ID // C, the newest
+	e.mustSend(firing("C", "fp3", t0.Add(2*time.Minute))) // No severity: its label map must still be {}.
+	closedID := e.all()[0].ID                             // C, the newest
 	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", closedID), `{}`, operator); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
@@ -752,8 +755,9 @@ func TestListAndDetail(t *testing.T) {
 	if code, p, _ := get("?page=2&page_size=1"); code != 200 || p.Total != 3 || titles(p) != "B 摘要" {
 		t.Fatalf("page 2: %d %+v", code, p)
 	}
-	if _, _, body := get(""); !strings.Contains(body, `"labels":{}`) {
-		t.Fatalf("labels not {}: %s", body)
+	if _, p, _ := get(""); len(p.Items) != 3 || p.Items[0].Labels == nil || len(p.Items[0].Labels) != 0 ||
+		p.Items[1].Labels["severity"] != "warning" || p.Items[2].Labels["severity"] != "critical" {
+		t.Fatalf("empty labels and original severity labels must survive listing: %+v", p.Items)
 	}
 	for _, query := range []string{"?status=open", "?severity=P5", "?page=0", "?page_size=x"} {
 		if code, _, _ := get(query); code != http.StatusBadRequest {

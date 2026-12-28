@@ -41,9 +41,10 @@ const (
 )
 
 var (
-	errNotFound  = errors.New("not found")
-	errNameTaken = &catalog.PublishError{Status: http.StatusConflict, Code: "notify.name_taken", Message: "已有同名的通知渠道"}
-	errNotFailed = errors.New("delivery is not failed")
+	errNotFound       = errors.New("not found")
+	errNameTaken      = &catalog.PublishError{Status: http.StatusConflict, Code: "notify.name_taken", Message: "已有同名的通知渠道"}
+	errNotFailed      = errors.New("delivery is not failed")
+	errRetryForbidden = errors.New("delivery retry is forbidden")
 	// errTargetInvalid means the address is not of the channel's kind: only a channel of the IM
 	// bot may name a chat of the bot, and it may name nothing else.
 	errTargetInvalid = errors.New("这类渠道的地址不对：IM 机器人渠道要选择机器人会话，邮件渠道要填写 SMTP 设置，其它渠道要填 http 或 https 地址")
@@ -66,10 +67,24 @@ func (f *DeliveryFailure) Error() string {
 		return "消息内容已损坏"
 	case "notify.delivery_lost":
 		return "发送任务已丢失，可以手动重发"
+	case "notify.delivery_unknown":
+		return "通知已进入发送阶段，接收结果未确认"
 	case "notify.delivery_abandoned":
 		switch f.Params["reason"] {
 		case "email_update_superseded":
 			return "触发次数更新已过时，停止投递"
+		case "workflow_cancelled":
+			return "工作流已取消，停止投递"
+		case "workflow_owner_unverified":
+			return "原工作流归属无法核实，停止投递"
+		case "channel_disabled":
+			return "通知渠道已停用，停止投递"
+		case "recovery_retracted":
+			return "告警仍在触发，停止投递原恢复通知"
+		case "target_changed":
+			return "原通知目标已变更，停止投递"
+		case "recipient_removed":
+			return "原收件人不再获准接收，停止投递"
 		case "step_timeout":
 			return "工作流节点已超时，停止重试"
 		case "policy_changed":
@@ -110,16 +125,17 @@ func (f *DeliveryFailure) Error() string {
 }
 
 type Service struct {
-	pool       *pgxpool.Pool
-	box        *secrets.Box
-	queue      *jobs.Queue
-	cfg        config.Config
-	log        *slog.Logger
-	loc        *time.Location
-	client     *http.Client
-	bot        Bot // nil until UseBot
-	pageReader func(context.Context, pgx.Tx, int64, int, int64) (title, path string, err error)
-	pageAcks   sync.Map // confirmed sends awaiting a committed delivery outcome
+	pool             *pgxpool.Pool
+	box              *secrets.Box
+	queue            *jobs.Queue
+	cfg              config.Config
+	log              *slog.Logger
+	loc              *time.Location
+	client           *http.Client
+	bot              Bot // nil until UseBot
+	pageReader       func(context.Context, pgx.Tx, int64, int, int64) (title, path string, err error)
+	workflowDeadline func(context.Context, pgx.Tx, int64, int64) (*time.Time, error)
+	pageAcks         sync.Map // confirmed sends awaiting a committed delivery outcome
 
 	emailMu    sync.Mutex
 	emailLocks map[string]*emailLock
@@ -183,6 +199,11 @@ func (s *Service) Watch(incidentService *incidents.Service) {
 
 // onChange runs inside the incident's transaction: it only writes rows and queues jobs.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
+	if change.Kind == incidents.ChangeCycleRecoveryRetracted {
+		_, err := tx.Exec(ctx, stopDeliverySQL+`cycle_id = $6 AND event = 'resolved'`,
+			append(stopArgs("recovery_retracted"), change.Cycle.ID)...)
+		return err
+	}
 	if change.Quiet || s.cfg.Notifications.Mode == config.NotifyConclusionsOnly {
 		return nil
 	}
@@ -214,15 +235,19 @@ func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chan
 
 // enqueue records one delivery per selected channel, or per address for an email channel.
 func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, labels map[string]string, msg Message, targetChannel int64) ([]int64, error) {
-	snapshot, err := json.Marshal(msg)
-	if err != nil {
-		return nil, err
-	}
 	var cycleID *int64
 	if msg.Incident != nil && msg.Incident.Activity != nil {
 		cycleID = &msg.Incident.Activity.ID
 	}
 	targets, err := s.destinations(ctx, tx, labels, targetChannel, msg.Event)
+	if err != nil {
+		return nil, err
+	}
+	return s.enqueueTargets(ctx, tx, incidentID, cycleID, msg, targets)
+}
+
+func (s *Service) enqueueTargets(ctx context.Context, tx pgx.Tx, incidentID, cycleID *int64, msg Message, targets []destination) ([]int64, error) {
+	snapshot, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
 	}
@@ -282,16 +307,25 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 			if cycleID != nil {
 				threadKey = fmt.Sprintf("cycle:%d", *cycleID)
 			}
-			if c, err := s.openCredentials(target.Sealed); err == nil && c.Email != nil && len(c.Email.Recipients) > 0 {
+			if msg.Event == "resolved" {
+				recipients = []string{target.RecoveryRecipient}
+			} else if c, err := s.openCredentials(target.Sealed); err == nil && c.Email != nil && len(c.Email.Recipients) > 0 {
 				recipients = c.Email.Recipients
+			}
+		}
+		bindings := target.RecoveryBindings
+		if target.Kind == kindIMBot && msg.Event != "resolved" {
+			bindings, err = boundBindingIDs(ctx, tx, target.ID)
+			if err != nil {
+				return nil, err
 			}
 		}
 		for _, recipient := range recipients {
 			var id int64
 			err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries
-				(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy, status)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey, cycleID, target.Policy, status).Scan(&id)
+				(channel_id, event, incident_id, title, message, recipient, thread_key, cycle_id, policy, status, target_revision, bound_binding_ids)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+				target.ID, msg.Event, incidentID, msg.Title, snapshot, recipient, threadKey, cycleID, target.Policy, status, target.TargetRevision, bindings).Scan(&id)
 			if err != nil {
 				return nil, fmt.Errorf("记录通知投递：%w", err)
 			}
@@ -308,10 +342,11 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, lab
 
 // Outgoing is a workflow notification, with the actor and origin recorded in its audit detail.
 type Outgoing struct {
-	ChannelID   int64
-	Title, Text string
-	Actor       string
-	Origin      string
+	ChannelID     int64
+	WorkflowRunID int64
+	Title, Text   string
+	Actor         string
+	Origin        string
 }
 
 // SendTo records a workflow message and queues a send to one enabled channel in tx. A nonpositive
@@ -327,6 +362,11 @@ func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64,
 	if err != nil {
 		return nil, err
 	}
+	if out.WorkflowRunID > 0 && len(ids) != 0 {
+		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET workflow_run_id = $2 WHERE id = ANY($1::bigint[])`, ids, out.WorkflowRunID); err != nil {
+			return nil, fmt.Errorf("record notification owner: %w", err)
+		}
+	}
 	for _, id := range ids {
 		if err := auth.AuditDetailIn(ctx, tx, out.Actor, "notify.delivery.queue", fmt.Sprintf("notify_delivery:%d", id),
 			map[string]any{"event": "workflow", "channel_id": out.ChannelID, "origin": out.Origin}); err != nil {
@@ -334,25 +374,6 @@ func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64,
 		}
 	}
 	return ids, nil
-}
-
-// Abandon stops pending deliveries in the transaction that ended their workflow step.
-func (s *Service) Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reasonCode string) error {
-	failure := &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": reasonCode}}
-	rows, err := tx.Query(ctx, `UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
-		WHERE id = ANY($1::bigint[]) AND status IN ('pending', 'retrying') RETURNING id`, ids, failure.Error(), failure)
-	if err != nil {
-		return fmt.Errorf("abandon deliveries: %w", err)
-	}
-	abandoned, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("abandon deliveries: %w", err)
-	}
-	if len(abandoned) == 0 {
-		return nil
-	}
-	return auth.AuditDetailIn(ctx, tx, "system", "notify.delivery.abandon", "notify_deliveries",
-		map[string]any{"delivery_ids": abandoned, "reason": reasonCode})
 }
 
 func cutRunes(text string, limit int) string {
@@ -403,11 +424,11 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	if err != nil {
 		return fmt.Errorf("load delivery: %w", err)
 	}
-	if !waitingForSend(status) {
-		return nil // a duplicate or stale job must not send again
-	}
 	if event == pagePublished {
 		return s.sendPageDelivery(ctx, s.pool.Begin, id, job.Attempt >= job.MaxAttempts)
+	}
+	if !waitingForSend(status) {
+		return nil // a duplicate or stale job must not send again
 	}
 	if event == "updated" && incidentID != nil {
 		suppressed, err := incidents.AlertsSuppressed(ctx, s.pool, *incidentID)
@@ -416,11 +437,12 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		}
 		if suppressed {
 			_, err := s.pool.Exec(ctx, `UPDATE notify_deliveries SET status = 'skipped', error = '', error_info = NULL
-				WHERE id = $1 AND status IN ('pending', 'retrying')`, id)
+				WHERE id = $1 AND status IN ('pending', 'retrying') AND claimed_at IS NULL`, id)
 			return err
 		}
 	}
 
+	var claim sendClaim
 	var mailHeaders mailMessage
 	var msg Message
 	var sendErr error
@@ -454,12 +476,13 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 				// Commit a new thread before SMTP. Serialize its creation against trigger writers so
 				// a trigger is either in the first email snapshot or can mark the visible thread.
 				_, err := s.pool.Exec(ctx, `INSERT INTO notify_email_threads
-					(channel_id, recipient, thread_key, incident_id, cycle_id, message_id, subject)
-					SELECT $1, $2, $3, c.incident_id, c.id, $6, $7 FROM incident_alert_cycles c
+					(channel_id, recipient, thread_key, incident_id, cycle_id, message_id, subject, target_revision)
+					SELECT $1, $2, $3, c.incident_id, c.id, $6, $7, d.target_revision FROM incident_alert_cycles c
+					JOIN notify_deliveries d ON d.id = $8
 					WHERE c.incident_id = $4 AND c.id = $5 AND NOT EXISTS (SELECT 1 FROM notify_email_threads
 						WHERE channel_id = $1 AND recipient = $2 AND thread_key = $3)
 					FOR KEY SHARE OF c ON CONFLICT (channel_id, recipient, thread_key) DO NOTHING`,
-					channelID, recipient, threadKey, msg.Incident.ID, msg.Incident.Activity.ID, rootID, subject)
+					channelID, recipient, threadKey, msg.Incident.ID, msg.Incident.Activity.ID, rootID, subject, id)
 				if err != nil {
 					return fmt.Errorf("create email thread: %w", err)
 				}
@@ -482,15 +505,12 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
 				return false, fmt.Errorf("lock email recipient: %w", err)
 			}
-			err = tx.QueryRow(ctx, `SELECT status FROM notify_deliveries WHERE id = $1 FOR UPDATE`, id).Scan(&status)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return true, nil
-			}
+			claim, err = s.claimDelivery(ctx, tx, id)
 			if err != nil {
-				return false, fmt.Errorf("lock email delivery: %w", err)
+				return false, fmt.Errorf("claim email delivery: %w", err)
 			}
-			if !waitingForSend(status) {
-				return true, nil
+			if claim.at.IsZero() {
+				return true, tx.Commit(ctx)
 			}
 
 			if sendErr == nil && threadKey != "" {
@@ -540,7 +560,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 					return false, fmt.Errorf("count emails to recipient: %w", err)
 				}
 				if used >= s.cfg.Notifications.Email.PerRecipientHourly {
-					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL, email_reserved_until = NULL WHERE id = $1`, id); err != nil {
+					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL, email_reserved_until = NULL, claimed_at = NULL WHERE id = $1`, id); err != nil {
 						return false, fmt.Errorf("hold email delivery: %w", err)
 					}
 					return true, tx.Commit(ctx)
@@ -556,7 +576,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			if sendErr != nil {
 				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 				defer cancel()
-				if err := s.record(recordCtx, tx, id, sendErr, last); err != nil {
+				if err := s.record(recordCtx, tx, id, claim.at, sendErr, last); err != nil {
 					return false, err
 				}
 				if err := tx.Commit(recordCtx); err != nil {
@@ -575,16 +595,31 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		if done || err != nil {
 			return err
 		}
+	} else {
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			var err error
+			claim, err = s.claimDelivery(ctx, tx, id)
+			return err
+		}); err != nil || claim.at.IsZero() {
+			return err
+		}
 	}
 
-	sendErr = s.dispatch(ctx, id, kind, sealed, message, recipient, mailHeaders)
+	sendErr = s.dispatch(ctx, id, kind, claim.sealed, message, recipient, mailHeaders)
+	var stopped *DeliveryFailure
+	if errors.As(sendErr, &stopped) && stopped.Code == "notify.delivery_abandoned" {
+		skipUpdate, last = true, true
+	}
 
 	// Record the outcome even if the queue is stopping, to avoid resending an accepted message.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	if !isTrackedEmail {
-		if err := s.record(recordCtx, nil, id, sendErr, last); err != nil {
+		if err := s.record(recordCtx, nil, id, claim.at, sendErr, last); err != nil {
 			return err
+		}
+		if skipUpdate {
+			return nil
 		}
 		return sendErr
 	}
@@ -601,7 +636,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		if _, err := tx.Exec(recordCtx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
 			return fmt.Errorf("lock email recipient outcome: %w", err)
 		}
-		if err := s.record(recordCtx, tx, id, sendErr, last); err != nil {
+		if err := s.record(recordCtx, tx, id, claim.at, sendErr, last); err != nil {
 			return err
 		}
 		if sendErr == nil && threadKey != "" {
@@ -649,7 +684,17 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 		m.Text, m.HTML = text, html
 		if msg.Event == "test" {
 			var firstErr error
-			for _, to := range c.Email.Recipients {
+			for index, to := range c.Email.Recipients {
+				// A test fans out serially. A channel edit while SMTP is slow must
+				// stop any recipients whose individual send has not started.
+				if index > 0 {
+					var allowed bool
+					err := s.pool.QueryRow(ctx, `SELECT c.enabled AND c.target_revision = d.target_revision AND d.retry_blocked_reason = ''
+						FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = $1`, deliveryID).Scan(&allowed)
+					if err != nil || !allowed {
+						return &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "target_changed"}}
+					}
+				}
 				if err := sendEmail(ctx, *c.Email, c.Secret, to, m); err != nil && firstErr == nil {
 					firstErr = err
 				}
@@ -663,8 +708,8 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 }
 
 // record stores the outcome of one attempt.
-func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, sendErr error, last bool) error {
-	status, reason := "sent", ""
+func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, claim time.Time, sendErr error, last bool) error {
+	status, reason, blocked := "sent", "", ""
 	var errorInfo any
 	if sendErr != nil {
 		status = "retrying"
@@ -675,26 +720,28 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, sendE
 		if !errors.As(sendErr, &failure) {
 			failure = &DeliveryFailure{Code: "notify.delivery_failed"}
 		}
+		if failure.Code == "notify.delivery_abandoned" {
+			blocked, _ = failure.Params["reason"].(string)
+			status = "failed"
+		}
 		reason, errorInfo = failure.Error(), failure
 	}
 	exec := s.pool.Exec
 	if tx != nil {
 		exec = tx.Exec
 	}
-	_, err := exec(ctx,
-		`UPDATE notify_deliveries
-		    SET attempts = attempts + 1,
-		        email_reserved_until = NULL,
-		        -- a late failure keeps the reason recorded by Abandon
-		        error = CASE WHEN status = 'failed' AND $2::text <> 'sent' AND error_info->>'code' = 'notify.delivery_abandoned'
-		                     THEN error ELSE $3 END,
-		        error_info = CASE WHEN status = 'failed' AND $2::text <> 'sent' AND error_info->>'code' = 'notify.delivery_abandoned'
-		                          THEN error_info ELSE $4::jsonb END,
-		        status = CASE WHEN status = 'failed' AND $2::text = 'retrying' THEN status ELSE $2::text END,
-		        sent_at = CASE WHEN $2::text = 'sent' THEN clock_timestamp() ELSE sent_at END
-		  WHERE id = $1`, deliveryID, status, reason, errorInfo)
+	tag, err := exec(ctx, `UPDATE notify_deliveries
+		SET attempts = attempts + 1, claimed_at = NULL, email_reserved_until = NULL,
+		    error = $3, error_info = $4,
+		    retry_blocked_reason = CASE WHEN $2::text = 'sent' THEN '' WHEN retry_blocked_reason = '' THEN $6 ELSE retry_blocked_reason END,
+		    status = CASE WHEN retry_blocked_reason <> '' AND $2::text <> 'sent' THEN 'failed' ELSE $2::text END,
+		    sent_at = CASE WHEN $2::text = 'sent' THEN clock_timestamp() ELSE sent_at END
+		WHERE id = $1 AND claimed_at = $5`, deliveryID, status, reason, errorInfo, claim, blocked)
 	if err != nil {
 		return fmt.Errorf("record delivery outcome: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("delivery no longer belongs to this attempt")
 	}
 	return nil
 }
@@ -712,20 +759,30 @@ func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (
 	}
 	defer tx.Rollback(ctx)
 	var kind string
-	var sealed []byte
-	var deliveryID int64
-	err = tx.QueryRow(ctx,
-		`WITH created AS (
-		     INSERT INTO notify_deliveries (channel_id, event, title, message)
-		     SELECT id, 'test', $2, $3 FROM notify_channels WHERE id = $1
-		     RETURNING id)
-		 SELECT c.kind, c.credentials, created.id FROM created, notify_channels c WHERE c.id = $1`,
-		channelID, msg.Title, snapshot).Scan(&kind, &sealed, &deliveryID)
+	var revision, deliveryID int64
+	err = tx.QueryRow(ctx, `SELECT kind, target_revision FROM notify_channels WHERE id = $1 FOR SHARE`,
+		channelID).Scan(&kind, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errNotFound
 	}
 	if err != nil {
+		return 0, err
+	}
+	var bindings []int64
+	if kind == kindIMBot {
+		bindings, err = boundBindingIDs(ctx, tx, channelID)
+		if err != nil {
+			return 0, err
+		}
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, title, message, target_revision, bound_binding_ids)
+		VALUES ($1, 'test', $2, $3, $4, $5) RETURNING id`, channelID, msg.Title, snapshot, revision, bindings).Scan(&deliveryID)
+	if err != nil {
 		return 0, fmt.Errorf("record test delivery: %w", err)
+	}
+	claim, err := s.claimDelivery(ctx, tx, deliveryID)
+	if err != nil {
+		return 0, err
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.test", fmt.Sprintf("notify_channel:%d", channelID)); err != nil {
 		return 0, err
@@ -733,10 +790,13 @@ func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
-	sendErr := s.dispatch(ctx, 0, kind, sealed, snapshot, "", mailMessage{})
+	if claim.at.IsZero() {
+		return deliveryID, nil
+	}
+	sendErr := s.dispatch(ctx, deliveryID, kind, claim.sealed, snapshot, "", mailMessage{})
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	return deliveryID, s.record(recordCtx, nil, deliveryID, sendErr, true)
+	return deliveryID, s.record(recordCtx, nil, deliveryID, claim.at, sendErr, true)
 }
 
 // retry puts a failed delivery back in the queue.
@@ -746,20 +806,34 @@ func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) err
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending', error = '', error_info = NULL
-		WHERE id = $1 AND status = 'failed'`, deliveryID)
-	if err != nil {
-		return fmt.Errorf("reset delivery: %w", err)
+	target, err := s.lockTarget(ctx, tx, deliveryID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound
 	}
-	if tag.RowsAffected() == 0 {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notify_deliveries WHERE id = $1)`, deliveryID).Scan(&exists); err != nil {
+	if err != nil {
+		return err
+	}
+	if target.status != "failed" || target.busy {
+		return errNotFailed
+	}
+	if target.reason == "" {
+		tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending', error = '', error_info = NULL
+			WHERE id = $1 AND ($2::timestamptz IS NULL OR statement_timestamp() < $2)`, deliveryID, target.deadline)
+		if err != nil {
+			return fmt.Errorf("reset delivery: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			target.reason = "step_timeout"
+		}
+	}
+	if target.reason != "" {
+		if err := stopDeliveries(ctx, tx, []int64{deliveryID}, target.reason, actor); err != nil {
 			return err
 		}
-		if !exists {
-			return errNotFound
+		if err := tx.Commit(ctx); err != nil {
+			return err
 		}
-		return errNotFailed
+		return errRetryForbidden
 	}
 	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 		return fmt.Errorf("queue delivery %d: %w", deliveryID, err)
@@ -826,7 +900,8 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 	// Lock deliveries before reading jobs. Under READ COMMITTED, the next statement sees any retry
 	// committed while this SELECT waited, and retry/record cannot change the locked deliveries.
 	rows, err := tx.Query(ctx,
-		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1 ORDER BY id FOR UPDATE`, time.Now().Add(-reconcileGrace))
+		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1
+		 AND (claimed_at IS NULL OR claimed_at < $1) ORDER BY id FOR UPDATE`, time.Now().Add(-reconcileGrace))
 	if err != nil {
 		return 0, fmt.Errorf("list waiting deliveries: %w", err)
 	}
@@ -852,9 +927,13 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 		}
 	}
 	failure := &DeliveryFailure{Code: "notify.delivery_lost"}
+	unknown := &DeliveryFailure{Code: "notify.delivery_unknown"}
 	tag, err := tx.Exec(ctx,
-		`UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
-		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure)
+		`UPDATE notify_deliveries SET
+		    status = CASE WHEN claimed_at IS NULL THEN 'failed' ELSE 'skipped' END,
+		    error = CASE WHEN claimed_at IS NULL THEN $2 ELSE $4 END,
+		    error_info = CASE WHEN claimed_at IS NULL THEN $3::jsonb ELSE $5::jsonb END
+		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure, unknown.Error(), unknown)
 	if err != nil {
 		return 0, fmt.Errorf("fail lost deliveries: %w", err)
 	}

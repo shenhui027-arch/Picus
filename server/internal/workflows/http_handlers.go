@@ -256,12 +256,71 @@ func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, user auth
 	if err == nil {
 		item.Steps, err = runSteps(ctx, m.pool, runID)
 	}
+	if err == nil {
+		err = m.refreshDeliveryReceipts(ctx, item.Steps)
+	}
 	if err != nil {
 		m.writeError(w, r, err)
 		return
 	}
 	hideDetails(item.Steps, user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+// A send already in flight can finish after cancellation or timeout. Show
+// confirmed receipts without rewriting the step decision or its stored output.
+func (m *Module) refreshDeliveryReceipts(ctx context.Context, steps []RunStep) error {
+	if m.deps.Notifier == nil {
+		return nil
+	}
+	type receipt struct {
+		Deliveries []notify.DeliveryState `json:"deliveries"`
+	}
+	var ids []int64
+	pending := make(map[int]receipt)
+	unsettled := make(map[int64]*notify.DeliveryState)
+	for i, s := range steps {
+		if s.Type != StepNotify || s.ReasonCode != "delivery_unknown" {
+			continue
+		}
+		var out receipt
+		if json.Unmarshal(s.Output, &out) != nil {
+			continue // older or truncated outputs may have no delivery list
+		}
+		for j := range out.Deliveries {
+			d := &out.Deliveries[j]
+			// Older timeouts saved the pre-abandon snapshot, before the
+			// in-flight marker existed. Never refresh a terminal receipt.
+			if d.ID > 0 && (d.Status == "pending" || d.Status == "retrying" ||
+				(d.Status == "skipped" && d.ErrorCode == "notify.delivery_unknown")) {
+				ids = append(ids, d.ID)
+				unsettled[d.ID] = d
+				pending[i] = out
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	deliveries, err := m.deps.Notifier.Deliveries(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, d := range deliveries {
+		if old := unsettled[d.ID]; old != nil && (d.Status == "sent" || d.Status == "failed" || d.Status == "skipped") {
+			d.Channel, d.Recipient = old.Channel, old.Recipient
+			*old = d
+		}
+	}
+	for i, out := range pending {
+		raw, cut, err := encodeOutput(out)
+		if err != nil {
+			return err
+		}
+		steps[i].Output = raw
+		steps[i].OutputTruncated = steps[i].OutputTruncated || len(cut) > 0
+	}
+	return nil
 }
 
 func hideDetails(steps []RunStep, user auth.User) {
@@ -290,6 +349,15 @@ func hideDetails(steps []RunStep, user auth.User) {
 				delivery, _ := value.(map[string]any)
 				if _, hasError := delivery["error"]; hasError {
 					delivery["error"] = ""
+					changed = true
+				}
+				if params, ok := delivery["error_params"].(map[string]any); ok {
+					// Provider responses may include the same private detail as error.
+					delete(delivery, "error_params")
+					switch reason := params["reason"]; reason {
+					case "workflow_cancelled", "workflow_owner_unverified", "step_timeout", "channel_disabled", "target_changed", "recipient_removed":
+						delivery["error_params"] = map[string]any{"reason": reason}
+					}
 					changed = true
 				}
 			}

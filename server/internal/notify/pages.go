@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -37,10 +38,11 @@ func (s *Service) pageRecipient(ctx context.Context, tx pgx.Tx, user, channel, b
 		return pageRecipient{}, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT c.id, b.id, b.platform, b.im_user_id, c.credentials
-		FROM imbot_bindings b JOIN notify_channels c ON c.target_hint = 'imbot://' || b.platform || '/@bound'
+		FROM imbot_bindings b JOIN notify_channels c
+			ON c.target_hint IN ('imbot://' || b.platform || '/@bound', 'imbot://' || b.platform || '/%40bound')
 		WHERE b.user_id = $1 AND c.kind = 'imbot' AND c.enabled
 		AND ($2::bigint = 0 OR c.id = $2) AND ($3::bigint = 0 OR b.id = $3)
-		ORDER BY b.id, c.id`, user, channel, binding)
+		ORDER BY b.id, c.id FOR SHARE OF b, c`, user, channel, binding)
 	if err != nil {
 		return pageRecipient{}, err
 	}
@@ -54,7 +56,7 @@ func (s *Service) pageRecipient(ctx context.Context, tx pgx.Tx, user, channel, b
 		if to.person == "" || !s.bot.BoundRecipientEnabled(to.platform) {
 			continue
 		}
-		if c, err := s.openCredentials(sealed); err == nil && c.URL == "imbot://"+to.platform+"/@bound" {
+		if c, err := s.openCredentials(sealed); err == nil && boundPlatform(c.URL) == to.platform {
 			return to, nil
 		}
 	}
@@ -65,8 +67,8 @@ func (s *Service) pageRecipient(ctx context.Context, tx pgx.Tx, user, channel, b
 // subscriber at send time and never stored in the shared delivery history.
 func (s *Service) QueuePagePublication(ctx context.Context, tx pgx.Tx, page int64, version int) error {
 	rows, err := tx.Query(ctx, `INSERT INTO notify_deliveries
-		(channel_id, event, title, message, page_id, page_version, page_user_id, page_binding_id)
-		SELECT c.id, 'page_published', '', '{}', p.id, $2, sub.user_id, sub.binding_id
+		(channel_id, event, title, message, page_id, page_version, page_user_id, page_binding_id, target_revision)
+		SELECT c.id, 'page_published', '', '{}', p.id, $2, sub.user_id, sub.binding_id, c.target_revision
 		FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
 		JOIN notify_channels c ON c.id = sub.channel_id
 		WHERE p.id = $1 AND sub.binding_id IS NOT NULL AND c.enabled
@@ -91,7 +93,8 @@ func waitingForSend(status string) bool { return status == "pending" || status =
 
 func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Context) (pgx.Tx, error), id int64, last bool) error {
 	var prep preparedPageDelivery
-	var ready, acknowledged bool
+	var claim time.Time
+	var acknowledged bool
 	if err := func() error {
 		tx, err := begin(ctx)
 		if err != nil {
@@ -107,19 +110,30 @@ func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Conte
 		err = tx.QueryRow(ctx, `SELECT status, page_id, page_version, page_user_id, channel_id, page_binding_id
 			FROM notify_deliveries WHERE id = $1 AND event = 'page_published'`, id).
 			Scan(&status, &d.page, &d.version, &d.user, &d.channel, &d.binding)
-		if errors.Is(err, pgx.ErrNoRows) || err != nil || !waitingForSend(status) {
+		if errors.Is(err, pgx.ErrNoRows) || status == "sent" {
+			s.pageAcks.Delete(id)
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		ready = true
-		_, acknowledged = s.pageAcks.Load(id)
-		if !acknowledged {
-			prep, err = s.preparePageDelivery(ctx, tx, d)
+		if ack, ok := s.pageAcks.Load(id); ok {
+			acknowledged, claim = true, ack.(time.Time)
+		} else if waitingForSend(status) {
+			locked, err := s.claimDelivery(ctx, tx, id)
 			if err != nil {
 				return err
 			}
+			claim = locked.at
+			if !claim.IsZero() {
+				prep, err = s.preparePageDelivery(ctx, tx, d)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		return tx.Commit(ctx)
-	}(); err != nil || !ready {
+	}(); err != nil || claim.IsZero() {
 		return err
 	}
 
@@ -127,7 +141,7 @@ func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Conte
 	if !acknowledged && prep.reason == "" {
 		sendErr = s.bot.DeliverToBoundUser(ctx, id, prep.platform, prep.person, prep.title, prep.body)
 		if sendErr == nil {
-			s.pageAcks.Store(id, struct{}{})
+			s.pageAcks.Store(id, claim)
 		}
 	}
 	recordErr := sendErr
@@ -148,13 +162,7 @@ func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Conte
 			defer cancel()
 			_ = tx.Rollback(cleanup)
 		}()
-		var status string
-		err = tx.QueryRow(recordCtx, `SELECT status FROM notify_deliveries WHERE id = $1 AND event = 'page_published' FOR UPDATE`, id).
-			Scan(&status)
-		if errors.Is(err, pgx.ErrNoRows) || err != nil || !waitingForSend(status) {
-			return err
-		}
-		if err := s.record(recordCtx, tx, id, recordErr, last); err != nil {
+		if err := s.record(recordCtx, tx, id, claim, recordErr, last); err != nil {
 			return err
 		}
 		return tx.Commit(recordCtx)
@@ -181,7 +189,7 @@ type preparedPageDelivery struct {
 func (s *Service) preparePageDelivery(ctx context.Context, tx pgx.Tx, d pageDelivery) (preparedPageDelivery, error) {
 	var active bool
 	err := tx.QueryRow(ctx, `SELECT true FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
-		WHERE p.id = $1 AND sub.user_id = $3 AND sub.channel_id = $4 AND sub.binding_id = $5`,
+		WHERE p.id = $1 AND sub.user_id = $3 AND sub.channel_id = $4 AND sub.binding_id = $5 FOR SHARE OF p, sub`,
 		d.page, d.version, d.user, d.channel, d.binding).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return preparedPageDelivery{reason: "page_subscription_unavailable"}, nil

@@ -73,7 +73,13 @@ func (s *Service) Deliveries(ctx context.Context, ids []int64) ([]DeliveryState,
 	if len(ids) == 0 {
 		return []DeliveryState{}, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.recipient, d.status, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
+	return deliveryStates(ctx, s.pool, ids)
+}
+
+func deliveryStates(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, ids []int64) ([]DeliveryState, error) {
+	rows, err := db.Query(ctx, `SELECT d.id, c.name, d.recipient, d.status, d.error, COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		FROM notify_deliveries d
 		JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = ANY($1::bigint[]) ORDER BY d.id`, ids)
 	if err != nil {
@@ -99,20 +105,22 @@ type LastDelivery struct {
 }
 
 type Delivery struct {
-	ID          int64          `json:"id"`
-	ChannelID   int64          `json:"channel_id"`
-	ChannelName string         `json:"channel_name"`
-	Recipient   string         `json:"recipient"`
-	Event       string         `json:"event"`
-	IncidentID  *int64         `json:"incident_id"` // null for a test message
-	Title       string         `json:"title"`
-	Status      string         `json:"status"`
-	Attempts    int            `json:"attempts"`
-	Error       string         `json:"error"`
-	CreatedAt   time.Time      `json:"created_at"`
-	SentAt      *time.Time     `json:"sent_at"`
-	ErrorCode   string         `json:"error_code,omitempty"`
-	ErrorParams map[string]any `json:"error_params,omitempty"`
+	ID                 int64          `json:"id"`
+	ChannelID          int64          `json:"channel_id"`
+	ChannelName        string         `json:"channel_name"`
+	Recipient          string         `json:"recipient"`
+	Event              string         `json:"event"`
+	IncidentID         *int64         `json:"incident_id"` // null for a test message
+	Title              string         `json:"title"`
+	Status             string         `json:"status"`
+	Attempts           int            `json:"attempts"`
+	RetryBlocked       bool           `json:"retry_blocked,omitempty"`
+	RetryBlockedReason string         `json:"retry_blocked_reason,omitempty"`
+	Error              string         `json:"error"`
+	CreatedAt          time.Time      `json:"created_at"`
+	SentAt             *time.Time     `json:"sent_at"`
+	ErrorCode          string         `json:"error_code,omitempty"`
+	ErrorParams        map[string]any `json:"error_params,omitempty"`
 }
 
 // channelInput is a create or update request. On update an empty URL keeps the stored address.
@@ -195,7 +203,10 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	defer tx.Rollback(ctx)
 	var kind string
 	var sealed []byte
-	err = tx.QueryRow(ctx, `SELECT kind, credentials FROM notify_channels WHERE id = $1 FOR UPDATE`, id).Scan(&kind, &sealed)
+	var enabled bool
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT kind, credentials, enabled, target_revision FROM notify_channels WHERE id = $1 FOR UPDATE`, id).
+		Scan(&kind, &sealed, &enabled, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
@@ -206,6 +217,7 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 		return errTargetInvalid
 	}
 	c, err := s.openCredentials(sealed)
+	before := c
 	switch {
 	case kind == kindEmail:
 		c.URL = ""
@@ -224,6 +236,21 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	} else if in.Secret != "" {
 		c.Secret = in.Secret
 	}
+	toggled := in.Enabled != nil && *in.Enabled != enabled
+	changed := reviseTarget(&c, before, &revision, toggled || err != nil)
+	if changed {
+		reason := "target_changed"
+		var retained []string
+		if toggled {
+			reason = "channel_disabled"
+		} else if c.Email != nil && err == nil {
+			reason = "recipient_removed"
+			retained = c.Email.Recipients
+		}
+		if err := revokeChannel(ctx, tx, id, reason, retained); err != nil {
+			return err
+		}
+	}
 	if sealed, err = s.sealCredentials(c); err != nil {
 		return err
 	}
@@ -233,8 +260,8 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE notify_channels
-		    SET name = $2, enabled = COALESCE($3::boolean, enabled), target_hint = $4, has_secret = $5, credentials = $6, updated_at = now()
-		  WHERE id = $1`, id, in.Name, in.Enabled, hint, c.Secret != "", sealed)
+		    SET name = $2, enabled = COALESCE($3::boolean, enabled), target_hint = $4, has_secret = $5, credentials = $6, target_revision = $7, updated_at = now()
+		  WHERE id = $1`, id, in.Name, in.Enabled, hint, c.Secret != "", sealed, revision)
 	if err := store.UniqueViolation(err, errNameTaken); err != nil {
 		return err
 	}
@@ -278,7 +305,7 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 		return nil, 0, fmt.Errorf("count deliveries: %w", err)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT d.id, d.channel_id, c.name, d.recipient, d.event, d.incident_id, d.title, d.status, d.attempts, d.error, d.created_at, d.sent_at,
+		`SELECT d.id, d.channel_id, c.name, d.recipient, d.event, d.incident_id, d.title, d.status, d.attempts, d.retry_blocked_reason <> '', d.retry_blocked_reason, d.error, d.created_at, d.sent_at,
 		        COALESCE(d.error_info->>'code', ''), d.error_info->'params'
 		   FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
 		  WHERE $1 = 0 OR d.id = $1

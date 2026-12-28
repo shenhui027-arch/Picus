@@ -51,11 +51,14 @@ type Actions interface {
 
 // Notifier is the part of notify.Service used by the notify step.
 type Notifier interface {
+	UseWorkflowDeadline(func(context.Context, pgx.Tx, int64, int64) (*time.Time, error))
 	Channels(ctx context.Context) ([]notify.ChannelRef, error)
 	LockChannelStates(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]bool, error)
 	SendTo(ctx context.Context, tx pgx.Tx, out notify.Outgoing) ([]int64, error)
 	Deliveries(ctx context.Context, ids []int64) ([]notify.DeliveryState, error)
-	Abandon(ctx context.Context, tx pgx.Tx, ids []int64, reason string) error
+	// Abandon stops deliveries in tx and returns the locked outcomes. A run ID
+	// also covers manual retries belonging to steps that already finished.
+	Abandon(ctx context.Context, tx pgx.Tx, runID int64, ids []int64, reason string) ([]notify.DeliveryState, error)
 }
 
 // Incidents is the part of incidents.Service used by triggers.
@@ -269,6 +272,9 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, deps Deps, log *slog.Logger) *Mo
 	jobs.AddWorker[advanceArgs](queue, advanceWorker{m: m})
 	jobs.AddWorker[tickArgs](queue, tickWorker{m: m})
 	queue.AddPeriodic(tickInterval, tickArgs{})
+	if deps.Notifier != nil {
+		deps.Notifier.UseWorkflowDeadline(deliveryDeadline)
+	}
 	if deps.Incidents != nil {
 		deps.Incidents.OnChange(m.onIncidentChange)
 	}

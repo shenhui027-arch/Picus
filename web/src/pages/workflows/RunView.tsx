@@ -6,11 +6,12 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, IconButton, Page, Panel, Spinner, Swap, TimelineWaterfallChart, toast, Tooltip, useKept, type Tone, type WaterfallRow } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, gridRow, IconButton, Page, Panel, Spinner, Swap, TimelineWaterfallChart, toast, Tooltip, useKept, type Tone, type WaterfallRow } from '../../ui';
 import { cx } from '../../ui/cx';
 import { PageArtifactCard } from '../assistant/PageCard';
 import type { PageReceipt } from '../assistant/types';
-import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
+import { DeliveryBadge, DeliveryError } from '../notify/DeliveryStatus';
+import { runActive, stepDeliveries, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
 import { RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useFormatDurationMs, useReason } from './parts';
@@ -93,6 +94,7 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
   const output = step?.output as Record<string, unknown> | null | undefined;
   const requestID = type === 'propose' && output && typeof output.request_id === 'number' ? output.request_id : null;
   const pageReceipt = !isTrigger ? extractPageReceipt(step) : null;
+  const deliveries = stepDeliveries(step);
   const pageIssues =
     step?.reason_code === 'page_invalid' && Array.isArray(step.reason_params?.issues)
       ? (step.reason_params.issues as { at?: string; code?: string; hint?: string }[])
@@ -154,6 +156,26 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
                   </ul>
                 )}
               </div>
+            )}
+            {deliveries.length > 0 && (
+              <section>
+                <h3 className="m-0 flex items-center justify-between text-xs font-semibold text-muted">
+                  {t('detail.deliveries')}
+                  {step?.output_truncated && <Badge tone="warn">{t('detail.truncated')}</Badge>}
+                </h3>
+                <ul aria-live="polite" className="m-0 grid max-h-[340px] list-none grid-cols-[minmax(0,1fr)_max-content] gap-x-3 divide-y divide-panel-2 overflow-y-auto p-0">
+                  {deliveries.map(delivery => (
+                    <li key={delivery.id} className={cx(gridRow, 'py-2 text-[13px]')}>
+                      <div className="min-w-0 [overflow-wrap:anywhere]">
+                        {delivery.channel || `#${delivery.id}`}
+                        {delivery.recipient && <span className="block font-mono text-xs text-muted">{delivery.recipient}</span>}
+                      </div>
+                      <span className="justify-self-end"><DeliveryBadge delivery={delivery} /></span>
+                      <span className="col-span-full mt-1 text-xs [overflow-wrap:anywhere] empty:hidden"><DeliveryError delivery={delivery} /></span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
             {pageReceipt && (
               <section className="flex flex-col gap-2">
@@ -242,7 +264,7 @@ function RunCanvas({
   const [graph] = useState(() => {
     const flow = toFlow(definition);
     const first =
-      (run.steps ?? []).find(step => step.status === 'failed' || step.status === 'waiting_approval') ??
+      (run.steps ?? []).find(step => step.status === 'failed' || step.status === 'waiting_approval' || step.reason_code === 'delivery_unknown') ??
       (run.steps ?? []).find(step => extractPageReceipt(step) !== null);
     return { nodes: flow.nodes.map(node => (node.id === first?.step_id ? { ...node, selected: true } : node)), edges: flow.edges };
   });

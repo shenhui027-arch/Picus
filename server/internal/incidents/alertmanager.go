@@ -3,6 +3,7 @@ package incidents
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,7 +48,8 @@ type alertGroup struct {
 	object Object
 }
 
-// groups splits the body by group key, keeping the order alerts arrived in.
+// groups splits the body by group key. Business times are checked against the
+// database receipt time once the group is locked.
 func (p webhookPayload) groups() []alertGroup {
 	var groups []alertGroup
 	index := map[string]int{}
@@ -68,6 +70,30 @@ func (p webhookPayload) groups() []alertGroup {
 		groups[i].alerts = append(groups[i].alerts, alert)
 	}
 	return groups
+}
+
+// orderReported puts every generation before later starts, including a recovery
+// that is the only delivery of its generation. Unknown times and reconciler
+// observations retain their position and cannot establish a gap.
+func (g alertGroup) orderReported(received time.Time) {
+	start := 0
+	for i := 0; i <= len(g.alerts); i++ {
+		if i < len(g.alerts) && g.alerts[i].reportedTimes(received) {
+			continue
+		}
+		slices.SortStableFunc(g.alerts[start:i], func(a, b webhookAlert) int {
+			if c := a.StartsAt.Truncate(time.Microsecond).Compare(b.StartsAt.Truncate(time.Microsecond)); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Status, b.Status) // firing before resolved at the same start
+		})
+		start = i + 1
+	}
+}
+
+func (a webhookAlert) reportedTimes(received time.Time) bool {
+	return a.reconciledAt == nil && !a.StartsAt.IsZero() && !a.StartsAt.After(received.Add(clockSkew)) &&
+		(a.Status != "resolved" || a.hasReportedEnd(received) && !a.EndsAt.Before(a.StartsAt))
 }
 
 // groupKey honours an explicit incident_key label; otherwise Alertmanager's group_by decides,

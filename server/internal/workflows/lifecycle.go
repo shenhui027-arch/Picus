@@ -89,7 +89,7 @@ func (m *Module) cancelRequestedRun(ctx context.Context, workflowID, runID int64
 	return result, err
 }
 
-// cancelRun locks and cancels an unfinished run, its unfinished steps and its pending action
+// cancelRun locks and cancels an unfinished run, its steps, notifications and pending action
 // requests in tx. The caller cancels its in-memory driver only after the transaction commits.
 // The caller must hold proposalMu exclusively before beginning tx.
 func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, reason string) error {
@@ -100,6 +100,9 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 	}
 	if err != nil {
 		return fmt.Errorf("lock workflow run to cancel: %w", err)
+	}
+	if err := m.cancelNotifications(ctx, tx, runID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET
 		status = CASE WHEN status = 'pending' THEN 'skipped' ELSE 'failed' END,
@@ -116,6 +119,48 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 		return err
 	}
 	return auth.AuditDetailIn(ctx, tx, actor, "workflow.run.cancel", runTarget(runID), map[string]any{"reason": reason})
+}
+
+// The run lock excludes concurrent enqueue and settlement. Keep each branch's
+// receipt before the general cancellation update clears the remaining waits.
+func (m *Module) cancelNotifications(ctx context.Context, tx pgx.Tx, runID int64) error {
+	rows, err := tx.Query(ctx, `SELECT step_id, wait FROM workflow_run_steps
+		WHERE run_id = $1 AND type = 'notify' AND status = 'running' AND wait->>'kind' = 'delivery'
+		ORDER BY seq`, runID)
+	if err != nil {
+		return fmt.Errorf("read workflow notification waits: %w", err)
+	}
+	type branch struct {
+		StepID string
+		Wait   waitState
+	}
+	branches, err := pgx.CollectRows(rows, pgx.RowToStructByPos[branch])
+	if err != nil {
+		return fmt.Errorf("read workflow notification waits: %w", err)
+	}
+	if m.deps.Notifier == nil {
+		if len(branches) > 0 {
+			return errors.New("cannot cancel workflow deliveries without notifier")
+		}
+		return nil
+	}
+	var ids []int64
+	for _, b := range branches {
+		ids = append(ids, b.Wait.Deliveries...)
+	}
+	// Include retries of previously failed steps even when no branch is waiting.
+	deliveries, err := m.deps.Notifier.Abandon(ctx, tx, runID, ids, "workflow_cancelled")
+	if err != nil {
+		return fmt.Errorf("cancel workflow deliveries: %w", err)
+	}
+	byID := indexDeliveries(deliveries)
+	for _, b := range branches {
+		o := deliveryOutcome(&b.Wait, byID, true)
+		if err := saveLockedStep(ctx, tx, runID, b.StepID, o, nil, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // requeue repairs runs whose advance job finished while every driver slot was occupied, or whose

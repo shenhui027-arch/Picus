@@ -8,17 +8,17 @@ import { boundChat, imbotUrl, useChats, usePlatforms, type PlatformId } from '..
 import { formatTime } from '../incidents/time';
 import {
   Button, EmptyState, Field, InfoTip, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, StaleStrip, StatusPill, Switch,
-  Table, TBody, Td, Th, THead, toast, Tooltip, Tr, WarningBanner, type Tone,
+  Table, TBody, Td, Th, THead, toast, Tooltip, Tr, WarningBanner,
 } from '../../ui';
 import {
   deliveriesPageSize, useChannels, useCreateChannel, useDeleteChannel, useDeliveries, useRetryDelivery, useTestChannel, useUpdateChannel,
-  type Channel, type ChannelKind, type DeliveryStatus, type EmailSettings,
+  type Channel, type ChannelKind, type Delivery, type EmailSettings,
 } from './api';
+import { DeliveryBadge, DeliveryError } from './DeliveryStatus';
 import { DeliverySummaryCharts } from './DeliverySummaryCharts';
 import { EmailFields, emailReady, emptyEmail } from './EmailFields';
 
 const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot', 'email'];
-const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad', held: 'warn', digested: 'neutral', muted: 'neutral', skipped: 'neutral' };
 
 /** WeCom and the IM bot have no secret; the other kinds each name it differently. */
 const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom' | 'imbot'> => kind !== 'wecom' && kind !== 'imbot';
@@ -194,8 +194,9 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
   const [confirming, setConfirming] = useState(false);
   const imbotText = useImbotTarget()(channel.target);
   const last = channel.last_delivery;
+  const testBlocked = !channel.enabled || !channel.credentials_ok;
   const sendTest = (
-    <Button size="sm" disabled={test.isPending || !channel.credentials_ok} onClick={() => test.mutate(undefined, { onSuccess: delivery => delivery.status === 'sent' && toast({ title: t('channels.testSent'), tone: 'ok' }) })}>
+    <Button size="sm" disabled={test.isPending || testBlocked} onClick={() => test.mutate(undefined, { onSuccess: delivery => delivery.status === 'sent' && toast({ title: t('channels.testSent'), tone: 'ok' }) })}>
       {t('channels.sendTest')}
     </Button>
   );
@@ -222,10 +223,10 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
         {last ? (
           <>
             <span className="flex items-center gap-2">
-              <StatusPill tone={statusTone[last.status]}>{last.status === 'sent' ? t('channels.lastOk') : t(`status.${last.status}`)}</StatusPill>
+              <DeliveryBadge delivery={last} last />
               <span className="text-xs text-muted">{formatTime(last.at, timezone)}</span>
             </span>
-            {last.error && <span className="mt-1 block max-w-[260px] break-words text-xs text-bad">{last.error}</span>}
+            <span className="mt-1 block max-w-[260px] break-words text-xs empty:hidden"><DeliveryError delivery={last} /></span>
           </>
         ) : (
           <span className="text-muted">{t('channels.never')}</span>
@@ -245,7 +246,11 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
         ) : (
           <span className="flex flex-wrap gap-1.5">
             {/* A disabled button gets no pointer events, so the reason hangs on a focusable wrapper. */}
-            {channel.credentials_ok ? sendTest : <Tooltip content={t('channels.sendTestBlocked')}><span tabIndex={0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">{sendTest}</span></Tooltip>}
+            {testBlocked ? (
+              <Tooltip content={t(channel.enabled ? 'channels.sendTestBlocked' : 'stopReason.channel_disabled')}>
+                <span tabIndex={0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">{sendTest}</span>
+              </Tooltip>
+            ) : sendTest}
             <Button size="sm" onClick={onEdit}>{t('channels.edit')}</Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>{t('channels.delete')}</Button>
           </span>
@@ -256,22 +261,28 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
   );
 }
 
-function DeliveryRetry({ id }: { id: number }) {
+function DeliveryRetry({ delivery, channelDisabled }: { delivery: Delivery; channelDisabled: boolean }) {
   const { t } = useTranslation('notify');
-  const retry = useRetryDelivery(id);
+  const retry = useRetryDelivery(delivery.id);
+  const blocked = channelDisabled || !!delivery.retry_blocked;
+  const reason = delivery.retry_blocked_reason || (channelDisabled ? 'channel_disabled' : '');
   return (
     <>
-      <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>{t('deliveries.resend')}</Button>
-      {retry.isError && <p role="alert" className="mt-1 text-xs text-bad">{retry.error.message}</p>}
+      <Button size="sm" disabled={blocked || retry.isPending} onClick={() => retry.mutate()}>{t('deliveries.resend')}</Button>
+      {blocked && !(delivery.error_code === 'notify.delivery_abandoned' && reason === delivery.error_params?.reason) && (
+        <span className="mt-1 block text-xs text-muted">{reason ? t(`stopReason.${reason}`, { defaultValue: t('errors.retry_forbidden') }) : t('errors.retry_forbidden')}</span>
+      )}
+      {!blocked && retry.isError && <p role="alert" className="mt-1 text-xs text-bad">{retry.error.message}</p>}
     </>
   );
 }
 
-function DeliveriesPanel() {
+function DeliveriesPanel({ channels }: { channels: Channel[] }) {
   const { t } = useTranslation('notify');
   const timezone = useTimezone();
   const [page, setPage] = useState(1);
   const deliveries = useDeliveries(page);
+  const disabled = new Set(channels.filter(channel => !channel.enabled).map(channel => channel.id));
 
   // A page past the end (rows were cleaned up) has nothing to show: move to the last page.
   const total = deliveries.data?.total ?? 0;
@@ -309,10 +320,10 @@ function DeliveriesPanel() {
                   <Td className={td}>
                     {delivery.incident_id === null ? <span className="text-dim">—</span> : <Link to={`/incidents/${delivery.incident_id}`} className="motion-fast text-accent-fg transition-colors hover:underline">#{delivery.incident_id}</Link>}
                   </Td>
-                  <Td className={td}><StatusPill tone={statusTone[delivery.status]}>{t(`status.${delivery.status}`)}</StatusPill></Td>
+                  <Td className={td}><DeliveryBadge delivery={delivery} /></Td>
                   <Td className={td}>{delivery.attempts}</Td>
-                  <Td className={`${td} max-w-[280px] break-words text-xs ${delivery.error ? 'text-bad' : ''}`}>{delivery.error || <span className="text-dim">—</span>}</Td>
-                  <Td className={td}>{delivery.status === 'failed' && <DeliveryRetry id={delivery.id} />}</Td>
+                  <Td className={`${td} max-w-[280px] break-words text-xs`}><DeliveryError delivery={delivery} placeholder /></Td>
+                  <Td className={td}>{delivery.status === 'failed' && <DeliveryRetry delivery={delivery} channelDisabled={disabled.has(delivery.channel_id)} />}</Td>
                 </Tr>
               ))}
             </TBody>
@@ -372,7 +383,7 @@ export function ChannelsSection() {
           </div>
         )}
       </Panel>
-      {channels.data && <DeliveriesPanel />}
+      {channels.data && <DeliveriesPanel channels={channels.data.items} />}
     </div>
   );
 }
