@@ -162,7 +162,25 @@ type SteerNote struct {
 	Text string    `json:"text"`
 }
 
-// String is the note as the run is given it: signed, as a person says it in the middle of a run.
+func masked(s string) string {
+	out, _ := redact.String(s)
+	return out
+}
+
+// Apply the same site rules before storage and when replaying older clues.
+func (n SteerNote) redacted() SteerNote {
+	n.Who, n.Text = masked(n.Who), masked(n.Text)
+	return n
+}
+
+// The report preserves authorship for human review. Model input does not
+// need an operator's identity. Keep a stable role prefix for the interrupted
+// run fallback, which splits historical signed clues at the first delimiter.
+func (n SteerNote) modelText() string {
+	return "值班人员：" + masked(n.Text)
+}
+
+// String formats a note for the site's own record.
 func (n SteerNote) String() string {
 	if n.Who == "" {
 		return n.Text

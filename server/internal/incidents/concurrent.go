@@ -285,30 +285,25 @@ func ids2(incs []Incident) []int64 {
 // its run that observed the system and named the incident's object (checked by the investigation module).
 const EvidenceObserved = "observed"
 
-// AttachByInvestigation puts an incident into a group when an investigation judged it related and
-// fusion finds a structural relation to a member or observed carries EvidenceObserved.
-// The incident must have no group or be alone in an automatic group, and a person must not have
-// taken it out of this group.
-// A person undoes it like any membership: by taking the incident out again.
-// then runs in the same transaction and receives the old group and evidence if attached, so what the caller
-// records of it commits or rolls back together with the move.
-func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID, reportID int64, relation string,
-	observed *Reason, then func(tx pgx.Tx, attached bool, fromGroup int64, evidence Reason) error) (attached bool, err error) {
+// InvestigationAttach runs with the caller's group lock and transaction. A nil evidence
+// means the incident could not be attached and the judgment remains a suggestion.
+type InvestigationAttach func(tx pgx.Tx, incidentID, groupID, reportID int64, relation string, observed *Reason) (fromGroup int64, evidence *Reason, err error)
+
+// PrepareInvestigationAttach reads topology before the caller takes a connection or the
+// fault groups' lock. All membership and evidence checks use the current rows inside tx.
+func (s *Service) PrepareInvestigationAttach(ctx context.Context) InvestigationAttach {
 	f := s.fuser(ctx)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(fusionLock)); err != nil {
-			return fmt.Errorf("lock fault groups: %w", err)
-		}
+	return func(tx pgx.Tx, incidentID, groupID, reportID int64, relation string, observed *Reason) (int64, *Reason, error) {
 		selfs, err := loadItems(ctx, tx, `i.id = $1`, incidentID)
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
 		if len(selfs) == 0 {
-			return then(tx, false, 0, Reason{})
+			return 0, nil, nil
 		}
 		self := selfs[0]
 		if self.GroupID == groupID || self.GroupID != 0 && self.Source != SourceAuto {
-			return then(tx, false, 0, Reason{})
+			return 0, nil, nil
 		}
 		var others, excluded int
 		var exists bool
@@ -318,14 +313,14 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 			   ON x.incident_a = LEAST($2::bigint, gm.incident_id) AND x.incident_b = GREATEST($2::bigint, gm.incident_id)
 			  WHERE gm.group_id = $3),
 			EXISTS (SELECT 1 FROM fault_groups WHERE id = $3)`, self.GroupID, incidentID, groupID).Scan(&others, &excluded, &exists); err != nil {
-			return fmt.Errorf("check fault groups: %w", err)
+			return 0, nil, fmt.Errorf("check fault groups: %w", err)
 		}
 		if others > 0 || excluded > 0 || !exists {
-			return then(tx, false, 0, Reason{})
+			return 0, nil, nil
 		}
 		members, err := loadItems(ctx, tx, `i.id IN (SELECT incident_id FROM fault_group_members WHERE group_id = $1) AND i.id <> $2`, groupID, incidentID)
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
 		f.locate(append([]*fusionItem{self}, members...))
 		var evidence Reason
@@ -339,27 +334,25 @@ func (s *Service) AttachByInvestigation(ctx context.Context, incidentID, groupID
 		}
 		if relatedTo == nil {
 			if observed == nil || observed.Code != EvidenceObserved {
-				return then(tx, false, 0, Reason{})
+				return 0, nil, nil
 			}
 			evidence = *observed
 		}
 		reasons := []Reason{evidence, {Code: "investigation", Params: map[string]any{"report": reportID, "relation": relation}}}
 		if err := s.join(ctx, tx, incidentID, groupID, SourceInvestigation, relatedTo, score, reasons, "", self.StartedAt); err != nil {
-			return err
+			return 0, nil, err
 		}
 		if err := s.refreshPrimary(ctx, tx, f, groupID); err != nil {
-			return err
+			return 0, nil, err
 		}
 		if err := s.leftBehind(ctx, tx, f, self.GroupID, incidentID, "", nil); err != nil {
-			return err
+			return 0, nil, err
 		}
 		if err := addTimeline(ctx, tx, incidentID, "ai", "", TimelineGroupAttached, map[string]any{"report": reportID, "group": groupID, "evidence": evidence.Code}, ""); err != nil {
-			return err
+			return 0, nil, err
 		}
-		attached = true
-		return then(tx, true, self.GroupID, evidence)
-	})
-	return attached, err
+		return self.GroupID, &evidence, nil
+	}
 }
 
 // RemoveFromGroupIn removes an incident from its group in the caller's transaction. It does not read the

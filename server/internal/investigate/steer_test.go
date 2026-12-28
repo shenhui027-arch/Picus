@@ -13,10 +13,11 @@ import (
 	"picus/internal/agent"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/redact"
 )
 
-// A clue an operator adds while an investigation runs reaches its model on the next turn, signed;
-// once the investigation is over there is nothing to add to.
+// A live clue reaches the next turn without the operator's identity. The
+// signed record stays on site and no new clues are accepted after completion.
 func TestClueReachesARunningInvestigation(t *testing.T) {
 	started, proceed := make(chan struct{}), make(chan struct{})
 	var second llm.Request
@@ -43,9 +44,12 @@ func TestClueReachesARunningInvestigation(t *testing.T) {
 	if status, _ := api(t, "viewer", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", r.ID), map[string]string{"content": "x"}); status != http.StatusForbidden {
 		t.Fatalf("a viewer steered: %d", status)
 	}
-	settled(t, incidentID)
+	done := settled(t, incidentID)
+	if len(done.SteerNotes) != 1 || done.SteerNotes[0].Who != "operator 显示名" {
+		t.Fatalf("missing on-site authorship: %+v", done.SteerNotes)
+	}
 	last := second.Messages[len(second.Messages)-1]
-	if last.Role != llm.RoleUser || !strings.Contains(last.Text, "先看 ledger 的连接池") || !strings.Contains(last.Text, "operator") {
+	if last.Role != llm.RoleUser || !strings.Contains(last.Text, "先看 ledger 的连接池") || strings.Contains(last.Text, "operator") {
 		t.Fatalf("the clue did not reach the model: %+v", last)
 	}
 	if status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", r.ID), map[string]string{"content": "晚了"}); status != http.StatusConflict {
@@ -61,6 +65,7 @@ func call0() llmtest.Step { return call("query_promql", nil) }
 func TestCluesAndRunOutliveARetry(t *testing.T) {
 	started, proceed := make(chan struct{}), make(chan struct{})
 	failing, fail := make(chan struct{}), make(chan struct{})
+	var live string
 	model := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
 		switch call {
 		case 0:
@@ -68,6 +73,7 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 			<-proceed
 			return call0()
 		case 1:
+			live = allText(req)
 			close(failing)
 			<-fail
 		}
@@ -82,7 +88,7 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 		status, _ := api(t, "operator", "POST", fmt.Sprintf("/api/v1/investigations/%d/steer", r.ID), map[string]string{"content": content})
 		return status
 	}
-	if status := steer("先看 ledger 的连接池"); status != http.StatusAccepted {
+	if status := steer("先看 ledger 的连接池 password=live-marker"); status != http.StatusAccepted {
 		t.Fatalf("steer while running: %d", status)
 	}
 	// A second person in the same turn: the run takes both at once, as one step.
@@ -112,7 +118,11 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 	}
 	// Taken by the run in one step: each clue as it came, under its own author, at the time it came.
 	one, two := queued.SteerNotes[0], queued.SteerNotes[1]
-	if one.Text != "先看 ledger 的连接池" || one.Who == "" || one.At.IsZero() ||
+	if strings.Contains(live, "live-marker") || strings.Contains(live, one.Who+"：") || strings.Contains(live, two.Who+"：") ||
+		!strings.Contains(live, "ledger 的连接池 password="+redact.Placeholder) {
+		t.Fatal("the live run did not receive the masked clue")
+	}
+	if one.Text != "先看 ledger 的连接池 password="+redact.Placeholder || one.Who == "" || one.At.IsZero() ||
 		two.Text != "也看看 ledger 的慢查询" || two.Who == "" || two.Who == one.Who || two.At.Before(one.At) {
 		t.Fatalf("clues taken by the run: %+v %+v", one, two)
 	}
@@ -127,7 +137,7 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 		t.Fatalf("clue too late for the run: %+v", late)
 	}
 	// Waiting to be tried again: a clue is kept for the next attempt.
-	if status := steer("payment 也看看"); status != http.StatusAccepted {
+	if status := steer("payment 也看看 token=waiting-marker"); status != http.StatusAccepted {
 		t.Fatalf("steer while queued again: %d", status)
 	}
 
@@ -139,7 +149,14 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 		return submit(conclusionInconclusive, "")
 	}))
 	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET retry_at = now() WHERE id = $1`, r.ID); err != nil {
+	var stored string
+	if err := testPool.QueryRow(ctx, `SELECT steer_notes::text FROM investigation_reports WHERE id = $1`, r.ID).Scan(&stored); err != nil ||
+		strings.Contains(stored, "live-marker") || strings.Contains(stored, "waiting-marker") || strings.Count(stored, redact.Placeholder) != 2 {
+		t.Fatalf("running and queued clues were not masked before storage: %v", err)
+	}
+	// A report created by an older release can already contain an unmasked note.
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET retry_at = now(),
+		steer_notes = steer_notes || '[{"who":"operator","text":"旧现场 password=legacy-marker"}]'::jsonb WHERE id = $1`, r.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := testModule.start(ctx, r.ID); err != nil {
@@ -147,8 +164,13 @@ func TestCluesAndRunOutliveARetry(t *testing.T) {
 	}
 	done := settled(t, incidentID)
 	opening := first.Messages[0].Text
+	if strings.Contains(opening, "-marker") || strings.Contains(opening, one.Who+"：") || strings.Contains(opening, two.Who+"：") ||
+		!strings.Contains(opening, "旧现场 password="+redact.Placeholder) ||
+		!strings.Contains(opening, "payment 也看看 token="+redact.Placeholder) {
+		t.Fatal("the next attempt did not receive masked legacy and queued clues")
+	}
 	for _, want := range []string{"ledger 的连接池", "ledger 的慢查询", "看一下 DNS", "payment 也看看", "用户为这份调查补充过下面的线索",
-		queued.SteerNotes[0].At.In(testModule.loc).Format(time.RFC3339) + " " + queued.SteerNotes[0].Who + "：先看"} {
+		queued.SteerNotes[0].At.In(testModule.loc).Format(time.RFC3339) + " 先看"} {
 		if !strings.Contains(opening, want) {
 			t.Fatalf("the next attempt did not start with %q: %s", want, opening)
 		}
@@ -301,7 +323,7 @@ func TestEarlierCluesKeepTheNewest(t *testing.T) {
 		t.Fatalf("no clues: %q", got)
 	}
 	one := earlierClues([]SteerNote{{At: at, Who: "张三", Text: "先看 ledger"}}, loc)
-	if !strings.Contains(one, "- 2026-03-01T10:00:00+08:00 张三：先看 ledger") || strings.Contains(one, "省略") {
+	if !strings.Contains(one, "- 2026-03-01T10:00:00+08:00 先看 ledger") || strings.Contains(one, "张三") || strings.Contains(one, "省略") {
 		t.Fatalf("one clue: %q", one)
 	}
 	var many []SteerNote

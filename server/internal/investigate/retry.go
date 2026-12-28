@@ -241,6 +241,7 @@ func earlierClues(notes []SteerNote, loc *time.Location) string {
 	runes := 0
 	for i := len(notes) - 1; i >= 0 && len(lines) < maxSteerNotes; i-- {
 		n := notes[i]
+		n.Text = masked(n.Text)
 		runes += utf8.RuneCountInString(n.Text)
 		if runes > maxSteerNoteRunes {
 			if len(lines) > 0 {
@@ -248,9 +249,9 @@ func earlierClues(notes []SteerNote, loc *time.Location) string {
 			}
 			n.Text = string([]rune(n.Text)[:maxSteerNoteRunes])
 		}
-		line := "- " + n.String()
+		line := "- " + n.Text
 		if !n.At.IsZero() {
-			line = "- " + n.At.In(loc).Format(time.RFC3339) + " " + n.String()
+			line = "- " + n.At.In(loc).Format(time.RFC3339) + " " + n.Text
 		}
 		lines = append(lines, line)
 	}

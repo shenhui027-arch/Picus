@@ -82,7 +82,7 @@ func NewRequest(b Setup) agent.Request {
 		proposing = promptProposals
 	}
 	language := agent.AnswerLanguage(b.Language)
-	message := joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), b.Context,
+	message := joinNonEmpty(incidentMessage(incidentDetail{Incident: b.Incident, Timeline: b.Timeline, Alerts: b.Alerts}, loc), masked(b.Context),
 		correctionMessage(b.Corrections), language)
 	req := agent.Request{
 		Kind:           agent.KindInvestigation,
@@ -92,7 +92,7 @@ func NewRequest(b Setup) agent.Request {
 		Prefetch:       prefetch,
 		Tools:          b.Tools,
 		Final:          withRelated(final, b.Concurrent),
-		DelegateBrief:  b.DelegateBrief,
+		DelegateBrief:  masked(b.DelegateBrief),
 		AnswerLanguage: language,
 		Limits:         b.Limits,
 		EvidenceHint:   evidenceHint(b),

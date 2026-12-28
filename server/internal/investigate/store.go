@@ -156,6 +156,7 @@ func claim(ctx context.Context, db llm.Querier, id int64) (incidentID int64, ok 
 // finished is everything a run leaves on its report.
 type finished struct {
 	outcome
+	related    pendingJudgments
 	modelName  string
 	promptHash string
 	runID      *int64
@@ -188,7 +189,7 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20,
 		        reason_params = (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(investigation_reports.reason_params) WHERE key = ANY($26)) || $21::jsonb,
 		        rca_agreement = $22, rca_top_object = $23, no_fault = $24,
-		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = now(),
+		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = clock_timestamp(),
 		        mode = $30, earlier_runs = CASE WHEN $31::bigint IS NULL THEN earlier_runs ELSE array_append(earlier_runs, $31) END
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,

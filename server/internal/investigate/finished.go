@@ -8,6 +8,8 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/incidents"
 )
 
 // Concluded is an automatic investigation that ended with a conclusion:
@@ -89,6 +91,10 @@ func (m *Module) concluded(ctx context.Context, tx pgx.Tx, reportID int64) error
 }
 
 func (m *Module) saveInvestigation(saveCtx context.Context, reportID int64, f finished, session *steerSession, late []SteerNote, pageInputs reportPageInputs, pageRule reportPageRule) error {
+	var attach incidents.InvestigationAttach
+	if m.incidents != nil && len(f.related.attachable) > 0 {
+		attach = m.incidents.PrepareInvestigationAttach(saveCtx)
+	}
 	return pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
 		// The groups' lock before the report's row, as every change of the groups takes them.
 		if m.incidents != nil {
@@ -113,20 +119,30 @@ func (m *Module) saveInvestigation(saveCtx context.Context, reportID int64, f fi
 			}
 		}
 		out := f
+		if len(f.related.entries) > 0 {
+			written, err := m.saveRelated(saveCtx, tx, reportID, f.related, attach)
+			if err != nil {
+				return err
+			}
+			if len(written) > 0 {
+				seen, _ := f.reasonParams[paramSeen].([]int64)
+				seen = append(slices.Clone(seen), written...)
+				slices.Sort(seen)
+				out.reasonParams = withParam(f.reasonParams, paramSeen, slices.Compact(seen))
+			}
+		}
 		if len(clues) > 0 {
 			said := make([]string, len(clues))
 			for i, n := range clues {
-				said[i] = n.String()
+				said[i] = n.redacted().String()
 			}
 			out.systemGaps = append(slices.Clone(f.systemGaps), Gap{Code: "late_clues", Params: map[string]any{"clues": said}})
 		}
 		if err := saveFinished(saveCtx, tx, reportID, out); err != nil {
 			return err
 		}
-		if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
-			return m.anchorToPrimary(saveCtx, tx, reportID)
-		}); err != nil {
-			m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
+		if err := m.anchorToPrimary(saveCtx, tx, reportID); err != nil {
+			return err
 		}
 		if m.pages != nil && reportPageStatus(out.status) {
 			report, err := getReport(saveCtx, tx, reportID)

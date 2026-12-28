@@ -12,6 +12,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/incidents"
 	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 	"picus/internal/redact"
 )
 
@@ -1068,6 +1069,50 @@ func TestIncidentMessageIsRedacted(t *testing.T) {
 	got := incidentMessage(d, time.UTC)
 	if strings.Contains(got, "hunter2") || strings.Contains(got, "k-998877") || !strings.Contains(got, "service=db") || !strings.Contains(got, "db down") {
 		t.Fatalf("message %s", got)
+	}
+}
+
+func TestInvestigationMasksGroupDataBeforeClippingAndDelegation(t *testing.T) {
+	gm := incidents.GroupMember{Incident: incidents.Incident{
+		ID: 7, Title: "连接失败 postgres://app:group-marker" + strings.Repeat("x", 90) + "@db/db", Service: "token=service-marker",
+		AssigneeName: "assignee-marker",
+	}}
+	d := incidentDetail{Incident: incidents.Incident{ID: 6}, Group: &incidents.Group{
+		ID: 4, PrimaryID: 6, MemberCount: 2, Members: []incidents.GroupMember{{Incident: incidents.Incident{ID: 6}}, gm},
+	}}
+	tools := slices.Clone(fakeTools)
+	traces := tools[0]
+	traces.Name = "query_traces"
+	req := NewRequest(Setup{Incident: d.Incident, Location: time.UTC, Tools: append(tools, traces),
+		Context: groupMessage(d, time.UTC) + "\n上次结论 password=prior-marker", DelegateBrief: delegateBrief(d)})
+	joined := joinedNote(d.Group, gm, incidents.ChangeCreated, time.UTC)
+	concurrent := alertViewOf(incidents.ConcurrentItem{Incident: gm.Incident}, time.UTC)
+	for name, text := range map[string]string{"opening": req.History[0].Text, "specialist": req.DelegateBrief, "joined": joined, "concurrent": concurrent.Title} {
+		if strings.Contains(text, "-marker") || !strings.Contains(text, "连接失败") || !strings.Contains(text, redact.Placeholder) {
+			t.Errorf("%s lost the useful title or exposed a synthetic marker", name)
+		}
+	}
+	if !slices.Equal(joinedNoteIDs(joined), []int64{7}) {
+		t.Fatal("masking broke the system note's coverage identity")
+	}
+	// Capture the real coordinator and specialist inputs. Authorship stays on site.
+	req.History[0].Text += earlierClues([]SteerNote{{Who: "author-marker", Text: "补查连接池 token=clue-marker"}}, time.UTC)
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("delegate", "delegate_task", map[string]string{"specialist": "sre", "task": "核验同组连接"})),
+		llmtest.Text("没有足够数据。"), submit(conclusionInconclusive, ""),
+	)
+	req.Model = model
+	if _, err := agent.NewMemory(nil).Run(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	requests := model.Requests()
+	if len(requests) < 2 || !strings.Contains(allText(requests[0]), "补查连接池") || strings.Contains(allText(requests[0]), "-marker") {
+		t.Fatal("the coordinator did not receive only the unsigned, masked clue")
+	}
+	specialist := allText(requests[1])
+	if !strings.Contains(specialist, "核验同组连接") || !strings.Contains(specialist, "连接失败") ||
+		!strings.Contains(specialist, redact.Placeholder) || strings.Contains(specialist, "-marker") || strings.Contains(specialist, "补查连接池") {
+		t.Fatal("the specialist received a raw marker, signed history or an incomplete brief")
 	}
 }
 

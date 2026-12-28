@@ -523,7 +523,7 @@ func (m *Module) addSteer(reportID int64, note SteerNote) bool {
 	if slices.Contains(s.snapshot, note) {
 		return true
 	}
-	if s.snapshot != nil && !s.steering.Add(note.String()) {
+	if s.snapshot != nil && !s.steering.Add(note.modelText()) {
 		return false
 	}
 	s.notes = append(s.notes, note)
@@ -719,7 +719,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		return slices.Contains(session.snapshot, note)
 	})
 	for _, note := range session.notes {
-		session.steering.Add(note.String())
+		session.steering.Add(note.modelText())
 	}
 	m.mu.Unlock()
 	var recorded bool
@@ -824,21 +824,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.mu.Unlock()
 		}
 		seen, seenEpisodes := seenMembers(detail, steps, run, finalForSeen, noted)
-		if res.Final != nil {
-			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			unaccounted, unaccountedOutside, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
-			cancel()
-			if unaccounted > 0 && !suggestOnly {
-				f.systemGaps = append(f.systemGaps, Gap{Code: "group_unaccounted", Params: map[string]any{"count": unaccounted}})
-			}
-			if unaccountedOutside > 0 {
-				f.systemGaps = append(f.systemGaps, Gap{Code: "outside_unaccounted", Params: map[string]any{"count": unaccountedOutside}})
-			}
-			if len(written) > 0 {
-				seen = append(seen, written...)
-				slices.Sort(seen)
-				seen = slices.Compact(seen)
-			}
+		if res.Final != nil && reportPageStatus(f.status) {
+			var gaps []Gap
+			f.related, gaps = prepareRelated(res.Final, steps, run, suggestOnly)
+			f.systemGaps = append(f.systemGaps, gaps...)
 		}
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
 		f.reasonParams = withParam(f.reasonParams, paramSeenEpisodes, episodesParam(seenEpisodes))

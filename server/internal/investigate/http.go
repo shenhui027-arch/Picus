@@ -96,7 +96,7 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if who == "" {
 		who = user.Username
 	}
-	note := SteerNote{At: time.Now(), Who: who, Text: content}
+	note := SteerNote{At: time.Now(), Who: who, Text: content}.redacted()
 	kept, full, err := m.keepSteer(r.Context(), id, user, note)
 	switch {
 	case err != nil:

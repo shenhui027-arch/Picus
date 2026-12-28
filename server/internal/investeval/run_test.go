@@ -3,6 +3,7 @@ package investeval
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -339,6 +340,44 @@ func TestExportRedactsAndRewinds(t *testing.T) {
 	}
 	if inc.Labels["db_password"] != "hunter2" || report.Evidence[0].Source.Title != "连接串 password=hunter2" {
 		t.Error("the record itself was changed")
+	}
+}
+
+func TestExportOmitsSignedCluesAndMasksReportFields(t *testing.T) {
+	report := investigate.Report{
+		ID: 7, Status: investigate.StatusConfirmed, RequestedBy: "requester-marker", ReviewedByName: "reviewer-marker",
+		SteerNotes: []investigate.SteerNote{{Who: "author-marker", Text: "plain-clue-marker"}},
+		SystemGaps: []investigate.Gap{
+			{Code: "late_clues", Params: map[string]any{"clues": []any{"late-author-marker：late-clue-marker"}}},
+			{Code: "outside_unaccounted", Params: map[string]any{"count": 1}},
+		},
+		Object: "db password=object-marker", Headline: "连接失败 token=headline-marker",
+		RefutationChecks: []investigate.RefutationCheck{{Check: "password=check-marker", Result: "token=result-marker"}},
+	}
+	rec := investigate.Record{Report: report, Incident: recorded().Incident, Steps: []agent.Step{
+		{Kind: agent.StepSteer, Name: "补充", Text: "live-marker"},
+		{Kind: agent.StepTool, Name: "query_incidents", Status: agent.StepOK, Arguments: json.RawMessage(`{}`),
+			Result: `{"steer_notes":[{"who":"nested-author-marker","text":"nested-clue-marker"}],"system_gaps":[{"code":"late_clues","params":{"clues":["nested-late-marker"]}}]}`},
+	}}
+	s := Export(rec, nil)
+	dir := t.TempDir()
+	if err := Save(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{scenarioFile, callsFile, reportFile} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !json.Valid(data) || strings.Contains(string(data), "-marker") {
+			t.Errorf("%s: invalid export or protected marker found: %v", name, err)
+		}
+	}
+	if len(s.Original.SteerNotes) != 0 || len(s.Original.SystemGaps) != 1 || s.Original.SystemGaps[0].Code != "outside_unaccounted" ||
+		!strings.Contains(s.Original.Headline, "连接失败") || !strings.Contains(s.Original.Headline, redact.Placeholder) ||
+		len(s.Truth.Objects) != 1 || s.Truth.Objects[0] != s.Original.Object {
+		t.Fatal("the exported report lost its findings, truth or unrelated gaps")
+	}
+	if rec.Report.SteerNotes[0].Who != "author-marker" || rec.Report.SystemGaps[0].Code != "late_clues" ||
+		rec.Report.RefutationChecks[0].Check != "password=check-marker" {
+		t.Fatal("export changed the source report")
 	}
 }
 
