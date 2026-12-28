@@ -27,9 +27,17 @@ func TestLokiHostScopeAcrossPagesAndAggregations(t *testing.T) {
 	first := readTelemetryPage(t, m.logQuery, target, "")
 	cursor := first["next_cursor"].(string)
 	next := readTelemetryPage(t, m.logQuery, target, cursor)
-	line := func(page map[string]any) any { return page["items"].([]any)[0].(map[string]any)["line"] }
-	if cursor == "" || next["next_cursor"] != "" || line(first) != "alloy" || line(next) != "otel" {
+	item := func(page map[string]any) map[string]any { return page["items"].([]any)[0].(map[string]any) }
+	if cursor == "" || next["next_cursor"] != "" || item(first)["line"] != "alloy" || item(next)["line"] != "otel" {
 		t.Fatalf("pages: %v then %v", first, next)
+	}
+	for _, page := range []map[string]any{first, next} {
+		if host := item(page)["host"]; host != "node-2" {
+			t.Fatalf("host in returned log = %v", host)
+		}
+	}
+	if labels := item(next)["labels"].(map[string]any); labels["host"] != "collector" {
+		t.Fatalf("unexpected change to source labels: %v", labels)
 	}
 	// The cursor binds to the public query, even if a different expression reaches the same streams.
 	other := "/?query=" + url.QueryEscape(scoped) + rangeQuery + "&limit=1&cursor=" + url.QueryEscape(cursor)
@@ -44,6 +52,8 @@ func TestLokiHostScopeAcrossPagesAndAggregations(t *testing.T) {
 	want := []string{scoped, scoped, scoped + ` | trace_id="abc"`, scoped}
 	if got := logs.queries(rangePath); len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("log/sample requests = %q", got)
+	} else if len(got) == len(want) || !strings.HasSuffix(got[len(want)], strings.TrimPrefix(scoped, `{service_name=~".+"}`)) {
+		t.Fatalf("sample continuation missing its host scope: %q", got[len(want):])
 	}
 
 	metrics := newFakeStore(map[string]canned{

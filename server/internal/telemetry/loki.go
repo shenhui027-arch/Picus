@@ -358,6 +358,7 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 				Line:    entry.line,
 				Level:   logLevel(stream.Stream),
 				Service: stream.Stream[serviceLabel],
+				Host:    cmp.Or(stream.Stream["host_name"], entry.metadata["host_name"], stream.Stream["host"], entry.metadata["host"]),
 				Labels:  stream.Stream,
 				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
 				ns:      entry.ns,
