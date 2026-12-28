@@ -6,9 +6,9 @@
 
 [English](README.en.md) | 简体中文 | [繁體中文](README.zh-TW.md)
 
-**告警一响，AI 沿着拓扑取证，把「根因、证据、还缺什么」摆到你面前。结论人工确认，操作人工审批。**
+**从一次告警，查到一条慢请求。沿着拓扑核对指标、日志和调用链，逐条验证 AI 的判断。**
 
-[![Picus 0.1.5](https://img.shields.io/badge/Picus-0.1.5-2EA44F?style=flat)](CHANGELOG.md)
+[![Picus 0.1.6](https://img.shields.io/badge/Picus-0.1.6-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6)
 [![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -17,20 +17,26 @@
 [![deploy](https://img.shields.io/badge/deploy-Docker%20Compose%20%C2%B7%20offline-2496ED?style=flat&logo=docker&logoColor=white)](docs/部署.md)
 [![i18n](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94%20%C2%B7%20English-8A63D2?style=flat)](docs/界面导览.md)
 
-[从告警到处置](#从告警到处置) · [为什么选 Picus](#为什么选-picus) · [特色能力](#特色能力) · [交互式图表](#框选曲线带上慢请求一起追问) · [截图](#截图) · [支持的组件与版本](#支持的组件与版本) · [快速开始](#快速开始) · [架构](#架构) · [已知限制](#已知限制) · [文档](#文档) · [路线图](#路线图) · [更新日志](CHANGELOG.md)
+**[下载 v0.1.6](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6)** · [从告警到处置](#从告警到处置) · [为什么选 Picus](#为什么选-picus) · [特色能力](#特色能力) · [交互式图表](#框选曲线带上慢请求一起追问) · [截图](#截图) · [支持的组件与版本](#支持的组件与版本) · [快速开始](#快速开始) · [架构](#架构) · [已知限制](#已知限制) · [文档](#文档) · [路线图](#路线图) · [更新日志](CHANGELOG.md)
 
 </div>
 
-Picus（啄木鸟）是自托管、纯内网可用的智能运维平台。它接入你已有的 Prometheus、Loki、Tempo、Alertmanager、Grafana，把主机、容器、Kubernetes、网络设备、数据库与中间件、服务**自动连成一张实时拓扑**；告警来了，AI 沿着拓扑和证据一路查下去，给出**带引用号的根因报告**；证据不够时，它直接写出「还缺什么」，而不是编一个答案。
+Picus（啄木鸟）是一套可在内网自托管的智能运维平台。接入已有的监控和日志系统后，Picus 会把主机、容器、服务和依赖关系连成一张实时拓扑。告警触发时，AI 顺着依赖关系取证，在报告中列出可能的根因、证据和仍待核实的问题。你可以打开原始记录、框选异常时段继续追问，再决定是否确认结论或批准变更。
 
 [![Picus 实时生成并使用 Intelligent UI 实录：从零提问、DeepSeek 流式出图、ViewSwitch 切换对比、拖动 What-If 滑块与现场生成 VisualCanvas 切换正常/阻塞态](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
 
-`order-api` 为什么突然抖动？视频从空白对话框开始，展示真实 DeepSeek Flash 边查监控边流式生成整套智能交互界面（Intelligent UI）并当场交互使用的全过程：流式生成 Hero 摘要、核心 KPI、调用拓扑与趋势图；点击 `ViewSwitch` 切换 `CompareCard` 对比入站与数据库指标；实时拖动 `What-If` 滑块推演连接池容量与错误率；随后在同一对话追问现场生成 `VisualCanvas` 交互机理画布并点击切换「阻塞态 / 正常态」。
+`order-api` 为什么突然变慢？这段实录从提问开始，依次展示实时生成的指标卡和趋势图、网关与数据库对比、调整连接池参数后的推演，以及选中数据后的追问。
 
 [下载 36 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话实时生成，使用合成数据。
 
-> [!NOTE]
-> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已发布。助手全面升级为实时流式生成式交互界面（Intelligent UI：`ViewSwitch`、`CompareCard`、`WhatIf` 推演、`ActionBar` 与沙箱 `VisualCanvas`），配套实时形态骨架屏、统一运维命令、Linux 原生安装包及全栈安全与 AI 提速加固。详见[更新日志](CHANGELOG.md)。
+## v0.1.6 更新
+
+| 排障时要做什么 | 在 Picus 里怎么做 |
+| --- | --- |
+| 追查同一台主机的错误 | 用 Loki 的 `host_name` 或 `host` 定位主机，也可以接入 Elasticsearch 和 OpenSearch，按索引与字段检索。 |
+| 判断哪些告警值得调整 | 先看重复、持续时间和处理记录，再决定是否请 AI 解读。统计默认在本地完成。 |
+| 让外部工具提出修改 | MCP 令牌默认只读。获授权的客户端可以提交配置提案，人工审核后还能核对执行结果。 |
+| 把调查交给下一班 | 在对话和报告中回看同一份推演快照，导出 PDF 时页面通知不会遮挡正文。 |
 
 ## 从告警到处置
 
@@ -142,12 +148,12 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 
 ![工作流](docs/images/workflows.png)
 
-### v0.1.6 候选版（尚未发布）
+### 配置提案、权限与回退
 
 - **[入站 MCP 令牌](docs/使用手册.md#入站令牌)** 默认只有 `read_only`，升级前的令牌也保持只读。admin 生成令牌时可加授 `propose_rules`，客户端只能提交待审批的配置提案。撤权时删除该令牌，仍需查询时另发只读令牌。
 - **[配置提案](docs/使用手册.md#配置提案)** 在「告警规则 → 待审批提案」人工审核。`approved` 表示已批准，看到 `applied` 才能确认已应用。`failed` 时查看原因，版本冲突需与最新配置对比后重新提交审批。`uncertain` 时按执行编号核对实际结果，避免重复执行。
 - **[噪声治理](docs/使用手册.md#噪声治理)** 默认由 Picus 统计。主动选择「AI 解读」（`use_ai=true`）才会向默认对话模型发送临时序号、触发次数、平均时长、调查及无故障次数和噪声分。控制台最多 20 项，接口可指定最多 50 项。规则名、表达式、补丁和原始记录不会发给模型。
-- **[回退检查](docs/部署.md#候选版回退检查)** 只要数据源使用 `api_key` 或 `extra` 非空，Elasticsearch / OpenSearch 迁移的 `Down` 就会中止。Compose 站点按升级前快照回退，先另存升级后的写入。
+- **[回退检查](docs/部署.md#升级回退检查)** 只要数据源使用 `api_key` 或 `extra` 非空，Elasticsearch / OpenSearch 迁移的 `Down` 就会中止。Compose 站点按升级前快照回退，先另存升级后的写入。
 
 ### 不挑环境
 
@@ -204,36 +210,36 @@ Doris 目前**没有**原生只读操作；SQL Server、Oracle、MongoDB、etcd�
 
 **Compose 安装条件** · Linux（x86_64 或 aarch64）、Docker Engine 20.10+ 与 compose 插件 2.24+。内存 4 GB（不装自带可观测栈时 2 GB），数据盘可用 20 GB。被管机器不需要开任何入站端口，只需能连到控制台地址。
 
-从 [v0.1.5 发布页](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 下载 Linux amd64 平台包及配套的 `.sha256`。arm64 平台包需[自行构建](docs/部署.md#2-拿到发布包)。在线安装会拉取第三方镜像。
+从 [v0.1.6 发布页](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6) 下载 Linux amd64 平台包及配套的 `.sha256`。arm64 平台包需[自行构建](docs/部署.md#2-拿到发布包)。在线安装会拉取第三方镜像。
 
 ```bash
-sha256sum -c picus-0.1.5-linux-amd64.tar.gz.sha256
-tar xzf picus-0.1.5-linux-amd64.tar.gz && cd picus-0.1.5-linux-amd64
+sha256sum -c picus-0.1.6-linux-amd64.tar.gz.sha256
+tar xzf picus-0.1.6-linux-amd64.tar.gz && cd picus-0.1.6-linux-amd64
 sudo sh install.sh install
 ```
 
 **离线安装**。GitHub 不提供包含第三方数据库和观测栈的 `images` 包。在与目标机同架构的联网机器上校验并解压平台包，跳过在线安装命令，在解压目录执行以下命令。
 
 ```bash
-sh install.sh bundle --output ../picus-0.1.5-images-amd64.tar.gz
+sh install.sh bundle --output ../picus-0.1.6-images-amd64.tar.gz
 ```
 
 将平台包、生成的 `images` 包和两份 `.sha256` 文件复制到内网同一目录，再执行以下命令。
 
 ```bash
-sha256sum -c picus-0.1.5-linux-amd64.tar.gz.sha256
-sha256sum -c picus-0.1.5-images-amd64.tar.gz.sha256
-tar xzf picus-0.1.5-linux-amd64.tar.gz && cd picus-0.1.5-linux-amd64
-sudo sh install.sh install --bundle ../picus-0.1.5-images-amd64.tar.gz
+sha256sum -c picus-0.1.6-linux-amd64.tar.gz.sha256
+sha256sum -c picus-0.1.6-images-amd64.tar.gz.sha256
+tar xzf picus-0.1.6-linux-amd64.tar.gz && cd picus-0.1.6-linux-amd64
+sudo sh install.sh install --bundle ../picus-0.1.6-images-amd64.tar.gz
 ```
 
 装好后，浏览器打开 `http://<服务器地址>:5280`，用 `admin` 登录。`application.yaml` 里的 `security.initial_admin_password` 留空时，初始密码是产品默认值 `123456`，**请登录后立刻修改**。接着在「设置 → Edge 代理」生成一次性令牌，在被管机器上执行页面给出的安装命令；在「设置 → 模型」配置大模型，调查与对话才会启用。
 
-Kubernetes 节点可用 DaemonSet 部署 Edge，离线镜像为 `picus-edge-0.1.5-oci.tar`，步骤见 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。同一节点可同时装主机版和 DaemonSet 版，平台归成一台设备并自动分工，见[同一节点装两种 Edge](docs/部署.md#同一节点装两种-edge)。端口、数据目录、备份与恢复、升级、卸载、TLS、Edge 安装参数见 [docs/部署.md](docs/部署.md)。
+Kubernetes 节点可用 DaemonSet 部署 Edge，离线镜像为 `picus-edge-0.1.6-oci.tar`，步骤见 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。同一节点可同时装主机版和 DaemonSet 版，平台归成一台设备并自动分工，见[同一节点装两种 Edge](docs/部署.md#同一节点装两种-edge)。端口、数据目录、备份与恢复、升级、卸载、TLS、Edge 安装参数见 [docs/部署.md](docs/部署.md)。
 
-**升级到 v0.1.5 与原生安装**
+**升级到 v0.1.6 与原生安装**
 
-Compose 站点从 v0.1.4 升级时，先在新版平台包目录运行 `sudo sh install.sh upgrade-check --dir /opt/picus`，再按[升级与回滚说明](docs/部署.md#9-升级)操作。升级后用 [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) 检查站点。回滚会丢失升级后的写入，外部数据库须自行备份和恢复。
+Compose 站点从 v0.1.5 升级时，先在新版平台包目录运行 `sudo sh install.sh upgrade-check --dir /opt/picus`，再按[升级与回滚说明](docs/部署.md#9-升级)操作。升级后用 [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) 检查站点。回滚会丢失升级后的写入，外部数据库须自行备份和恢复。
 
 [Linux 原生包](docs/部署.md#原生部署)仅支持全新安装。运行时需要 systemd 和独立的 PostgreSQL 14 或更高版本，向量检索另需兼容的 pgvector 0.8.0 或更高版本。原生包不含数据库和观测栈，也不支持 Compose 的备份、升级与回滚命令。
 
@@ -297,7 +303,7 @@ Compose 站点的通用配置都在一个 `application.yaml` 里（安装目录�
 
 ## 已知限制
 
-以下限制适用于 **0.1.5**。
+以下限制适用于 **0.1.6**。
 
 - 链路 RTT 的「持续升高」判定依赖故障前至少 30 分钟的同链路历史；短连接链路历史稀疏时判为基线不足，此时依靠现场取样与模型推理。
 - 工具按需加载。若调查耗尽预算后仍缺少关键证据，报告会保留缺口，可能无法给出根因。
