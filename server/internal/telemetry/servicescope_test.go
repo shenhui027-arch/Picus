@@ -43,7 +43,7 @@ func TestServiceScopeSite(t *testing.T) {
 		!slices.Equal(env.Attributes, []string{"deployment.environment.name", "deployment.environment", "site.env"}) {
 		t.Fatalf("site scope = %+v", env)
 	}
-	for _, q := range activeDialects.Load().rcaQueries(nil, nil, newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{}), nil) {
+	for _, q := range activeDialects.Load().rcaQueries(nil, nil, newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{}), nil, RCAScope{}) {
 		if q.id != "scopes" {
 			continue
 		}

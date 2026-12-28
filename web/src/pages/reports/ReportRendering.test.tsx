@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { Button, TooltipProvider } from '../../ui';
 import { MessageList } from '../assistant/MessageList';
+import { RcaEvidence } from '../investigate/RcaEvidence';
 import { ReportPanel } from '../investigate/ReportPanel';
 import type { Report } from '../investigate/api';
 import { ImpactFacts } from '../postmortem/parts';
@@ -1206,6 +1207,91 @@ it('opens a short gap list once and keeps the source of a merged ranking on the 
   expect(withScope).not.toContain('data-block-key="candidates"');
   const scoped = { ...blocks[1], data: { verdict: 'insufficient_evidence', missing_metrics: ['latency'] } };
   expect(render(<PageView investigation snapshot={{ ...snapshot, blocks: [blocks[0], scoped] }} />)).toContain('data-block-key="candidates"');
+  const unverified = { ...blocks[1], data: {
+    verdict: 'insufficient_evidence', scope_unverified: true, requested_scope: { environment: 'prod' },
+  } };
+  for (const staticMode of [false, true]) {
+    const page = render(<PageView investigation staticMode={staticMode} snapshot={{ ...snapshot, blocks: [blocks[0], unverified] }} />);
+    expect(page).toContain(i18n.t('investigate:rca.scopeUnverified'));
+    expect(page).toContain('prod');
+  }
+});
+
+function renderRcaEvidence(name: string, data: object) {
+  return render(<RcaEvidence step={{
+    name, status: 'ok', result: 'No significant anomaly found', concluded: true, full_result: JSON.stringify(data),
+  }} />);
+}
+
+it('keeps baseline-only and unknown traces separate from usable fault-window outcomes', () => {
+  const traces = (sampling: object) => renderRcaEvidence('trace_error_summary', { sampling });
+  const empty = i18n.t('investigate:rca.noFaultTraces');
+  for (const sampling of [{ normal: 40 }, { fault_known: 0, fault_unknown: 4, failed: 0, slow: 0, normal: 40 }]) {
+    const html = traces(sampling);
+    expect(html).toContain(empty);
+    expect(html).toContain('Pre-fault baseline 40');
+    expect(html).not.toContain('Known outcomes 40');
+    expect(html).not.toContain(i18n.t('investigate:rca.noAnomaly'));
+  }
+  const success = { fault_known: 5, fault_unknown: 0, failed: 0, slow: 0, slow_threshold_ms: 100, normal: 40 };
+  expect(traces(success)).toContain('Known outcomes 5 · Failed 0 · Slow 0');
+  const partial = traces({ ...success, fault_unknown: 3, slow_threshold_ms: null });
+  expect(partial).toContain('Unknown outcomes in the fault window 3');
+  expect(partial).toContain('Slow Unknown');
+  expect(traces({ failed: 2, slow: 0, normal: 40 })).toContain('Failed 2');
+});
+
+it('distinguishes an absent baseline from a measured zero for latency and error share', () => {
+  const html = renderRcaEvidence('trace_error_summary', {
+    sampling: { fault_known: 7, failed: 2, slow: 2, normal: 40 },
+    slow: [
+      { service: 'api', slow_median_ms: 230, normal_median_ms: null },
+      { service: 'worker', slow_median_ms: 120, normal_median_ms: 0, normal_known: true },
+    ],
+    locations: [{ service: 'api', share: 0.5, normal_share: null, traces: 1 }],
+  });
+  expect(html).toContain('Known outcomes 7 · Failed 2 · Slow 2');
+  expect(html).toContain('median 230 ms (baseline Missing)');
+  expect(html).toContain('median 120 ms (baseline 0)');
+  expect(html).toContain('50.00% of failing traces (baseline Missing)');
+});
+
+it('names both edge formats and keeps partial scope and budget gaps with the evidence', () => {
+  const metrics = [{ metric: 'latency', status: 'anomalous' }];
+  const html = renderRcaEvidence('service_anomalies', {
+    requested_scope: { namespace: 'payments', environment: 'prod' }, scoped: { environment: 'prod' }, scope_unverified: true,
+    edges: [{ object: 'api → db', metrics }, { edge: 'api → cache', metrics }],
+    services: [{ service: 'other', metrics: [{ metric: 'latency', status: 'normal' }] }],
+    missing: ['No host data'], incomplete: ['Partial scan'], budget: { incomplete: ['Partial scan', 'Series limit'] },
+  });
+  for (const item of ['api → db', 'api → cache', 'payments / prod', 'No host data', 'Series limit',
+    i18n.t('investigate:rca.scopeUnverified'), i18n.t('investigate:rca.appliedScope')]) expect(html).toContain(item);
+  expect(html.split('Partial scan')).toHaveLength(2);
+  expect(html).not.toContain('1 normal');
+  const mixed = renderRcaEvidence('get_rca_candidates', {
+    ambiguous_scope: [{ service: 'checkout', scopes: [{ environment: 'prod' }, { environment: 'test' }] }],
+  });
+  expect(mixed).toContain(i18n.t('investigate:rca.reason.ambiguous_scope'));
+  expect(mixed).toContain('checkout');
+  expect(mixed).not.toContain(i18n.t('investigate:rca.noCandidates'));
+});
+
+it('keeps a scoped no-anomaly verdict beside its blind spots, including in a static report with other empty blocks', () => {
+  const gap = 'Trace search timed out';
+  const data = { verdict: 'no_anomaly', items: [], observed_metrics: ['latency'], blind_spots: [gap] };
+  const blocks: ResolvedBlock[] = [
+    { type: 'ranking', key: 'candidates', state: 'no_anomaly', width: 'full', data },
+    { type: 'table', key: 'services', state: 'missing', width: 'full' },
+  ];
+  const snapshot = { header: { title: 'Checkout' }, blocks, sources: [] };
+  for (const html of [render(<RankingBlock data={data} />), render(<PageView investigation snapshot={snapshot} />)]) {
+    expect(html).toContain(i18n.t('investigate:rca.blindSpots'));
+    expect(html).toContain('Observed latency shows no anomaly');
+  }
+  expect(renderRcaEvidence('get_rca_candidates', data)).toContain(gap);
+  const frozen = render(<PageView investigation staticMode snapshot={snapshot} />);
+  expect(frozen).toContain('Observed latency shows no anomaly');
+  expect(frozen.split(gap)).toHaveLength(2);
 });
 
 it('shows the RCA evidence gap in both the ranking and the report', () => {

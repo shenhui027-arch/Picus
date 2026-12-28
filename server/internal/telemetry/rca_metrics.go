@@ -120,9 +120,6 @@ func (q rcaMetricQuery) scopeEndpoints() []rcaMetricEndpoint {
 	case "application":
 		return []rcaMetricEndpoint{{"service_name", ""}}
 	case "service_graph":
-		if strings.HasPrefix(q.id, "incoming_") {
-			return []rcaMetricEndpoint{{"server", "server_"}}
-		}
 		return []rcaMetricEndpoint{{"client", "client_"}, {"server", "server_"}}
 	}
 	return nil
@@ -168,7 +165,10 @@ func (f *rcaScopeFilter) observe(scopes map[string][]RCAScope) *RCAScope {
 		for _, scope := range observed {
 			known.Namespace = cmp.Or(known.Namespace, scope.Namespace)
 			known.Environment = cmp.Or(known.Environment, scope.Environment)
-			if f.alert == "" || name == f.alert {
+		}
+		f.known[name] = known
+		for _, scope := range observed {
+			if (f.alert == "" || name == f.alert) && f.matches(name, scope) {
 				if scope.Namespace == f.want.Namespace {
 					effective.Namespace = f.want.Namespace
 				}
@@ -177,7 +177,6 @@ func (f *rcaScopeFilter) observe(scopes map[string][]RCAScope) *RCAScope {
 				}
 			}
 		}
-		f.known[name] = known
 	}
 	if effective == (RCAScope{}) {
 		return nil

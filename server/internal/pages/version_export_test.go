@@ -19,6 +19,19 @@ func exportWire(t *testing.T, v any) string {
 	return string(b)
 }
 
+func TestVersionExportRankingKeepsOnlyPublicScope(t *testing.T) {
+	p := newExportProjection(nil)
+	got := p.ranking(map[string]any{
+		"requested_scope":  map[string]any{"namespace": "shop", "environment": "prod", "private": "hidden"},
+		"scoped":           map[string]any{"namespace": "shop", "query": "hidden"},
+		"scope_unverified": true,
+	})
+	if got["scope_unverified"] != true || record(got["requested_scope"])["environment"] != "prod" ||
+		record(got["scoped"])["namespace"] != "shop" || strings.Contains(exportWire(t, got), "hidden") {
+		t.Fatalf("unexpected exported scope: %v", got)
+	}
+}
+
 func TestVersionExportPublicSourceLabels(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "locales", "zh-CN", "reports.json"))
 	if err != nil {

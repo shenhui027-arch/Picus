@@ -428,7 +428,8 @@ func ranking(b Block, s Source, data map[string]any) (any, bool, string, error) 
 	verdict := str(data["verdict"])
 	raw := list(data["candidates"])
 	items := []map[string]any{}
-	out := choose(data, "alert_metric", "observed_metrics", "missing_metrics", "note")
+	out := choose(data, "alert_metric", "observed_metrics", "missing_metrics", "note",
+		"blind_spots", "ambiguous_scope", "affected", "requested_scope", "scoped", "scope_unverified")
 	out["verdict"], out["items"] = verdict, items
 	if verdict == "no_anomaly" {
 		return out, false, "no_anomaly", nil
@@ -437,11 +438,6 @@ func ranking(b Block, s Source, data map[string]any) (any, bool, string, error) 
 		out["baseline_minutes"] = data["baseline_minutes"]
 		out["baseline_required_minutes"] = data["baseline_required_minutes"]
 		out["tentative"] = true
-	}
-	for _, field := range []string{"blind_spots", "ambiguous_scope", "affected"} {
-		if v := data[field]; v != nil {
-			out[field] = v
-		}
 	}
 	verdicts := map[string]Verdict{}
 	for _, v := range b.Verdicts {

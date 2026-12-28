@@ -73,6 +73,7 @@ type rcaElevatedOutput struct {
 }
 
 type rcaCandidatesOutput struct {
+	rcaEvidenceScope
 	Verdict                 string               `json:"verdict"`
 	AlertMetric             rca.MetricKind       `json:"alert_metric,omitempty"`
 	ObservedMetrics         []rca.MetricKind     `json:"observed_metrics,omitempty"`
@@ -98,19 +99,24 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		return agent.ToolResult{}, err
 	}
 	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
+	evidenceScope := a.scopeOutput(metrics.Scoped, metrics.ScopeUnverified || traces.ScopeUnverified && len(traces.Services) > 0)
+	if metricErr != nil {
+		evidenceScope = a.scopeOutput(traces.Scoped, traces.ScopeUnverified)
+	}
 	rcaMergeTraceScope(&metrics, traces, a.Service)
 	if conflicts := rcaAmbiguity(a.Service, rcaServiceNames(metrics.Services), metrics.Ambiguous, traces.Ambiguous); len(conflicts) > 0 {
 		out := rcaCandidatesOutput{
-			Verdict:        rca.VerdictAmbiguousScope,
-			AlertService:   a.Service,
-			AlertAt:        t.formatTime(a.alertAt),
-			Window:         windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
-			Candidates:     []rcaCandidateOutput{},
-			Affected:       []string{},
-			Excluded:       []rcaExcludedOutput{},
-			BlindSpots:     []string{},
-			AmbiguousScope: conflicts,
-			Note:           rcaScopeNote(conflicts),
+			rcaEvidenceScope: evidenceScope,
+			Verdict:          rca.VerdictAmbiguousScope,
+			AlertService:     a.Service,
+			AlertAt:          t.formatTime(a.alertAt),
+			Window:           windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+			Candidates:       []rcaCandidateOutput{},
+			Affected:         []string{},
+			Excluded:         []rcaExcludedOutput{},
+			BlindSpots:       []string{},
+			AmbiguousScope:   conflicts,
+			Note:             rcaScopeNote(conflicts),
 		}
 		if err := out.fit(); err != nil {
 			return agent.ToolResult{}, err
@@ -237,7 +243,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	}
 
 	// Affected hosts select their services' logs, never a service_name equal to a host name.
-	scope := logScope{How: "affected_services", Services: []string{}}
+	scope := logScope{How: "affected_services", Services: []string{}, requestedEnvironment: a.Environment}
 	selected := map[string]bool{}
 	addService := func(name string) {
 		if name != "" && !selected[name] {
@@ -270,16 +276,15 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			addService(service.Name)
 		}
 	}
-	var logLabel, logScopeNote, logEnv string
+	var logLabel, logScopeNote string
+	var logConflict bool
 	if a.Environment != "" {
-		logLabel, logScopeNote = t.logEnvironment(ctx, user, fault, a.Environment)
-		if logLabel != "" {
-			logEnv = a.Environment
-		}
+		logLabel, logScopeNote, logConflict = t.logEnvironment(ctx, user, fault, a.Environment)
 	}
 	if metricErr != nil {
 		if a.Service != "" {
-			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service}, logEnv)
+			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service}, a.Environment)
+			logConflict = logConflict || fallback.environmentConflict
 			for _, name := range fallback.Services {
 				addService(name)
 			}
@@ -297,15 +302,18 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	var logs logRouteOverview
 	var logErr error
 	logNotePrefix := "日志不可用："
-	if logLabel == "" && a.Environment != "" && len(metrics.Resolved) > 0 {
+	if logLabel == "" && a.Environment != "" && (logConflict || metrics.ScopeExcluded || traces.ScopeExcluded || len(metrics.Resolved) > 0) {
 		logErr = fmt.Errorf("%s；同名服务的日志会混在一起，未计入", logScopeNote)
 		logNotePrefix = "日志："
+	} else if logLabel == "" && a.Environment != "" {
+		in.Unchecked = append(in.Unchecked, "日志作用域未确认，缺少环境标签的日志仅供参考")
+		evidenceScope.ScopeUnverified = true
 	}
 	if logErr == nil {
 		scope.serviceLabel = t.logServiceLabel(ctx, user)
 		scope.Selector = logSelector(scope.Services, scope.serviceLabel, "", "")
 		if logLabel != "" {
-			scope.setEnvironment(logLabel, logEnv)
+			scope.setEnvironment(logLabel, a.Environment)
 		}
 		baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
 		for _, note := range blind {
@@ -371,19 +379,24 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		if !known && !slices.Contains(o.Missing, "metrics") {
 			o.Missing = append(o.Missing, "metrics")
 		}
-		if o.Kind == rca.KindService && (traceErr != nil || traces.Normal == 0 || o.Errors == nil && o.Slows == nil) {
+		if o.Kind == rca.KindService && (traceErr != nil || traces.Normal == 0 || !rca.HasFaultEvidence(traces.FaultKnown, traces.Failed, traces.Slow) || o.Errors == nil && o.Slows == nil) {
 			o.Missing = append(o.Missing, "traces")
 		}
 		if o.Kind == rca.KindService && (logErr != nil || o.Templates == nil) {
 			o.Missing = append(o.Missing, "logs")
 		}
 	}
-	return t.rcaCandidateResult(in, fault, sampleRefs)
+	return t.rcaCandidateResult(in, fault, sampleRefs, evidenceScope)
 }
 
-func (t *toolset) rcaCandidateResult(in rca.Input, fault window, sampleRefs map[string]string) (agent.ToolResult, error) {
+func (t *toolset) rcaCandidateResult(in rca.Input, fault window, sampleRefs map[string]string, scope rcaEvidenceScope) (agent.ToolResult, error) {
 	answer := rca.Rank(in)
+	if scope.ScopeUnverified && answer.Verdict == rca.VerdictNoAnomaly {
+		answer.Verdict = rca.VerdictInsufficientEvidence
+		answer.Note = "作用域未确认，不能据此排除目标服务的异常。"
+	}
 	out := t.rcaCandidates(answer, in, fault, sampleRefs)
+	out.rcaEvidenceScope = scope
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}

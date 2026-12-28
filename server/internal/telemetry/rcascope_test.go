@@ -215,6 +215,103 @@ func TestRCATraceScopes(t *testing.T) {
 	}
 }
 
+func TestRCATracesCountOnlyInScopeFaultOutcomes(t *testing.T) {
+	end := fixedNow
+	start := end.Add(-10 * time.Minute)
+	options := rca.DefaultOnsetOptions()
+	faultAt := start.Add(time.Minute)
+	baselineAt := start.Add(-options.Backtrack - options.Sustain - time.Minute)
+	const faultID, baselineID = "00000000000000000000000000000001", "00000000000000000000000000000002"
+	for _, tc := range []struct {
+		name, targetEnv, dependencyEnv, status string
+		known, unknown, failed, slow, controls int
+		excluded, unverified                   bool
+	}{
+		{"another environment", "staging", "staging", "STATUS_CODE_ERROR", 0, 0, 0, 0, 0, true, true},
+		{"conflicting downstream", "prod", "staging", "STATUS_CODE_ERROR", 0, 0, 0, 0, 0, true, true},
+		{"untagged resources", "", "", "STATUS_CODE_ERROR", 1, 0, 1, 0, 1, false, true},
+		{"untagged dependency", "prod", "", "STATUS_CODE_ERROR", 1, 0, 1, 0, 1, false, true},
+		{"successful root", "prod", "prod", "STATUS_CODE_OK", 1, 0, 0, 0, 1, false, false},
+		{"unknown root", "prod", "prod", "STATUS_CODE_UNSET", 0, 1, 0, 0, 1, false, false},
+		{"failed read", "prod", "prod", "timeout", 0, 1, 0, 0, 1, false, false},
+		{"slow root counted once", "prod", "prod", "slow", 1, 0, 0, 1, 1, false, false},
+		{"failed root", "prod", "prod", "STATUS_CODE_ERROR", 1, 0, 1, 0, 1, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			faultDuration := 100 * time.Millisecond
+			if tc.status == "slow" {
+				faultDuration *= 3
+			}
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/api/v2/search/tag/"):
+					// An index may miss a value or know it only for another service.
+					_, _ = w.Write([]byte(`{"tagValues":[{"value":"staging"}]}`))
+				case r.URL.Path == "/api/search":
+					from, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
+					to, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
+					var refs []map[string]any
+					for id, at := range map[string]time.Time{faultID: faultAt, baselineID: baselineAt} {
+						if at.Unix() >= from && at.Unix() < to {
+							duration := 100 * time.Millisecond
+							if id == faultID {
+								duration = faultDuration
+							}
+							refs = append(refs, map[string]any{"traceID": id, "startTimeUnixNano": strconv.FormatInt(at.UnixNano(), 10), "durationMs": duration.Milliseconds()})
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"traces": refs})
+				case strings.HasPrefix(r.URL.Path, "/api/v2/traces/"):
+					// Failed pre-fault controls must never count as fault failures or successes.
+					at, status, duration := baselineAt, "STATUS_CODE_ERROR", 100*time.Millisecond
+					if strings.HasSuffix(r.URL.Path, faultID) {
+						at, status, duration = faultAt, tc.status, faultDuration
+						if status == "timeout" {
+							http.Error(w, "read timed out", http.StatusGatewayTimeout)
+							return
+						}
+						if status == "slow" {
+							status = "STATUS_CODE_OK"
+						}
+					}
+					batch := func(name, env, id, parent string) otlpResourceSpans {
+						resource := scopeTestBatch("service.name", name, "deployment.environment.name", env)
+						span := rcaTraceTestSpan(at, id, parent, "SPAN_KIND_SERVER", 0, duration)
+						span.Status.Code = flexStr(status)
+						resource.ScopeSpans = []otlpScopeSpans{{Spans: []otlpSpan{span}}}
+						return resource
+					}
+					_ = json.NewEncoder(w).Encode(otlpTrace{Batches: []otlpResourceSpans{
+						batch("api", tc.targetEnv, "0000000000000001", ""),
+						batch("store", tc.dependencyEnv, "0000000000000002", "0000000000000001"),
+					}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			path := fmt.Sprintf("/api/v1/telemetry/rca/traces?service=api&environment=prod&start=%d&end=%d", start.Unix(), end.Unix())
+			rec := call(newModule(closedServerURL(), closedServerURL(), upstream.URL).rcaTraces, path)
+			var got RCATracesResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("response: %v %s", err, rec.Body)
+			}
+			if got.FaultKnown != tc.known || got.FaultUnknown != tc.unknown || got.Failed != tc.failed || got.Slow != tc.slow ||
+				got.Normal != tc.controls || got.FaultSamples != tc.failed+tc.slow || got.Sampling.Fetched != 2 ||
+				got.ScopeExcluded != tc.excluded || got.ScopeUnverified != tc.unverified || got.RequestedScope == nil || got.RequestedScope.Environment != "prod" {
+				t.Fatalf("unexpected sampling or scope: %s", rec.Body)
+			}
+			if tc.excluded {
+				if got.Sampling.SlowThresholdMS != nil || got.Scoped != nil || len(got.Services)+len(got.Calls)+len(got.FaultObjects)+len(got.Errors)+len(got.Slows)+len(got.Sides) != 0 {
+					t.Errorf("out-of-scope trace leaked into evidence: %s", rec.Body)
+				}
+			} else if len(got.Calls) != 1 || got.Calls[0].Server != "store" || len(got.Errors) != tc.failed {
+				t.Errorf("lost compatible trace: %s", rec.Body)
+			}
+		})
+	}
+}
+
 func TestRCATracesScopeConflict(t *testing.T) {
 	end := fixedNow
 	start := end.Add(-10 * time.Minute)
@@ -341,13 +438,18 @@ func TestRCATracesScopeConflict(t *testing.T) {
 			body := decode(t, rec)
 			_, scopedPresent := body["scoped"]
 			_, ambiguousPresent := body["ambiguous"]
-			if tc.attribute == "" {
+			if len(tc.probes) == 0 {
 				want := []RCAScopeConflict{{Service: "payments", Scopes: []RCAScope{{Namespace: "shop", Environment: "prod"}, {Namespace: "shop", Environment: "staging"}}}}
-				if !reflect.DeepEqual(got.Ambiguous, want) || got.Failed != 1 || got.Normal != 1 || got.Sampling.Fetched != 2 || got.Scoped != nil || scopedPresent {
+				if !reflect.DeepEqual(got.Ambiguous, want) || got.Failed != 1 || got.FaultKnown != 1 || got.Normal != 1 || got.Sampling.Fetched != 2 || got.Scoped != nil || scopedPresent {
 					t.Fatalf("want unfiltered evidence and the scope conflict: %s", rec.Body.String())
 				}
 			} else {
-				if got.Scoped == nil || *got.Scoped != (RCAScope{Environment: "staging"}) || got.Failed != 0 || got.Normal != 1 || got.Sampling.Fetched != 1 {
+				fetched := 1
+				if tc.attribute == "" {
+					fetched = 2 // fallback reads both, but the prod trace never enters the summary
+				}
+				if got.Scoped == nil || *got.Scoped != (RCAScope{Environment: "staging"}) || !reflect.DeepEqual(got.RequestedScope, got.Scoped) ||
+					got.ScopeUnverified || got.Failed != 0 || got.FaultKnown != 0 || got.Normal != 1 || got.Sampling.Fetched != fetched || len(got.Errors) != 0 {
 					t.Fatalf("want only the staging trace: %s", rec.Body.String())
 				}
 				var want []RCAScopeConflict
@@ -358,14 +460,13 @@ func TestRCATracesScopeConflict(t *testing.T) {
 					t.Errorf("ambiguous = %+v, want %+v", got.Ambiguous, want)
 				}
 			}
-			const note = "调用链：没能确认环境属性，未按环境过滤"
+			const note = "调用链：没能确认环境查询属性，已逐条核对资源属性"
 			var probeNotes int
 			for _, entry := range got.Incomplete {
 				if entry == note {
 					probeNotes++
 				}
 			}
-			// Only a lookup that failed is a gap; a store that has no such value is not worth a note.
 			failed := strings.Contains(tc.name, "not found") || strings.Contains(tc.name, "errors")
 			if probeNotes > 1 || (probeNotes == 1) != (failed && tc.attribute == "") {
 				t.Errorf("unexpected probe notes: %v", got.Incomplete)

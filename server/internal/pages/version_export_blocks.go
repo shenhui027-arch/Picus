@@ -106,7 +106,12 @@ func (p *exportProjection) block(kind string, src map[string]any) any {
 }
 
 func (p *exportProjection) ranking(src map[string]any) map[string]any {
-	dst := p.fields(src, "verdict alert_metric baseline_minutes baseline_required_minutes tentative note total")
+	dst := p.fields(src, "verdict alert_metric baseline_minutes baseline_required_minutes tentative note total scope_unverified")
+	for _, key := range []string{"requested_scope", "scoped"} {
+		if scope := record(src[key]); scope != nil {
+			dst[key] = p.fields(scope, "namespace environment")
+		}
+	}
 	p.strings(dst, src, "observed_metrics missing_metrics blind_spots affected")
 	p.rows(dst, src, "ambiguous_scope", "service", func(view, row map[string]any) {
 		p.rows(view, row, "scopes", "namespace environment", nil)

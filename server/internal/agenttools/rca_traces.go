@@ -38,6 +38,7 @@ type rcaSlowOutput struct {
 }
 
 type rcaTracesOutput struct {
+	rcaEvidenceScope
 	Baseline     windowOut        `json:"baseline"`
 	AlertAt      string           `json:"alert_at"`
 	Sampling     map[string]any   `json:"sampling"`
@@ -79,11 +80,13 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	}
 	s := resp.Sampling
 	out := rcaTracesOutput{
-		Baseline: windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
-		AlertAt:  t.formatTime(a.alertAt),
+		rcaEvidenceScope: a.scopeOutput(resp.Scoped, resp.ScopeUnverified),
+		Baseline:         windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
+		AlertAt:          t.formatTime(a.alertAt),
 		Sampling: map[string]any{"rule": s.Rule, "slow_rule": s.SlowRule, "slow_threshold_ms": numberPtr(s.SlowThresholdMS),
 			"slices": s.Slices, "searches": s.Searches, "fetched": s.Fetched, "bytes_read": s.BytesRead, "limits": s.Limits,
-			"failed": resp.Failed, "slow": resp.Slow, "normal": resp.Normal},
+			"failed": resp.Failed, "slow": resp.Slow, "normal": resp.Normal,
+			"fault_known": resp.FaultKnown, "fault_unknown": resp.FaultUnknown},
 		Slow:       []rcaSlowOutput{},
 		Incomplete: append([]string{}, resp.Incomplete...), Missing: append([]string{}, resp.Missing...), Note: rcaNote,
 	}
@@ -98,10 +101,10 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	out.Locations, out.SideBranches = rcaErrorRows(resp.Errors), rcaErrorRows(resp.Sides)
 	var targets []agent.Target
 	for _, row := range out.Locations {
-		targets = appendTarget(targets, rcaServiceLabels(row.Service, a.Service, resp.Scoped))
+		targets = appendTarget(targets, out.serviceLabels(row.Service, a.Service))
 	}
 	for _, row := range resp.Slows {
-		targets = appendTarget(targets, rcaServiceLabels(row.Service, a.Service, resp.Scoped))
+		targets = appendTarget(targets, out.serviceLabels(row.Service, a.Service))
 		var normal any
 		if row.NormalKnown {
 			normal = number(float64(row.NormalMedian) / float64(time.Millisecond))
@@ -112,15 +115,25 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	summary := fmt.Sprintf("抽样 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal)
-	if resp.Failed+resp.Slow+resp.Normal == 0 {
-		summary = summaryNoTraces // no trace at all: not an observation a report may lean on (NoData)
+	summary := fmt.Sprintf("故障窗 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal)
+	if !rca.HasFaultEvidence(resp.FaultKnown, resp.Failed, resp.Slow) {
+		summary = summaryNoTraces
+	} else if resp.FaultKnown > 0 {
+		slow := fmt.Sprintf("慢调用 %d 条", resp.Slow)
+		if s.SlowThresholdMS == nil && resp.Slow == 0 {
+			slow = "慢调用无法判定"
+		}
+		summary = fmt.Sprintf("故障窗根请求可判定 %d 条，出错 %d 条、%s，未知 %d 条，故障前基线 %d 条", resp.FaultKnown, resp.Failed, slow, resp.FaultUnknown, resp.Normal)
 	}
 	finish := fault.withTargets(targets)
 	if verdict != "" {
 		return finish(concluded(out, summary, verdict))
 	}
-	return finish(result(out, summary))
+	res, err := result(out, summary)
+	if resp.FaultKnown > 0 && resp.Failed == 0 && resp.Slow == 0 && !traceCoverageComplete(a, resp) {
+		res.Observation = agent.ObservationPartialScan
+	}
+	return finish(res, err)
 }
 
 // rcaSubject names what an RCA tool looked at, for a conclusion.
@@ -131,28 +144,31 @@ func rcaSubject(service string) string {
 	return "服务 " + service + " 及其上下游"
 }
 
-// traceSummaryVerdict is the conclusion of a trace summary that sampled no failed and no slow trace
-// in the fault window (or none at all); "" when it found something. What it could not sample goes
-// with it as blind spots.
+func traceCoverageComplete(a rcaArgs, resp telemetry.RCATracesResponse) bool {
+	return rca.FaultCoverageComplete(resp.FaultKnown, resp.FaultUnknown, resp.Sampling.SlowThresholdMS != nil,
+		len(resp.Incomplete) > 0 || len(resp.Missing) > 0, a.scopeOutput(resp.Scoped, resp.ScopeUnverified).ScopeUnverified)
+}
+
+// A partial sample may establish a failure but cannot rule one out.
 func (t *toolset) traceSummaryVerdict(a rcaArgs, fault window, resp telemetry.RCATracesResponse) string {
 	if t.verdicts.Off || resp.Failed > t.verdicts.TraceErrors || resp.Slow > 0 || len(resp.Errors) > 0 || len(resp.Slows) > 0 {
 		return ""
 	}
-	blind := append(slices.Clone(resp.Incomplete), resp.Missing...)
-	source := fmt.Sprintf("Tempo，分片抽样 %d 片、取回 %d 条", resp.Sampling.Slices, resp.Sampling.Fetched)
-	if resp.Failed+resp.Slow+resp.Normal == 0 {
+	source := fmt.Sprintf("Tempo，故障窗分片抽样 %d 片", resp.Sampling.Slices)
+	if !rca.HasFaultEvidence(resp.FaultKnown, resp.Failed, resp.Slow) {
+		blind := append(slices.Clone(resp.Incomplete), resp.Missing...)
 		return noDataConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source,
-			"没有抽样到任何调用链", "可能是这段时间没有请求，或服务没有上报调用链。", blind...)
+			"故障窗内没有可判定的调用链", "可能没有请求、采样失败或根请求结果未知。", blind...)
 	}
-	slow := "慢调用按平台规则判定"
-	if s := resp.Sampling.SlowThresholdMS; s != nil {
-		slow = fmt.Sprintf("慢调用阈值 %v ms", number(*s))
+	if !traceCoverageComplete(a, resp) {
+		return ""
 	}
-	found := fmt.Sprintf("抽样到的 %d 条调用链里没有出错的、也没有慢调用（%s）", resp.Failed+resp.Slow+resp.Normal, slow)
+	slow := fmt.Sprintf("慢调用阈值 %v ms", number(*resp.Sampling.SlowThresholdMS))
+	found := fmt.Sprintf("抽样到的 %d 条调用链里没有出错的、也没有慢调用（%s）", resp.FaultKnown, slow)
 	if resp.Failed > 0 {
-		found = fmt.Sprintf("抽样到的 %d 条调用链里出错的只有 %d 条，未超过阈值 %d 条，没有慢调用（%s）", resp.Failed+resp.Slow+resp.Normal, resp.Failed, t.verdicts.TraceErrors, slow)
+		found = fmt.Sprintf("抽样到的 %d 条调用链里出错的只有 %d 条，未超过阈值 %d 条，没有慢调用（%s）", resp.FaultKnown, resp.Failed, t.verdicts.TraceErrors, slow)
 	}
-	return normalConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source, found, blind...)
+	return normalConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source, found)
 }
 
 func (out *rcaTracesOutput) fit() error {

@@ -14,6 +14,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/incidents"
 	"picus/internal/logpattern"
 	"picus/internal/telemetry"
 )
@@ -337,8 +338,18 @@ type logScope struct {
 	Selector    string   `json:"selector"`
 	Environment string   `json:"environment,omitempty"`
 
-	serviceLabel     string
-	environmentLabel string
+	serviceLabel         string
+	environmentLabel     string
+	environmentConflict  bool
+	requestedEnvironment string
+}
+
+func (s logScope) evidenceScope() rcaEvidenceScope {
+	var confirmed *telemetry.RCAScope
+	if s.Environment != "" {
+		confirmed = &telemetry.RCAScope{Environment: s.Environment}
+	}
+	return (rcaArgs{Environment: s.requestedEnvironment}).scopeOutput(confirmed, false)
 }
 
 func (s *logScope) setEnvironment(label, value string) {
@@ -349,6 +360,7 @@ func (s *logScope) setEnvironment(label, value string) {
 // Breadth-first discovery keeps nearby services when the scope has to be capped.
 func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs, environment string) (logScope, []string) {
 	scope := t.exactLogScope(ctx, user, a)
+	scope.requestedEnvironment = environment
 	if a.Service == "" {
 		return scope, nil
 	}
@@ -372,14 +384,20 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 		resp.Items = append(resp.Items, serviceItem{Name: c.Name})
 	}
 	index := make(map[string]int)
+	excluded := make(map[string]bool)
 	for i, item := range resp.Items {
 		key := strings.ToLower(item.Name)
+		if environment != "" && item.Environment != "" && item.Environment != environment {
+			excluded[key] = true
+			continue
+		}
 		if previous, ok := index[key]; ok && environment != "" &&
 			resp.Items[previous].Environment == environment && item.Environment != environment {
 			continue
 		}
 		index[key] = i
 	}
+	scope.environmentConflict = excluded[strings.ToLower(a.Service)]
 	root, found := index[strings.ToLower(a.Service)]
 	if err != nil || !found {
 		reason := "服务概览里没有这个服务"
@@ -400,6 +418,9 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 		key := strings.ToLower(name)
 		if i, ok := index[key]; ok {
 			name = resp.Items[i].Name
+			scope.environmentConflict = scope.environmentConflict || excluded[key]
+		} else if excluded[key] {
+			return
 		}
 		if !seen[key] {
 			seen[key] = true
@@ -422,8 +443,8 @@ func (t *toolset) overviewScope(ctx context.Context, user auth.User, a scopeArgs
 		}
 		if head == 0 {
 			for i, item := range resp.Items {
-				preferred := index[strings.ToLower(item.Name)]
-				if environment != "" && i != preferred && resp.Items[preferred].Environment == environment {
+				preferred, ok := index[strings.ToLower(item.Name)]
+				if !ok || environment != "" && i != preferred {
 					continue
 				}
 				for _, dep := range item.Dependencies {
@@ -480,6 +501,9 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 			blind = append(blind, "历史事件只读取了最近 100 条，更早的告警时段可能没有从基线里跳过。")
 		}
 		for _, inc := range resp.Items {
+			if env := incidents.ScopeOf(inc.Labels).Environment; scope.requestedEnvironment != "" && env != "" && env != scope.requestedEnvironment {
+				continue
+			}
 			for _, service := range scope.Services {
 				if !strings.EqualFold(inc.Service, service) {
 					continue

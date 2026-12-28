@@ -578,6 +578,7 @@ export function PageView({
         const rank = block.data as RankingBlockData | undefined;
         if (rank?.verdict === 'insufficient_evidence' && !rank.items?.length && !rank.missing_metrics?.length &&
             !rank.alert_metric && !rank.observed_metrics?.length && !rank.note && !rank.ambiguous_scope?.length &&
+            !rank.scope_unverified && !rank.scoped &&
             (!staticMode || (!rank.blind_spots?.length && !rank.affected?.length))) {
           conclusionScope = rank;
           extraRefs.push(...(block.refs ?? []));
@@ -729,7 +730,7 @@ export function PageView({
       keys.add(block.key);
       const rank = block.type === 'ranking' ? block.data as RankingBlockData | undefined : undefined;
       const verdictNote = rank ? rcaVerdictNote(rank) : null;
-      const showScope = investigation && !staticMode && rank && (rank.blind_spots?.length || rank.affected?.length);
+      const showScope = rank?.blind_spots?.length || rank?.affected?.length;
       if (!preview && !showScope && !verdictNote && !(block.refs?.length)) {
         items.push({
           key: block.key,
@@ -739,7 +740,7 @@ export function PageView({
       }
     }
     return { emptyBlockKeys: keys, groupedEmptyItems: items.length >= 2 ? items : [] };
-  }, [restBlocks, t, tInv, investigation, staticMode, preview]);
+  }, [restBlocks, t, tInv, preview]);
   const groupedEmptyKeySet = useMemo(() => new Set(groupedEmptyItems.map(item => item.key)), [groupedEmptyItems]);
   const visibleRestBlocks = useMemo(
     () => (groupedEmptyKeySet.size > 0 ? restBlocks.filter(b => !groupedEmptyKeySet.has(b.key)) : restBlocks),

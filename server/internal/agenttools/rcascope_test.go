@@ -330,6 +330,10 @@ func TestRCAToolsUseRequestedEnvironment(t *testing.T) {
 			if anomalous != (env == "prod") {
 				t.Errorf("payments anomalous = %v in %s: %s", anomalous, env, values["services"])
 			}
+			// Staging has measured requests and errors, but no latency histogram.
+			if env == "staging" && (result.Observation != agent.ObservationPartialScan || result.Conclusion != "") {
+				t.Errorf("partly measured staging service treated as empty or fully measured: %+v", result)
+			}
 			want := map[string]string{"service_name": "payments", "deployment_environment": env}
 			if !slices.ContainsFunc(result.Targets, func(target agent.Target) bool { return reflect.DeepEqual(target.Labels, want) }) {
 				t.Errorf("targets = %+v, want a payments target with %v", result.Targets, want)
@@ -355,6 +359,72 @@ func TestRCAToolsUseRequestedEnvironment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRCAToolsRequestedScopeFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, requested, observed string
+	}{
+		{"other environment only", "prod", "staging"},
+		{"other environment failing", "staging", "prod"},
+		{"untagged single site", "prod", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools, raw, logCalls := scopeToolsWith(t, false, true, tc.observed)
+			args := scopeEnvironmentArgs(t, raw, tc.requested)
+			for _, name := range []string{"trace_error_summary", "service_anomalies", "get_rca_candidates"} {
+				res, out := callScopeTool(t, tools[name], args)
+				var requested telemetry.RCAScope
+				if err := json.Unmarshal(out["requested_scope"], &requested); err != nil || requested.Environment != tc.requested ||
+					string(out["scope_unverified"]) != "true" || out["scoped"] != nil || res.Conclusion != "" && res.Observation != agent.ObservationNoData {
+					t.Fatalf("%s did not preserve the unverified request: %+v", name, res)
+				}
+				for _, target := range res.Targets {
+					if target.Labels["deployment_environment"] != "" {
+						t.Errorf("%s assigned an unverified environment: %+v", name, target)
+					}
+				}
+				if tc.observed == "" {
+					if name == "trace_error_summary" && string(out["locations"]) == "[]" ||
+						name == "get_rca_candidates" && string(out["verdict"]) != `"candidates"` {
+						t.Errorf("lost untagged evidence in %s: %s", name, res.Content)
+					}
+					continue
+				}
+				if name == "trace_error_summary" && (res.Observation != agent.ObservationNoData || string(out["locations"]) != "[]") ||
+					name == "service_anomalies" && (res.Observation != agent.ObservationNoData || len(res.Targets) != 0) ||
+					name == "get_rca_candidates" && (string(out["candidates"]) != "[]" || string(out["verdict"]) == `"no_anomaly"`) ||
+					strings.Contains(res.Content, "POST /pay-") || strings.Contains(res.Content, "ledger") {
+					t.Errorf("%s exposed another environment's evidence: %s", name, res.Content)
+				}
+			}
+			if tc.observed != "" && len(scopeLogQueries(logCalls(), "/loki/api/v1/query", "/loki/api/v1/query_range")) > 0 {
+				t.Error("queried logs without a matching environment")
+			}
+		})
+	}
+}
+
+func TestRCAAnomalyBriefKeepsOnsetUnderBudget(t *testing.T) {
+	const start = "2026-11-13T08:54:00+08:00"
+	metric := rcaMetricOutput{Metric: "rps", Status: rca.StatusAnomalous, OnsetStart: start}
+	out := rcaAnomaliesOutput{
+		alert: "api",
+		Services: []rcaServiceOutput{
+			{Service: "api", Status: rca.StatusNormal},
+			{Service: "storage", Status: rca.StatusAnomalous, Metrics: []rcaMetricOutput{metric}},
+		},
+	}
+	for i := range 64 {
+		out.Edges = append(out.Edges, rcaEdgeOutput{Object: fmt.Sprintf("api→service-%d", i), Metrics: []rcaMetricOutput{metric}})
+	}
+	if err := out.fit(); err != nil {
+		t.Fatal(err)
+	}
+	if size, err := logJSONSize(out); err != nil || size > rcaAnomaliesLimit || len(out.Edges) >= 64 || len(out.Services) != 2 ||
+		len(out.Services[1].Metrics) != 1 || out.Services[1].Metrics[0].OnsetStart != start {
+		t.Fatalf("anomalous service lost its start under the byte limit: %d bytes, %v, %+v", size, err, out.Services)
 	}
 }
 
@@ -435,10 +505,8 @@ func TestRCACandidatesWithoutLokiEnvironment(t *testing.T) {
 				if queries := scopeLogQueries(calls, "/loki/api/v1/query_range"); len(queries) == 0 || !slices.Equal(queries, plainQueries) {
 					t.Errorf("Loki range queries = %q, want unscoped queries %q", queries, plainQueries)
 				}
-				for _, key := range []string{"blind_spots", "unchecked"} {
-					if notes := string(values[key]); strings.Contains(notes, "环境") || strings.Contains(notes, "deployment_environment") {
-						t.Errorf("%s includes environment noise: %s", key, notes)
-					}
+				if string(values["scope_unverified"]) != "true" || !strings.Contains(blind, "日志作用域未确认") {
+					t.Errorf("untagged logs were not marked unverified: %s", blind)
 				}
 			}
 		})
@@ -453,17 +521,23 @@ func TestRCACandidatesLogScopeWhenMetricsUnavailable(t *testing.T) {
 		selector     string
 	}{
 		{"environment available", []string{"prod"}, `{service_name=~"payments|prod-ledger", deployment_environment="prod"}`},
-		{"environment unavailable", nil, `{service_name=~"payments|staging-ledger"}`},
+		{"environment unavailable", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lokiURL, logCalls := scopeLokiFixture(t, tc.environments, lines)
 			tools := Builtin(logScopeServicesFixture(lokiURL), nil, func() time.Time { return testNow })
 			tool := toolNamed(t, tools, "get_rca_candidates")
 			_, values := callScopeTool(t, tool, json.RawMessage(`{"service":"payments","environment":"prod","lookback_minutes":10}`))
-			if notes := string(values["blind_spots"]); strings.Contains(notes, "环境") || !strings.Contains(notes, "指标不可用") {
+			if notes := string(values["blind_spots"]); !strings.Contains(notes, "指标不可用") || strings.Contains(notes, "同名服务的日志会混在一起") != (tc.environments == nil) {
 				t.Errorf("unexpected fallback blind spots: %s", notes)
 			}
 			queries := scopeLogQueries(logCalls(), "/loki/api/v1/query_range")
+			if tc.selector == "" {
+				if len(queries) != 0 {
+					t.Errorf("read logs without a label despite multiple environments: %q", queries)
+				}
+				return
+			}
 			if len(queries) == 0 {
 				t.Fatal("fallback did not read logs")
 			}

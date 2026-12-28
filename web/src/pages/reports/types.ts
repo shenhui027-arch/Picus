@@ -1,4 +1,5 @@
 import type { ChartKind, ChartPalette, ResolvedField } from '../../ui/chart/chartData';
+import type { EvidenceScope } from '../investigate/RcaEvidence';
 export type { ChartKind, ChartPalette, ResolvedComparison, ResolvedField, ChartSeries, ChartCategory, ChartThresholdLine, ChartSlice, ChartPoint, ChartSankeyLink, ChartHighlight, ChartBlockData } from '../../ui/chart/chartData';
 export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation' | 'postmortem';
 export type PageTab = 'all' | PageKind;
@@ -579,7 +580,7 @@ export interface ValueRankingItem {
   level?: string;
 }
 
-export interface RankingBlockData {
+export interface RankingBlockData extends EvidenceScope {
   verdict?: string;
   alert_metric?: string;
   observed_metrics?: string[];
@@ -589,7 +590,6 @@ export interface RankingBlockData {
   tentative?: boolean;
   note?: string;
   blind_spots?: string[];
-  ambiguous_scope?: { service?: string; scopes?: { namespace?: string; environment?: string }[] }[];
   affected?: string[];
   items?: (RcaCandidateItem | ValueRankingItem)[];
   total?: number;

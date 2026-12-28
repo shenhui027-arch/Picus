@@ -9,6 +9,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/pages"
+	"picus/internal/rca"
 )
 
 func checksRefute(checks []RefutationCheck, candidate comparison, steps map[string]agent.Step) bool {
@@ -165,11 +166,19 @@ func pageStepState(step agent.Step, raw json.RawMessage) string {
 	return state
 }
 
+func unverifiedEvidenceScope(result map[string]any) bool {
+	conflicts, _ := result["ambiguous_scope"].([]any)
+	return result["scope_unverified"] == true || len(conflicts) != 0 || result["verdict"] == "ambiguous_scope"
+}
+
 // evidenceResultState looks at verdicts and observations in the payload, independently of
 // the tool that returned it. Counts of ordinary rows describe presence, not health.
 func evidenceResultState(result map[string]any) string {
 	if message, _ := result["error"].(string); strings.TrimSpace(message) != "" || result["success"] == false {
 		return "error"
+	}
+	if unverifiedEvidenceScope(result) {
+		return "unknown"
 	}
 	var normal, empty, unknown bool
 	for _, key := range []string{"verdict", "health", "liveness", "state", "status"} {
@@ -205,9 +214,15 @@ func evidenceResultState(result map[string]any) string {
 		if failed > 0 || slow > 0 {
 			return "abnormal"
 		}
-		if n, _ := sampling["normal"].(float64); n > 0 {
-			normal = true
+		// Older archives have only "normal", which counts baseline requests
+		// (including failures). It says nothing about the fault window.
+		known, _ := sampling["fault_known"].(float64)
+		unclassified, _ := sampling["fault_unknown"].(float64)
+		_, threshold := sampling["slow_threshold_ms"].(float64)
+		if !rca.FaultCoverageComplete(int(known), int(unclassified), threshold, incompleteEvidence(result), false) {
+			return "unknown"
 		}
+		normal = true
 	}
 	for _, key := range []string{"abnormal", "has_anomaly", "has_error"} {
 		if found, ok := result[key].(bool); ok {
@@ -271,9 +286,7 @@ func evidenceResultState(result map[string]any) string {
 	}
 	coverage, _ := result["coverage"].(map[string]any)
 	coverageState, _ := coverage["state"].(string)
-	incomplete, _ := result["incomplete"].([]any)
-	missing, _ := result["missing"].([]any)
-	if unknown || coverageState != "" && coverageState != "observed" || len(incomplete) > 0 || len(missing) > 0 ||
+	if unknown || coverageState != "" && coverageState != "observed" || incompleteEvidence(result) ||
 		result["partial"] == true || result["has_more"] == true || result["search_limit_reached"] == true {
 		return "unknown"
 	}
@@ -287,6 +300,15 @@ func evidenceResultState(result map[string]any) string {
 		return "normal"
 	}
 	return "unknown"
+}
+
+func incompleteEvidence(result map[string]any) bool {
+	// Compaction promotes budget.incomplete to the top level.
+	budget, _ := result["budget"].(map[string]any)
+	limited, _ := budget["incomplete"].([]any)
+	incomplete, _ := result["incomplete"].([]any)
+	missing, _ := result["missing"].([]any)
+	return len(limited) > 0 || len(incomplete) > 0 || len(missing) > 0
 }
 
 func evidenceCountState(code string) string {

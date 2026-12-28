@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -176,6 +177,15 @@ type RCAScope struct {
 	Environment string `json:"environment,omitempty"`
 }
 
+// The namespace belongs to the alert service. The environment covers its whole graph.
+func rcaRequestedScope(params url.Values) RCAScope {
+	want := RCAScope{Environment: strings.TrimSpace(params.Get("environment"))}
+	if params.Get("service") != "" {
+		want.Namespace = strings.TrimSpace(params.Get("namespace"))
+	}
+	return want
+}
+
 // Compare orders scopes by namespace and then environment.
 func (s RCAScope) Compare(other RCAScope) int {
 	return cmp.Or(cmp.Compare(s.Namespace, other.Namespace), cmp.Compare(s.Environment, other.Environment))
@@ -231,9 +241,12 @@ type RCAAnomaliesResponse struct {
 	// Own request queries must be complete for the alert, or for the whole query without an alert.
 	RequestsComplete bool `json:"requests_complete"`
 
-	Ambiguous []RCAScopeConflict `json:"ambiguous,omitempty"`
-	Scoped    *RCAScope          `json:"scoped,omitempty"`
-	Resolved  []RCAScopeConflict `json:"resolved,omitempty"`
+	Ambiguous       []RCAScopeConflict `json:"ambiguous,omitempty"`
+	Scoped          *RCAScope          `json:"scoped,omitempty"`
+	RequestedScope  *RCAScope          `json:"requested_scope,omitempty"`
+	ScopeUnverified bool               `json:"scope_unverified,omitempty"`
+	ScopeExcluded   bool               `json:"scope_excluded,omitempty"`
+	Resolved        []RCAScopeConflict `json:"resolved,omitempty"`
 }
 
 type rcaMetricQuery struct {
@@ -271,7 +284,7 @@ func (q *rcaMetricQuery) identityQuery() bool {
 
 var rcaHostResourceIDs = []string{"cpu_used", "cpu_total", "memory_used", "memory_total", "filesystem_used", "filesystem_total"}
 
-func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace traceMetrics, focus []string) []rcaMetricQuery {
+func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace traceMetrics, focus []string, want RCAScope) []rcaMetricQuery {
 	spanWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["span"]))
 	graphWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["service_graph"]))
 	hostWin := promDuration(max(rcaRateWindowSeconds, rcaRateScrapes*scrapes["host"]))
@@ -301,7 +314,16 @@ func (d *dialectCatalog) rcaQueries(scrapes map[string]int, host *Dialect, trace
 		labels := strings.Split(by, ", ")
 		base := len(labels)
 		for _, endpoint := range q.scopeEndpoints() {
-			for _, label := range scopeLabels {
+			dimensions := scopeLabels
+			if strings.HasPrefix(id, "incoming_") && endpoint.prefix == "client_" {
+				// Split incoming histograms only when filtering callers by environment.
+				// Otherwise Prometheus must compute one P99 across all callers.
+				if want.Environment == "" {
+					continue
+				}
+				dimensions = scope.Environment.Labels
+			}
+			for _, label := range dimensions {
 				label = endpoint.prefix + label
 				if !slices.Contains(labels, label) {
 					labels = append(labels, label)
@@ -610,10 +632,13 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if baseline < rcaBaselineDuration {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("保留完整故障窗，基线从 60 分钟缩短至 %.1f 分钟", fault.start.Sub(span.start).Minutes()))
 	}
-	queries := directory.rcaQueries(scrapes, host, trace.traceMetrics, nil)
+	params := r.URL.Query()
+	alert := params.Get("service")
+	filter := rcaScopeFilter{alert: alert, want: rcaRequestedScope(params)}
+	queries := directory.rcaQueries(scrapes, host, trace.traceMetrics, nil, filter.want)
 	var alternates []rcaMetricQuery
 	if trace.alt != nil {
-		alternates = directory.rcaQueries(scrapes, nil, *trace.alt, nil)
+		alternates = directory.rcaQueries(scrapes, nil, *trace.alt, nil, filter.want)
 	}
 	// Reserve the whole primary batch before either stage can spend budget on the alternate.
 	for i := range queries {
@@ -644,12 +669,6 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		q.alt.queried = true
 	}
 	m.readRCAMetrics(ctx, prom, queries, span, true)
-	params := r.URL.Query()
-	alert := params.Get("service")
-	filter := rcaScopeFilter{alert: alert, want: RCAScope{
-		Namespace:   strings.TrimSpace(params.Get("namespace")),
-		Environment: strings.TrimSpace(params.Get("environment")),
-	}}
 	for i := range queries {
 		q := &queries[i]
 		if q.id == "scopes" {
@@ -657,9 +676,14 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			if filter.want != (RCAScope{}) && q.queried && q.err == nil {
 				scopes := rcaMetricScopes(*q, nil)
 				body.Scoped = filter.observe(scopes)
+				body.ScopeExcluded = slices.ContainsFunc(scopes[alert], func(s RCAScope) bool { return !filter.matches(alert, s) })
 				body.Resolved = rcaScopeConflicts(scopes)
 			}
 		}
+	}
+	if filter.want != (RCAScope{}) {
+		body.RequestedScope = &filter.want
+		body.ScopeUnverified = body.Scoped == nil || *body.Scoped != filter.want
 	}
 	var graph []RCAEdge
 	focusAllowed := false
@@ -679,10 +703,10 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	downstream := RCAClosure(alert, graph, false)
 	if focus, omitted := rcaMetricFocus(alert, graph, downstream); focusAllowed && len(focus) > 0 {
 		body.Budget.Incomplete = append(body.Budget.Incomplete, fmt.Sprintf("已分析 %d 个相关对象，其余 %d 个未取数", len(focus), omitted))
-		focused := directory.rcaQueries(scrapes, host, trace.traceMetrics, focus)
+		focused := directory.rcaQueries(scrapes, host, trace.traceMetrics, focus, filter.want)
 		var altFocused []rcaMetricQuery
 		if trace.alt != nil {
-			altFocused = directory.rcaQueries(scrapes, nil, *trace.alt, focus)
+			altFocused = directory.rcaQueries(scrapes, nil, *trace.alt, focus, filter.want)
 		}
 		for i := range queries {
 			q := &queries[i]
@@ -749,5 +773,16 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		body.Budget.Incomplete = append(body.Budget.Incomplete, "指标查询达到总超时，未取得的信号保持缺失")
 	}
 	m.assembleRCAAnomalies(&body, queries, graph, span, fault, alert, hostMissing)
+	if filter.want.Environment != "" && !body.ScopeUnverified {
+		for _, obj := range body.Services {
+			if obj.Kind == rca.KindService && !slices.Contains(obj.Missing, "metrics") && filter.known[obj.Name].Environment == "" {
+				body.ScopeUnverified = true
+				break
+			}
+		}
+	}
+	if body.ScopeUnverified {
+		body.Budget.Incomplete = append(body.Budget.Incomplete, "指标未能确认请求的作用域，已排除标签明确冲突的序列")
+	}
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }

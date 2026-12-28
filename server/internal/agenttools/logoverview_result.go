@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 
 	"picus/internal/agent"
@@ -199,6 +200,7 @@ type logUnmerged struct {
 }
 
 type logOverviewOutput struct {
+	rcaEvidenceScope
 	SourceKind      string      `json:"source_kind,omitempty"`
 	Scope           logScope    `json:"scope"`
 	FaultWindow     windowOut   `json:"fault_window"`
@@ -360,6 +362,12 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 	}
 	q.Set("query", selector)
 	resp.LogSampleOrigin.Bind(q)
+	// The same selector may serve a plain request and an unverified fallback.
+	// Keep those references separate without changing the query sent to the source.
+	if scope.requestedEnvironment != "" {
+		q.Set("requested_environment", scope.requestedEnvironment)
+	}
+	evidence := scope.evidenceScope()
 	queryKey := q.Encode()
 	stamp := t.now()
 	for i := range resp.Templates {
@@ -368,7 +376,8 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		item.SampleRef = fmt.Sprintf("S%x:%s", sum[:8], item.ID)
 		key.ref = item.SampleRef
 		t.templates.put(key, templateEntry{
-			query: item.Query, text: item.Template, service: item.Service, level: item.Level, anchor: item.Anchor,
+			evidence: evidence,
+			query:    item.Query, text: item.Template, service: item.Service, level: item.Level, anchor: item.Anchor,
 			origin: resp.LogSampleOrigin, fault: fault, baseline: baseline, inserted: stamp,
 		})
 	}
@@ -452,29 +461,71 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	env := strings.TrimSpace(a.Environment)
 	scope, blind := t.overviewScope(ctx, user, a.scopeArgs, env)
+	var conflict bool
+	if env != "" && scope.How == "selector" {
+		// Leave explicit selectors intact. Only an exact environment matcher
+		// establishes the scope; a matcher excluding the request rules it out.
+		_, names := telemetry.ServiceScopeLabels()
+		matchers, err := parser.ParseMetricSelector(scope.Selector)
+		if err != nil {
+			return agent.ToolResult{}, userError("日志流选择器无效")
+		}
+		for _, matcher := range matchers {
+			if !slices.Contains(names, matcher.Name) {
+				continue
+			}
+			if !matcher.Matches(env) {
+				conflict = true
+				scope.Environment = ""
+				break
+			}
+			if matcher.Type == labels.MatchEqual {
+				scope.Environment = env
+			}
+		}
+		if !conflict && scope.Environment == "" {
+			_, _, conflict = t.logEnvironment(ctx, user, fault, env)
+		}
+	} else if env != "" {
+		label, note, other := t.logEnvironment(ctx, user, fault, env)
+		if label != "" {
+			scope.setEnvironment(label, env)
+		} else {
+			conflict = other || scope.environmentConflict
+			blind = append(blind, note)
+		}
+	}
 	baseline, skipped, baselineBlind, err := t.overviewBaseline(ctx, user, fault, scope, a.BaselineStart, a.BaselineEnd)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	blind = append(blind, baselineBlind...)
-	if env != "" && scope.How != "selector" {
-		if label, note := t.logEnvironment(ctx, user, fault, env); label != "" {
-			scope.setEnvironment(label, env)
-		} else {
-			blind = append(blind, note)
+	out := logOverviewOutput{
+		rcaEvidenceScope: scope.evidenceScope(),
+		Scope:            scope, FaultWindow: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+		BaselineWindows: t.logSpansOut(baseline), BaselineSkipped: t.logSpansOut(skipped),
+		Templates: []logOverviewTemplate{}, BlindSpots: blind,
+		Next: "用模板的 sample_ref 调 log_samples 取原文，按标签或 trace_id 查找用 query_logql",
+	}
+	if out.ScopeUnverified {
+		out.BlindSpots = append(out.BlindSpots, "日志作用域未确认，不能用来排除目标环境的异常")
+	}
+	if conflict {
+		out.Scope.Selector = ""
+		out.Coverage = logCoverage{Status: "partial", Fault: "partial", Baseline: "none"}
+		out.Scan.WarnPlus, out.Scan.BaselineWarnPlus = "incomplete", "incomplete"
+		out.BlindSpots = append(out.BlindSpots, "环境冲突，已跳过故障窗和基线日志查询")
+		out.Next = "请核对日志环境标签或指定带目标环境的选择器"
+		if err := out.fit(); err != nil {
+			return agent.ToolResult{}, err
 		}
+		return fault.withSpan(result(out, summaryNoData))
 	}
 	resp, err := t.readLogOverview(ctx, user, fault, scope, baseline)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	out := logOverviewOutput{
-		SourceKind: resp.SourceKind,
-		Scope:      scope, FaultWindow: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
-		BaselineWindows: t.logSpansOut(baseline), BaselineSkipped: t.logSpansOut(skipped),
-		Templates: []logOverviewTemplate{}, BlindSpots: blind,
-		Next: "用模板的 sample_ref 调 log_samples 取原文，按标签或 trace_id 查找用 query_logql",
-	}
+	out.SourceKind = resp.SourceKind
 	if resp.SupportsLineFilters() {
 		out.Next = "用模板的 sample_ref 调 log_samples 取原文；按关键字或 trace_id 精确查找用 query_logql"
 	}
@@ -635,7 +686,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	verdict := t.overviewVerdict(out, resp, changes, fault)
 	changed := changes["new"] + changes["surge"] + changes["gone"]
 	// Check the unmerged streams before fitting, since a trimmed stream may hold a signal.
-	partialWithoutSignal := out.Coverage.Status != "complete" && changed == 0 && out.tailsUnseen == 0 && !logUnmergedHasSignal(out.Unmerged)
+	partialWithoutSignal := (out.ScopeUnverified || out.Coverage.Status != "complete") && changed == 0 && out.tailsUnseen == 0 && !logUnmergedHasSignal(out.Unmerged)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -666,6 +717,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			unread = append(unread, "基线")
 		}
 		var reasons []string
+		if out.ScopeUnverified {
+			reasons = append(reasons, "日志作用域未确认")
+		}
 		if len(unread) > 0 {
 			reasons = append(reasons, strings.Join(unread, "、")+"没有读全")
 		}
@@ -691,25 +745,30 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		summary += "；刷屏尾部：" + strings.Join(tailSummary, "，") + "（scan.peeled）"
 	}
 	var targets []agent.Target
-	if lines > 0 {
+	if lines > 0 && !out.ScopeUnverified {
 		for _, item := range resp.Templates {
 			if item.Count > 0 {
-				targets = appendTarget(targets, map[string]string{"service_name": item.Service})
+				targets = appendTarget(targets, out.serviceLabels(item.Service, a.Service))
 			}
 		}
 		for _, item := range resp.Unmerged {
 			if item.Count > 0 {
-				targets = appendTarget(targets, map[string]string{"service_name": item.Service})
+				targets = appendTarget(targets, out.serviceLabels(item.Service, a.Service))
 			}
 		}
 		if len(targets) == 0 {
 			switch scope.How {
 			case "services", "service_dependencies":
 				for _, name := range scope.Services {
-					targets = appendTarget(targets, map[string]string{"service_name": name})
+					targets = appendTarget(targets, out.serviceLabels(name, a.Service))
 				}
 			case "selector":
 				targets = logSelectorTargets(scope.Selector)
+				if out.Scoped != nil {
+					for i := range targets {
+						targets[i].Labels["deployment_environment"] = out.Scoped.Environment
+					}
+				}
 			}
 		}
 	}
@@ -738,7 +797,7 @@ func logUnmergedHasSignal(streams []logUnmerged) bool {
 // nothing says nothing of the rest, so it is no shortcut. The blind spots of the overview go with
 // it, all but the one every overview has.
 func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, changes map[string]int, fault window) string {
-	if t.verdicts.Off {
+	if t.verdicts.Off || out.ScopeUnverified {
 		return ""
 	}
 	var blind []string

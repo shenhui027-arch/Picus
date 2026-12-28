@@ -208,10 +208,7 @@ func TestRCASelectAndMergeMetricScopes(t *testing.T) {
 		stream(model.Metric{"client": "payments", "server": "ledger", "client_service_namespace": "shop", "server_service_namespace": "accounting", "client_deployment_environment": "prod", "server_deployment_environment": "staging"}, 11),
 		stream(model.Metric{"client": "payments", "server": "ledger", "client_service_namespace": "shop", "server_service_namespace": "accounting", "client_deployment_environment": "prod"}, 13),
 	}
-	queries := map[string]rcaMetricQuery{}
-	for _, q := range activeDialects.Load().rcaQueries(nil, nil, newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{}), nil) {
-		queries[q.id] = q
-	}
+	trace := newModule("", "", "").traceMetricProbe(t.Context(), nil, config.Component{})
 	for _, tc := range []struct {
 		name, id   string
 		requested  RCAScope
@@ -223,9 +220,10 @@ func TestRCASelectAndMergeMetricScopes(t *testing.T) {
 		{"mismatched and missing environments drop", "requests", prod, model.Matrix{stream(prodRows.Metric, 2, 4), stagingRows, noEnvRows}, model.Matrix{stream(payment, 2, 4)}, false},
 		{"unlabeled virtual node survives", "edge_requests", prod, model.Matrix{databaseRow}, model.Matrix{stream(database, 2)}, false},
 		{"both environments and only alert namespace match", "edge_requests", shop, graphRows, model.Matrix{stream(ledger, 3)}, false},
-		{"incoming uses server scope", "incoming_requests", shop, model.Matrix{
+		{"incoming requires compatible caller environment", "incoming_requests", shop, model.Matrix{
 			stream(model.Metric{"server": "ledger", "server_deployment_environment": "prod", "server_service_namespace": "accounting"}, 2),
 			stream(model.Metric{"server": "ledger", "server_deployment_environment": "staging", "server_service_namespace": "accounting"}, 3),
+			stream(model.Metric{"server": "ledger", "server_deployment_environment": "prod", "client_deployment_environment": "staging"}, 7),
 		}, model.Matrix{stream(model.Metric{"server": "ledger"}, 2)}, false},
 		{"application uses ordered scope labels", "process_memory", prod, model.Matrix{
 			stream(model.Metric{"service_name": "payments", "deployment_environment_name": "prod"}, 20),
@@ -238,7 +236,15 @@ func TestRCASelectAndMergeMetricScopes(t *testing.T) {
 		{"quantile keeps the most samples", "p99", RCAScope{}, model.Matrix{prodRows, stagingRows, stream(payment, 7, 8, 9)}, model.Matrix{stream(payment, 7, 8, 9)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			q := queries[tc.id]
+			queries := activeDialects.Load().rcaQueries(nil, nil, trace, nil, tc.requested)
+			index := slices.IndexFunc(queries, func(q rcaMetricQuery) bool { return q.id == tc.id })
+			if index < 0 {
+				t.Fatalf("missing query %s", tc.id)
+			}
+			q := queries[index]
+			if q.id == "incoming_requests" && !slices.Contains(q.scopeLabels, "client_deployment_environment") {
+				t.Fatalf("caller environment lost before filtering: %s", q.query)
+			}
 			q.matrix = tc.matrix
 			filter := rcaScopeFilter{alert: "payments", want: tc.requested, known: known}
 			q.matrix = filter.selectSeries(q)

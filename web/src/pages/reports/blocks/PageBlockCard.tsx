@@ -48,7 +48,7 @@ import {
 } from './CoreBlocks';
 import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
-import { widthCols } from './dashLayout';
+import { isRcaRanking, widthCols } from './dashLayout';
 import { FrozenFigureBlock } from './FrozenFigure';
 import {
   FrozenCompareCardBlock,
@@ -124,11 +124,12 @@ export function getEmptyBlockNotice(
     }
     case 'ranking': {
       const rank = data as RankingBlockData;
-      const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
-      if (isRca) {
+      if (isRcaRanking(rank)) {
+        // A scoped finding needs its scope alongside it, even when there are no candidates.
+        if (rank.scope_unverified || rank.scoped || rank.ambiguous_scope?.length) return null;
         const verdict = rcaVerdictText(rank, tInv);
         if (verdict) return verdict;
-        if ((rank.items?.length ?? 0) === 0 && !(rank.ambiguous_scope?.length) && rank.verdict !== 'insufficient_baseline') {
+        if ((rank.items?.length ?? 0) === 0 && rank.verdict !== 'insufficient_baseline') {
           return rank.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
         }
         return null;
@@ -590,7 +591,7 @@ export function PageBlockCard({
   if (emptyNotice) {
     const rank = block.type === 'ranking' ? block.data as RankingBlockData | undefined : undefined;
     const verdictNote = rank ? rcaVerdictNote(rank) : null;
-    const showScope = investigation && !staticMode && rank && (rank.blind_spots?.length || rank.affected?.length);
+    const showScope = rank && (rank.blind_spots?.length || rank.affected?.length);
     const noticeTitle = showScope && !block.title ? tInv('analysisTitle') : heading;
     return (
       <section
@@ -605,9 +606,9 @@ export function PageBlockCard({
           <InterpolatedText text={noticeTitle} interpolations={titleInterpolations} at="title" />
         </span>
         <span>{emptyNotice}</span>
-        {showScope ? <RcaScope data={rank} /> : null}
+        {showScope ? <RcaScope data={rank} staticMode={staticMode} /> : null}
         <RefChips refs={block.refs} />
-        {verdictNote && <span className="basis-full truncate text-[12px] text-dim" title={verdictNote}>{verdictNote}</span>}
+        {verdictNote && <span className={cx('basis-full text-[12px] text-dim', staticMode ? 'break-words' : 'truncate')} title={verdictNote}>{verdictNote}</span>}
       </section>
     );
   }

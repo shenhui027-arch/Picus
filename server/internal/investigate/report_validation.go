@@ -46,6 +46,17 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 	"repo_versions", "trace_versions", "version_commits", "commit_detail",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
+// Old recordings do not carry an Observation tag. A named environment that
+// could not be verified is context only, even when the result has rows.
+func unverifiedRCAScope(source agent.Step) bool {
+	switch source.Name {
+	case "get_rca_candidates", "service_anomalies", "trace_error_summary", "log_overview", "log_samples":
+		var result map[string]any
+		return json.Unmarshal([]byte(source.ResultContent()), &result) == nil && unverifiedEvidenceScope(result)
+	}
+	return false
+}
+
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 // A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
@@ -62,6 +73,31 @@ func observes(source agent.Step) bool {
 		return measured
 	}
 	raw := strings.TrimSpace(source.ResultContent())
+	if source.Name == "trace_error_summary" || source.Name == "service_anomalies" {
+		// Older replays may have no Observation. Require the archived payload
+		// to establish that an object in the target scope was actually judged.
+		var result map[string]any
+		if json.Unmarshal([]byte(raw), &result) != nil || unverifiedEvidenceScope(result) {
+			return false
+		}
+		if source.Name == "trace_error_summary" {
+			if _, ok := result["sampling"].(map[string]any); !ok {
+				return false
+			}
+		} else {
+			// Only anomalous edges and observed state changes are listed.
+			for _, key := range []string{"edges", "changes"} {
+				if rows, _ := result[key].([]any); len(rows) > 0 {
+					return true
+				}
+			}
+		}
+		state := evidenceResultState(result)
+		return state == "normal" || state == "abnormal"
+	}
+	if unverifiedRCAScope(source) {
+		return false
+	}
 	switch raw {
 	case "":
 		// Short step listings omit the archive, but keep the observed conclusion or preview.
@@ -575,7 +611,7 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !observed && traced && observes(source) {
 			observed = true
 		}
-		if traced && source.Observation == agent.ObservationAmbiguousScope {
+		if traced && (source.Observation == agent.ObservationAmbiguousScope || unverifiedRCAScope(source)) {
 			scopeLimited = true
 		}
 		if traced && source.Observation == agent.ObservationNotFound {

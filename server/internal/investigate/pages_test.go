@@ -485,6 +485,13 @@ func TestPageStepEvidenceState(t *testing.T) {
 		want string
 	}{
 		{"structured verdict from full result", agent.Step{Concluded: true, Result: "localized conclusion", FullResult: `{"verdict":"no_anomaly"}`}, "normal"},
+		{"baseline is not a fault sample", agent.Step{Result: `{"sampling":{"normal":40}}`}, "unknown"},
+		{"incomplete fault window", agent.Step{Result: `{"sampling":{"fault_known":8,"slow_threshold_ms":40},"budget":{"incomplete":["late"]}}`}, "unknown"},
+		{"confirmed sample", agent.Step{Result: `{"sampling":{"fault_known":2,"slow_threshold_ms":40}}`}, "normal"},
+		{"unknown request", agent.Step{Result: `{"sampling":{"fault_known":2,"fault_unknown":1,"slow_threshold_ms":40}}`}, "unknown"},
+		{"confirmed error despite partial scan", agent.Step{Result: `{"sampling":{"failed":1},"incomplete":["late"]}`}, "abnormal"},
+		{"old conflicting scope", agent.Step{Result: `{"ambiguous_scope":[{"service":"shop"}],"sampling":{"failed":1}}`}, "unknown"},
+		{"unverified scope", agent.Step{Result: `{"scope_unverified":true,"verdict":"candidates","candidates":[{"id":"C1"}]}`}, "unknown"},
 		{"candidate observations", agent.Step{Result: `{"verdict":"candidates","candidates":[{"id":"C1"}]}`}, "abnormal"},
 		{"nested health status", agent.Step{Result: `{"services":[{"status":"degraded"},{"status":"ok"}]}`}, "abnormal"},
 		{"service status counts", agent.Step{Result: `{"status_counts":{"ok":2,"down":0}}`}, "normal"},
