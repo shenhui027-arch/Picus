@@ -91,20 +91,26 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
 		       WHERE a.attrelid = c.conrelid AND NOT a.attisdropped
 		         AND a.attname IN ('id', 'status', 'result_code', 'sealed', 'finished_at')) = 5
 	)`, StatusUnknown).Scan(&supported)
-	if err != nil || !supported {
-		return 0, err // The restored schema may predate managed delivery reconciliation.
+	if err != nil {
+		return 0, err
 	}
-
-	var count int64
-	err = tx.QueryRow(ctx, `WITH affected AS (
-		UPDATE managed_deliveries
-		SET status = $1, result_code = $2, sealed = NULL, finished_at = now()
-		WHERE status IN ('approved', 'running') RETURNING id
-	), removed AS (
-		DELETE FROM jobs j USING affected a WHERE j.kind = $3 AND j.args->>'delivery_id' = a.id::text
-	)
-	SELECT count(*) FROM affected`, StatusUnknown, reasonInterrupted, (executeArgs{}).Kind()).Scan(&count)
-	return count, err
+	status, reason := StatusUnknown, reasonInterrupted
+	if !supported {
+		// Pre-reconciliation schemas encode an uncertain result this way.
+		// The managed_reconciliation migration later maps it back to unknown.
+		status, reason = StatusFailed, "no_answer"
+	}
+	tag, err := tx.Exec(ctx, `UPDATE managed_deliveries SET status = $1,
+		result_code = $2, sealed = NULL, finished_at = now()
+		WHERE status IN ('approved', 'running')`, status, reason)
+	if err != nil {
+		return 0, err
+	}
+	// Old reconciliation jobs can generate newly self-approved deliveries even
+	// if the snapshot did not yet contain a delivery for the desired version.
+	_, err = tx.Exec(ctx, `DELETE FROM jobs WHERE kind IN ($1, $2)`,
+		(executeArgs{}).Kind(), (reconcileArgs{}).Kind())
+	return tag.RowsAffected(), err
 }
 
 const (

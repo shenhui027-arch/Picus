@@ -496,6 +496,81 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+const interruptStepsSQL = `UPDATE workflow_run_steps SET
+	status = CASE WHEN status = 'pending' THEN 'skipped' WHEN type IN ('notify', 'propose') THEN 'unknown' ELSE 'failed' END,
+	reason_code = CASE WHEN status = 'pending' THEN 'run_ended' ELSE 'interrupted' END, reason_params = '{}',
+	wait = NULL, finished_at = now()
+	WHERE status IN ('pending', 'running', 'waiting_approval')`
+
+const interruptRunsSQL = `UPDATE workflow_runs SET status = 'interrupted', reason_code = 'interrupted',
+	reason_params = '{}', finished_at = now()`
+
+// QuarantineRestored runs only in the confirmed restore transaction, before workers start.
+// Unlike a normal restart, a restored queue or parked run may already have produced effects.
+// Keep the queries compatible with rollback to v0.1.1.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx, timezone string) (int64, error) {
+	var count int64
+	err := tx.QueryRow(ctx, `WITH affected AS (
+		`+interruptRunsSQL+` WHERE status IN ('queued', 'waiting', 'running') RETURNING id
+	), steps AS (
+		`+interruptStepsSQL+` AND run_id IN (SELECT id FROM affected)
+	), withdrawn AS (
+		UPDATE action_requests SET status = 'cancelled', decided_by = 'system',
+			decided_at = now(), error_code = 'workflow_run_interrupted'
+		WHERE status = 'pending' AND origin_kind = $2 AND origin_id IN (SELECT id FROM affected)
+		RETURNING id, action, requested_by, origin_kind, origin_id, error_code
+	), audited AS (
+		INSERT INTO audit_log (actor, action, target, detail)
+		SELECT $1::text, 'workflow.interrupt', 'workflow_run:' || id, '{"reason_code":"interrupted"}'::jsonb FROM affected
+		UNION ALL
+		SELECT 'system', 'action.cancel', 'action_request:' || id, jsonb_build_object('reason', error_code,
+			'action', action, 'requested_by', requested_by, 'origin_kind', origin_kind, 'origin_id', origin_id) FROM withdrawn
+	), removed AS (
+		DELETE FROM jobs WHERE kind = $3
+	)
+	SELECT count(*) FROM affected`, workflowUser.Username, actions.OriginWorkflow, (advanceArgs{}).Kind()).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("interrupt restored workflows: %w", err)
+	}
+
+	// Read only the trigger of the current version. A rollback target may lack newer
+	// workflow columns. Skip missed fires without creating a run or changing the definition.
+	rows, err := tx.Query(ctx, `SELECT w.id, v.definition->'trigger', now() FROM workflows w
+		LEFT JOIN workflow_versions v ON v.workflow_id = w.id AND v.version = w.version
+		WHERE w.enabled AND w.trigger_type = 'schedule' AND w.next_run_at <= now()`)
+	if err != nil {
+		return 0, fmt.Errorf("list restored schedules: %w", err)
+	}
+	m := Module{deps: Deps{Timezone: timezone}}
+	var id int64
+	var trigger Trigger
+	var now time.Time
+	var ids []int64
+	var times []time.Time
+	_, err = pgx.ForEachRow(rows, []any{&id, &trigger, &now}, func() error {
+		next, err := m.nextScheduleTime(trigger, now)
+		if err != nil {
+			return fmt.Errorf("schedule restored workflow %d: %w", id, err)
+		}
+		if next == nil || !next.After(now) {
+			return fmt.Errorf("restored workflow %d has no future schedule", id)
+		}
+		ids = append(ids, id)
+		times = append(times, *next)
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read restored schedules: %w", err)
+	}
+	if len(ids) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE workflows w SET next_run_at = s.next_at
+			FROM unnest($1::bigint[], $2::timestamptz[]) AS s(id, next_at) WHERE w.id = s.id`, ids, times); err != nil {
+			return 0, fmt.Errorf("advance restored schedules: %w", err)
+		}
+	}
+	return count, nil
+}
+
 // interruptRun ends a run as interrupted, in one transaction: steps that were running or
 // waiting_approval become unknown when their type is notify or propose and failed otherwise, both
 // with reason interrupted; pending steps are skipped with reason run_ended; the run gets status
@@ -519,15 +594,10 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		if status != RunRunning || (orphanOnly && m.hasDriver(runID)) {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET
-			status = CASE WHEN status = 'pending' THEN 'skipped' WHEN type IN ('notify', 'propose') THEN 'unknown' ELSE 'failed' END,
-			reason_code = CASE WHEN status = 'pending' THEN 'run_ended' ELSE 'interrupted' END, reason_params = '{}',
-			wait = NULL, finished_at = now()
-			WHERE run_id = $1 AND status IN ('pending', 'running', 'waiting_approval')`, runID); err != nil {
+		if _, err := tx.Exec(ctx, interruptStepsSQL+` AND run_id = $1`, runID); err != nil {
 			return fmt.Errorf("interrupt workflow steps: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'interrupted', reason_code = 'interrupted',
-			reason_params = '{}', finished_at = now() WHERE id = $1`, runID); err != nil {
+		if _, err := tx.Exec(ctx, interruptRunsSQL+` WHERE id = $1`, runID); err != nil {
 			return fmt.Errorf("interrupt workflow run: %w", err)
 		}
 		if err := m.withdraw(ctx, tx, runID, "workflow_run_interrupted"); err != nil {

@@ -85,25 +85,28 @@ func hasPoolParam(databaseURL, key string) bool {
 	return false
 }
 
-func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
-	db := stdlib.OpenDB(*cfg)
-	defer db.Close()
-
-	// The database container may still be starting when the server does.
-	deadline := time.Now().Add(60 * time.Second)
+// The database container may still be starting when the server does.
+func waitForDatabase(ctx context.Context, connect func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	for {
-		err := db.PingContext(ctx)
+		err := connect(ctx)
 		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("database not reachable: %w", err)
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("database not reachable: %w", errors.Join(ctx.Err(), err))
 		case <-time.After(time.Second):
 		}
+	}
+}
+
+func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	if err := waitForDatabase(ctx, db.PingContext); err != nil {
+		return err
 	}
 
 	var hasVersionTable bool
@@ -128,6 +131,16 @@ func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
 			}
 			if !validLineage {
 				return fmt.Errorf("这个数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不会自动迁移或清理。请为 Picus 换一个空数据库，或者备份后删除这个库再启动：%w", ErrForeignLineage)
+			}
+			// A restored backup may still be needed by a previous binary. Do not
+			// run DDL on a held database, even if ordinary startup is retried.
+			var held bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM public.jobs WHERE `+RestoreMarker+` AND args <> '{}'::jsonb)`).Scan(&held); err != nil {
+				return fmt.Errorf("check database restore hold: %w", err)
+			}
+			if held {
+				return ErrRestoreHeld
 			}
 		}
 	}

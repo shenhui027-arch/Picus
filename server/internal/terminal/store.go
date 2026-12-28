@@ -225,6 +225,15 @@ func insertWindow(ctx context.Context, db querier, n newWindow, changeID *int64)
 	return nil
 }
 
+// QuarantineRestored revokes still-active windows from the snapshot. Their
+// approvals are quarantined by actions in the same transaction. Use baseline
+// columns only: the rollback image may predate newer terminal capabilities.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
+	tag, err := tx.Exec(ctx, `UPDATE terminal_windows w SET ended_at = now(),
+		end_reason = $1, ended_by = $2 WHERE `+windowActive, reasonServerStopped, actorSystem)
+	return tag.RowsAffected(), err
+}
+
 // endWindow ends an active window and its request, and writes the audit in tx; false when inactive.
 func endWindow(ctx context.Context, tx pgx.Tx, id int64, reason, by string) (bool, error) {
 	tag, err := tx.Exec(ctx, `UPDATE terminal_windows w SET ended_at = now(), end_reason = $2, ended_by = $3

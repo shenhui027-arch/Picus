@@ -15,9 +15,35 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/notify"
 	"picus/internal/redact"
+	"picus/internal/store"
 )
 
 const reservationLease = time.Minute
+
+// QuarantineRestored cancels stale card work, never the underlying approvals.
+// Keep genuine, still-pending cards live for decisions made after the restore.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
+	// Rollback targets before unified managed approvals only have action_requests.
+	var unified bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.approval_requests') IS NOT NULL`).Scan(&unified); err != nil {
+		return 0, err
+	}
+	requests := "action_requests"
+	if unified {
+		requests = "approval_requests"
+	}
+	// Preserve the reservation key, but retire its pending prefix: an older
+	// binary takes over an expired reservation regardless of its final flag.
+	tag, err := tx.Exec(ctx, `UPDATE imbot_cards c SET final = true, state = 'restore_cancelled',
+		message_ref = CASE WHEN message_ref LIKE 'pending:%' THEN 'restored:' || message_ref ELSE message_ref END
+		WHERE (kind = 'approval' AND (message_ref LIKE 'pending:%' OR (
+			(NOT final OR state IN ('approved', 'running')) AND NOT EXISTS (
+				SELECT 1 FROM `+requests+` r WHERE r.id = c.ref_id AND r.status = 'pending'
+					AND (r.expires_at IS NULL OR r.expires_at > now())))))
+		OR (kind = 'incident' AND NOT final AND EXISTS (
+			SELECT 1 FROM incident_alert_cycles a WHERE a.id = c.cycle_id AND a.status = 'resolved'))`)
+	return tag.RowsAffected(), err
+}
 
 func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, state string, final bool) {
 	c.Title = plain("[" + inc.Severity + "] " + inc.Title)
@@ -457,13 +483,19 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 	if err != nil || len(requests) == 0 {
 		return err
 	}
+	// A snapshot may predate both the platform's receipt and our reservation.
+	// Never create another card for it, even if a new user binds after restore.
+	restoredAt, err := store.LastRestore(ctx, m.pool)
+	if err != nil {
+		return err
+	}
 	bindings, err := m.validBindings(ctx, "")
 	if err != nil {
 		return err
 	}
 	var lastErr error
 	for _, req := range requests {
-		if actions.ConsoleOnly(req) {
+		if actions.ConsoleOnly(req) || (restoredAt != nil && !req.CreatedAt.After(*restoredAt)) {
 			continue
 		}
 		for _, b := range bindings {

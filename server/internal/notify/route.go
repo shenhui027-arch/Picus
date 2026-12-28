@@ -13,6 +13,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/store"
 )
 
 const firingEvents = "('created', 'reopened', 'updated')"
@@ -169,6 +170,10 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('notify.policy_tick', 0))`).Scan(&locked); err != nil || !locked {
+			return err
+		}
+		restoredAt, err := store.LastRestore(ctx, tx)
+		if err != nil {
 			return err
 		}
 		intervals := alertpolicy.ActiveIntervals()
@@ -351,6 +356,11 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 			var snapshot []byte
 			for _, ch := range targets {
 				last, ok := lastSent[ch.ID]
+				// Never catch up on the snapshot's overdue reminders. A still-firing
+				// cycle can remind again after a full interval from the restore.
+				if restoredAt != nil && last.Before(*restoredAt) {
+					last = *restoredAt
+				}
 				if !ok || ch.Kind == kindIMBot || ch.Hit.RepeatInterval <= 0 || now.Sub(last) < ch.Hit.RepeatInterval {
 					continue
 				}

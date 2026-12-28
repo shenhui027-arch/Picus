@@ -348,6 +348,36 @@ func TestLocalAlertIsRoutedBackOnce(t *testing.T) {
 	}
 }
 
+func TestQuarantineRestored(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	ended := e.open("restore:ended")
+	e.resolve(ended.ID)
+	active := e.open("restore:active")
+	for _, want := range []int64{1, 0} {
+		var n int64
+		if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+			var err error
+			n, err = QuarantineRestored(ctx, tx)
+			return err
+		}); err != nil || n != want {
+			t.Fatalf("retired %d local alerts, want %d, err %v", n, want, err)
+		}
+	}
+	e.round()
+	if alerts := e.am.held(); len(alerts) != 1 || alerts[0].Labels[incidents.LabelPicusKey] != "restore:active" {
+		t.Fatalf("posted after restore: %+v", alerts)
+	}
+	e.wantCounts(0, 0)
+	e.deliver(e.am, "firing")
+	e.src.url = ""
+	e.round()
+	e.wantCounts(1, 1)
+	if e.route(ended.ID).State != incidents.RouteDropped || e.route(active.ID).State != incidents.RouteRouted {
+		t.Fatal("unexpected restored routes")
+	}
+}
+
 // An incident that started by a host clock running ahead of ours can end, by ours, before it started.
 // Its end is still posted (no earlier than its start) and the alert is done, not posted again forever.
 func TestEndBeforeStartIsStillPosted(t *testing.T) {

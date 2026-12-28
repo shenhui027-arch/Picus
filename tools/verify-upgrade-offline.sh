@@ -124,6 +124,20 @@ resolve() {
 }
 set_tag() { printf '%s\n' "$2" > "$(tag_file "$1")"; grep -Fxq "$2" "$VERIFY_IMAGES/ids" || printf '%s\n' "$2" >> "$VERIFY_IMAGES/ids"; }
 env_value() { sed -n "s/^$1=//p" "$compose_env" | tail -n 1 | tr -d "'\""; }
+database_host() {
+  host=$(sed -n 's/^  host: //p' "$1")
+  printf '%s\n' "${host:-postgres}"
+}
+picus_volume() {
+  case $* in
+    'sha256sum /etc/picus/application.yaml') sha256sum < "$VERIFY_IMAGES/applied.yaml" ;;
+    'picus config get database.host') database_host "$VERIFY_IMAGES/applied.yaml" ;;
+    'tar -C /data -cf - .')
+      tar -C "$VERIFY_DATA_ROOT/picus" -cf - .
+      [ -z "${VERIFY_EDIT_CONFIG:-}" ] || cp "$VERIFY_EDIT_CONFIG" "${compose_env%/*}/application.yaml" ;;
+    *) fail "未模拟的卷读取：$*" ;;
+  esac
+}
 
 case $1 in
   compose)
@@ -142,17 +156,26 @@ case $1 in
       'config --images')
         printf '%s\n' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" "${VERIFY_REGISTRY}alpine:3.21" ;;
       'ps --status')
-        printf '%s\n' picus postgres prometheus alertmanager loki tempo otel-collector grafana ;;
+        [ -z "${VERIFY_PS_ERROR:-}" ] || exit 1
+        if [ -z "${VERIFY_STOPPED:-}" ] && [ -f "$VERIFY_IMAGES/container" ]; then printf '%s\n' picus; fi
+        printf '%s\n' postgres prometheus alertmanager loki tempo otel-collector grafana ;;
       'ps -aq') [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
       'ps -q') printf '%s\n' postgres-id ;;
       'exec -T')
         case "$3 $4 ${5:-} ${6:-}" in
           'postgres sh -c pg_dump '*)
             printf '%s\n' pg_dump >> "$VERIFY_EVENTS"
-            printf '%s\n' 'fake pg_dump' ;;
+            if [ -n "${VERIFY_BAD_DUMP:-}" ]; then printf '%s\n' 'valid TOC, truncated data'; else printf '%s\n' 'fake pg_dump'; fi ;;
+          'postgres sh -c pg_restore --exit-on-error --file=/dev/null')
+            printf '%s\n' 'decode dump' >> "$VERIFY_EVENTS"
+            [ "$(cat)" = 'fake pg_dump' ] || exit 1 ;;
           'postgres sh -c pg_restore -l')
-            cat > /dev/null
-            [ -z "${VERIFY_BAD_DUMP:-}" ] || exit 1
+            [ "$(cat)" != corrupt ] || exit 1
+            if [ -n "${VERIFY_TRUNCATE_FRESH:-}" ]; then
+              set -- "$VERIFY_TRUNCATE_FRESH"/picus-backup-*/db.dump
+              [ "$#" = 2 ] || fail '没有找到本次备份和上次备份'
+              printf 'cut' > "$2"
+            fi
             printf '%s\n' 'pg_restore -l' >> "$VERIFY_EVENTS" ;;
           'postgres sh -c pg_restore '*)
             cat > /dev/null
@@ -226,7 +249,10 @@ case $1 in
                 printf '%s\n' 'goose_db_version 1' ;;
               *) fail '未模拟的 psql 查询' ;;
             esac ;;
-          'picus tar -C /data') tar -C "$VERIFY_DATA_ROOT/picus" -cf - . ;;
+          'picus tar '* | 'picus sha256sum '* | 'picus picus config get')
+            [ -z "${VERIFY_STOPPED:-}" ] && [ -f "$VERIFY_IMAGES/container" ] || fail '平台已停机'
+            shift 3
+            picus_volume "$@" ;;
           'picus wget -q -O') : > "$VERIFY_IMAGES/healthy" ;;
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
@@ -235,6 +261,12 @@ case $1 in
         printf '%s\n' 'stop picus' >> "$VERIFY_EVENTS" ;;
       'run --rm')
         case "$*" in
+          'run --rm --no-deps -T --entrypoint sha256sum picus '* | \
+          'run --rm --no-deps -T --entrypoint picus picus '* | \
+          'run --rm --no-deps -T --entrypoint tar picus '*)
+            entrypoint=$6
+            shift 7
+            picus_volume "$entrypoint" "$@" ;;
           *'--entrypoint sh picus -c '*)
             while [ "$1" != -c ]; do shift; done
             sh -c "$2" sh "$VERIFY_DATA_ROOT/picus" "$5" || exit 1
@@ -256,6 +288,7 @@ case $1 in
         if [ "$2" = -d ] && [ -z "${VERIFY_KEEP_CONTAINER:-}" ]; then
           ref="$(env_value IMAGE_REGISTRY)picus/picus:$(env_value IMAGE_TAG)"
           resolve "$ref" > "$VERIFY_IMAGES/container" || fail "compose 要启动的镜像 $ref 不存在"
+          cp "${compose_env%/*}/application.yaml" "$VERIFY_IMAGES/applied.yaml"
         fi ;;
       *) fail "未模拟的 compose 调用：$*" ;;
     esac ;;
@@ -282,12 +315,17 @@ case $1 in
       'config get catalog.dir') printf '%s\n' /etc/picus/catalog.d ;;
       'config get database.host')
         [ -f "$source_config" ] || fail '没有挂载 application.yaml'
-        host=$(sed -n 's/^  host: //p' "$source_config")
-        printf '%s\n' "${host:-postgres}" ;;
+        database_host "$source_config" ;;
       '--reconcile-restore')
         [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] || fail '回退前没有使用新版二进制处理恢复标记'
         [ -f "$VERIFY_IMAGES/restore-marker" ] && [ -f "$VERIFY_IMAGES/retained" ] || fail '回退核对早于数据库切换'
         printf '%s\n' 'reconcile restore' >> "$VERIFY_EVENTS" ;;
+      --confirm-restore=*)
+        [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] &&
+          [ "$source_config" = "${VERIFY_IMAGES%/*}/install/previous/application.yaml" ] ||
+          fail '外置库确认没有使用当前镜像和升级前的配置'
+        printf '%s\n' 'confirm external restore' >> "$VERIFY_EVENTS"
+        [ "$1" = "--confirm-restore=$(cat "$VERIFY_IMAGES/external-id")" ] || exit 1 ;;
       'catalog check') ;;
       *) fail "未模拟的平台命令：$*" ;;
     esac ;;
@@ -324,6 +362,11 @@ case $1 in
     esac ;;
   ps) ;;
   volume)
+    if [ "$2 $3" = 'ls -q' ]; then
+      [ -z "${VERIFY_VOLUME_ERROR:-}" ] || exit 1
+      [ ! -f "$VERIFY_IMAGES/applied.yaml" ] || printf '%s\n' picus-upgrade-offline_picus-config
+      exit 0
+    fi
     [ "$2" = inspect ] || fail "未模拟的卷调用：$*"
     printf '%s\n' "${VERIFY_VOLUMES:-}" | grep -Fxq "$3" ;;
   *) fail "未模拟的 Docker 调用：$*" ;;
@@ -400,6 +443,7 @@ deploy:
   observability:
     bundled: true
 EOF
+  cp "$install/application.yaml" "$VERIFY_IMAGES/applied.yaml"
 }
 
 assert_events() {
@@ -467,7 +511,7 @@ if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
   sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
 fi
-upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'pg_restore -l' 'up --no-start' labels 'up -d')
+upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'decode dump' 'up --no-start' labels 'up -d')
 assert_events "$upgrade_events"
 sed -e 's/retention_period: 168h/retention_period: 720h/' -e 's/retention_enabled: true/retention_enabled: false/' \
   "$pkg/config/loki.yaml" > "$scenario/loki-expected.yaml"
@@ -641,8 +685,11 @@ cp "$install/application.yaml" "$scenario/current.yaml"
 sed '/^database:/a\  host: external.invalid' "$scenario/current.yaml" > "$install/application.yaml"
 rollback_check 0
 grep -Fq 'application.yaml' "$output" || fail '预检未提醒现场配置变化'
+reject_damaged_backup '未应用的数据库配置'
+cp "$install/application.yaml" "$VERIFY_IMAGES/applied.yaml"
 reject_damaged_backup '数据库类型不一致'
 cp "$scenario/current.yaml" "$install/application.yaml"
+cp "$scenario/current.yaml" "$VERIFY_IMAGES/applied.yaml"
 printf '%s\n' '通过：回退前检查摘要、文件集合和内外置库兼容性，拒绝后可修复并重试'
 mkdir -p "$VERIFY_DATA_ROOT/picus/skills/added"
 printf '%s\n' 'new skill content' > "$VERIFY_DATA_ROOT/picus/skills/existing/SKILL.md"
@@ -670,25 +717,178 @@ grep -Fxq 'reconcile restore' "$VERIFY_EVENTS" || fail '回退没有在启动旧
 [ ! -e "$VERIFY_IMAGES/retained" ] || fail '回退成功后没有清理原库'
 printf '%s\n' '通过：回退把标签指回升级前的镜像 ID 并核对运行的容器'
 
+setup_install backup-target "$old_version"
+cp "$install/application.yaml" "$scenario/internal.yaml"
+sed '/^database:/a\  host: external.invalid' "$scenario/internal.yaml" > "$scenario/external.yaml"
+old_dump=$install/backups/picus-backup-20000101-000000
+old_external=$install/backups/picus-backup-20000102-000000
+protected=$install/backups/picus-backup-20000103-000000
+broken=$install/backups/picus-backup-20000104-000000
+mkdir -p "$old_dump" "$install/previous"
+cp "$install/application.yaml" "$install/VERSION" "$old_dump/"
+printf '%s\n' 'fake pg_dump' > "$old_dump/db.dump"
+tar -C "$VERIFY_DATA_ROOT/picus" -cf "$old_dump/picus-data.tar" .
+cp -R "$old_dump" "$protected"
+printf '%s\n' "$protected" > "$install/previous/BACKUP"
+cp "$protected/application.yaml" "$install/previous/application.yaml"
+cp -R "$old_dump" "$broken"
+printf 'corrupt' > "$broken/db.dump"
+mkdir "$old_external"
+cp "$old_dump/VERSION" "$old_dump/picus-data.tar" "$old_external/"
+cp "$scenario/external.yaml" "$old_external/application.yaml"
+: > "$old_external/EXTERNAL_DATABASE"
+for direction in internal-external external-internal unknown-status missing; do
+  VERIFY_PS_ERROR=""
+  case $direction in
+    internal-external) cp "$scenario/external.yaml" "$install/application.yaml" ;;
+    external-internal)
+      cp "$scenario/external.yaml" "$VERIFY_IMAGES/applied.yaml"
+      cp "$scenario/internal.yaml" "$install/application.yaml" ;;
+    unknown-status)
+      cp "$scenario/internal.yaml" "$VERIFY_IMAGES/applied.yaml"
+      VERIFY_PS_ERROR=1 ;;
+    missing) rm "$VERIFY_IMAGES/applied.yaml" ;;
+  esac
+  cp -R "$install" "$scenario/before-$direction"
+  for action in backup upgrade; do
+    case $action in
+      backup) set -- "$install/install.sh" backup --keep 1 ;;
+      upgrade) set -- "$pkg/install.sh" upgrade --dir "$install" --yes ;;
+    esac
+    if VERIFY_PS_ERROR=$VERIFY_PS_ERROR sh "$@" > "$output" 2>&1; then fail "$direction 仍执行了 $action"; fi
+    grep -Fq 'apply' "$output" && ! grep -Eq 'fake-password|external.invalid' "$output" ||
+      fail "$action 未提示如何处理配置差异，或输出了配置值"
+    diff -r "$scenario/before-$direction" "$install" || fail "$direction 拒绝 $action 后修改了现场"
+    assert_events ''
+  done
+done
+printf '%s\n' '通过：内外库双向漂移或生效副本不可读时，备份与升级保留全部原文件'
+cp "$scenario/internal.yaml" "$VERIFY_IMAGES/applied.yaml"
+if VERIFY_BAD_DUMP=1 sh "$install/install.sh" backup --keep 1 > "$output" 2>&1; then
+  fail '普通备份没有拒绝目录可读但数据截断的转储'
+fi
+assert_events "$(printf '%s\n' pg_dump 'decode dump')"
+set -- "$install"/backups/picus-backup-*
+[ "$#" = 5 ] && [ -s "$5/db.dump" ] && [ ! -e "$5/VERSION" ] || fail '损坏转储仍有完成标记或原备份已丢失'
+mv "$5" "$install/backups/picus-backup-20000105-000000"
+mkdir "$scenario/retention"
+cp -R "$old_dump" "$scenario/retention/"
+if VERIFY_TRUNCATE_FRESH="$scenario/retention" sh "$install/install.sh" backup --to "$scenario/retention" --keep 1 > "$output" 2>&1; then
+  fail '轮转检查期间新转储被截断仍报告成功'
+fi
+set -- "$scenario"/retention/picus-backup-*/db.dump
+[ "$#" = 2 ] && cmp -s "$1" "$old_dump/db.dump" && [ "$(cat "$2")" = cut ] ||
+  fail '未触发轮转中的转储截断或最后一份可用转储丢失'
+printf '%s\n' '通过：仅目录可读的新转储不能完成备份，轮转期间新转储遭截断也保留原转储'
+if VERIFY_EDIT_CONFIG="$scenario/external.yaml" sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+  fail '备份过程中配置改变后仍完成升级'
+fi
+cmp -s "$scenario/external.yaml" "$install/application.yaml" && cmp -s "$scenario/internal.yaml" "$install/previous/application.yaml" &&
+  [ "$(cat "$install/previous/BACKUP")" = "$protected" ] && [ -s "$old_dump/db.dump" ] ||
+  fail '未触发备份中途变更或失败后丢失了原备份、配置和回退点'
+cp "$scenario/internal.yaml" "$install/application.yaml"
+VERIFY_STOPPED=1 sh "$install/install.sh" backup --keep 1 > "$output" 2>&1 || fail '平台已停时应从配置卷核对目标并完成备份'
+[ ! -e "$old_dump" ] && [ -f "$old_external/EXTERNAL_DATABASE" ] && [ -s "$protected/db.dump" ] && [ -f "$broken/db.dump" ] ||
+  fail '内置库轮转没有区分有效转储、外置库、回退点或损坏备份'
+set -- "$install"/backups/picus-backup-*/VERSION
+[ "$#" = 4 ] && [ -s "${4%/*}/db.dump" ] && [ ! -e "${4%/*}/EXTERNAL_DATABASE" ] || fail '缺少内置库完整备份或失败目录有完成标记'
+printf '%s\n' '通过：备份中途漂移和转储损坏不覆盖回退点，平台停机时只轮转可读的同类备份'
+
+setup_install restore-config "$VERIFY_VERSION"
+mkdir "$scenario/backup"
+printf '%s\n' 'fake db.dump' > "$scenario/backup/db.dump"
+sed '/^database:/a\  host: external.invalid' "$install/application.yaml" > "$VERIFY_IMAGES/applied.yaml"
+cp -R "$install" "$scenario/before"
+for state in running removed unknown; do
+  volume_error=""
+  case $state in
+    removed) rm "$VERIFY_IMAGES/container" ;;
+    unknown) volume_error=1 ;;
+  esac
+  if VERIFY_VOLUME_ERROR=$volume_error sh "$install/install.sh" restore "$scenario/backup" --yes --no-safety-backup > "$output" 2>&1; then
+    fail "恢复未拒绝外库漂移或配置卷状态不明：$state"
+  fi
+  assert_events ''
+  assert_unchanged
+done
+rm "$VERIFY_IMAGES/applied.yaml"
+sh "$install/install.sh" restore "$scenario/backup" --yes --no-safety-backup --wait-timeout 1 > "$output" 2>&1 ||
+  fail '全损恢复时没有原容器与配置卷，仍应按本地配置恢复内置库'
+grep -Fxq 'switch database' "$VERIFY_EVENTS" || fail '全损恢复未完成数据库切换'
+printf '%s\n' '通过：恢复拒绝外库漂移或配置卷状态不明，确认容器和配置卷全损后仍可恢复'
+
 setup_install upgrade-external-db "$old_version"
+last_dump=$install/backups/picus-backup-20000102-000000
+mkdir -p "$last_dump"
+cp "$install/application.yaml" "$install/VERSION" "$last_dump/"
+printf '%s\n' 'fake pg_dump' > "$last_dump/db.dump"
+tar -C "$VERIFY_DATA_ROOT/picus" -cf "$last_dump/picus-data.tar" .
 awk '{ print } /^database:$/ { print "  host: db.example.invalid" }' "$install/application.yaml" > "$scenario/external.yaml"
 cp "$scenario/external.yaml" "$install/application.yaml"
+cp "$scenario/external.yaml" "$VERIFY_IMAGES/applied.yaml"
 old_backup=$install/backups/picus-backup-20000101-000000
 mkdir -p "$old_backup"
-for file in EXTERNAL_DATABASE picus-data.tar application.yaml; do : > "$old_backup/$file"; done
+cp "$install/application.yaml" "$old_backup/"
+tar -C "$VERIFY_DATA_ROOT/picus" -cf "$old_backup/picus-data.tar" .
+: > "$old_backup/EXTERNAL_DATABASE"
 printf '%s\n' "$old_version" > "$old_backup/VERSION"
 sh "$install/install.sh" backup --keep 1 > "$output" 2>&1 || fail '外置 PostgreSQL 平台备份失败'
 grep -Fq '另行备份数据库' "$output" || fail '外置库备份缺少说明'
 [ ! -e "$old_backup" ] || fail '轮转没有计入完整的外置库平台备份'
-set -- "$install"/backups/picus-backup-*
-[ "$#" -eq 1 ] && [ -s "$1/picus-data.tar" ] && [ -d "$1/catalog.d" ] && [ ! -e "$1/db.dump" ] ||
+[ -s "$last_dump/db.dump" ] || fail '外置库平台备份挤掉了最后一份内置库转储'
+set -- "$install"/backups/picus-backup-*/EXTERNAL_DATABASE
+[ "$#" -eq 1 ] && [ -s "${1%/*}/picus-data.tar" ] && [ -d "${1%/*}/catalog.d" ] && [ ! -e "${1%/*}/db.dump" ] ||
   fail '外置库备份应包含平台数据卷和 catalog.d，且没有 db.dump'
 assert_events ''
 printf '%s\n' '通过：外置 PostgreSQL 的独立备份保存平台数据并参与轮转'
 
+upgrades=$install/backups/upgrade
+mkdir "$upgrades"
+for day in 01 02 03 04 05 06 07; do
+  older=$upgrades/picus-backup-200002$day-000000
+  case $day in
+    06) cp -R "$last_dump" "$older" ;;
+    07) mkdir "$older" ;;
+    *) cp -R "${1%/*}" "$older" ;;
+  esac
+  printf '%s\n' 99999999 > "$older/UPGRADE"
+done
+mkdir "$install/previous" "$scenario/inject"
+printf '%s\n' "$upgrades/picus-backup-20000205-000000" > "$install/previous/BACKUP"
+cp -R "$upgrades" "$scenario/upgrades-before"
+cp -R "$install/previous" "$scenario/previous-before"
+# Truncate the already checked external backup only when scanning an older one.
+cat > "$scenario/inject/tar" <<'TAR'
+#!/bin/sh
+set -eu
+if [ "$1" = -tf ] && [ "$2" = "$VERIFY_UPGRADES/picus-backup-20000201-000000/picus-data.tar" ]; then
+  (
+    set -- "$VERIFY_UPGRADES"/picus-backup-*/picus-data.tar
+    [ "$#" = 7 ] || exit 1
+    printf cut > "$7"
+  )
+fi
+exec "$VERIFY_REAL_TAR" "$@"
+TAR
+chmod 755 "$scenario/inject/tar"
+real_tar=$(command -v tar)
+if PATH="$scenario/inject:$PATH" VERIFY_REAL_TAR=$real_tar VERIFY_UPGRADES=$upgrades \
+  sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+  fail '轮转期间新数据卷归档被截断仍完成外置库升级'
+fi
+set -- "$upgrades"/picus-backup-*/picus-data.tar
+[ "$#" = 7 ] && [ -s "$7" ] && [ "$(cat "$7")" = cut ] || fail '未触发数据卷归档的非空截断'
+mv "${7%/*}" "$scenario/rejected-backup"
+diff -r "$scenario/upgrades-before" "$upgrades" && diff -r "$scenario/previous-before" "$install/previous" &&
+  [ "$(cat "$install/VERSION")" = "$old_version" ] || fail '归档截断后旧备份、回退点或安装版本发生变化'
+printf '%s\n' '通过：外置库升级轮转期间数据卷归档被截断但非空，仍保留旧备份和回退点'
+: > "$VERIFY_EVENTS"
 if ! VERIFY_LINEAGE=foreign sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '外置 PostgreSQL 升级失败'
 fi
+[ ! -e "$upgrades/picus-backup-20000201-000000" ] && [ -f "$upgrades/picus-backup-20000202-000000/EXTERNAL_DATABASE" ] &&
+  [ -s "$upgrades/picus-backup-20000206-000000/db.dump" ] && [ -f "$upgrades/picus-backup-20000207-000000/UPGRADE" ] ||
+  fail '升级轮转没有按同类保留 5 份，或误删了内置库转储和中断目录'
 grep -Fq '数据库为外置，升级前请自行备份；本次升级无法自动回退数据库' "$output" || fail '外置库升级缺少备份提醒'
 grep -Fq '它会还原平台数据卷和旧版本文件' "$output" || fail '外置库升级缺少数据卷回退说明'
 ! grep -Eq 'lineage|pg_dump' "$VERIFY_EVENTS" || fail '外置库升级操作了内置库'
@@ -697,9 +897,29 @@ external_backup=$(cat "$install/previous/BACKUP")
 : > "$VERIFY_EVENTS"
 rollback_check 0
 grep -Fq '外置' "$output" && grep -Fq '自行' "$output" || fail '外置库未提示单独恢复'
-if ! sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
+cp -R "$install" "$scenario/before"
+restore_id=00000000-0000-4000-8000-000000000001
+if PICUS_RESTORE_ID='' sh "$install/install.sh" rollback --yes > "$output" 2>&1; then fail '外库无恢复编号仍回退'; fi
+grep -Fq -- '--prepare-restore=' "$output" && grep -Fq 'PICUS_RESTORE_ID' "$output" ||
+  fail '外库未提示先建立恢复标记并传入恢复编号'
+assert_events ''
+assert_unchanged
+if PICUS_RESTORE_ID=$restore_id sh "$install/install.sh" rollback --yes > "$output" 2>&1; then fail '外库平台尚在运行时仍回退'; fi
+assert_events ''
+assert_unchanged
+rm "$VERIFY_IMAGES/container"
+printf '%s\n' "$restore_id" > "$VERIFY_IMAGES/external-id"
+if PICUS_RESTORE_ID=00000000-0000-4000-8000-000000000002 sh "$install/install.sh" rollback --yes > "$output" 2>&1; then
+  fail '外库恢复编号错误仍回退'
+fi
+assert_events 'confirm external restore'
+assert_unchanged
+printf '%s\n' '通过：外库未停机、无编号或编号错误时不还原文件、不启动旧版本'
+: > "$VERIFY_EVENTS"
+if ! PICUS_RESTORE_ID=$restore_id sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '外置 PostgreSQL 平台回退失败'
 fi
+[ "$(head -n 1 "$VERIFY_EVENTS")" = 'confirm external restore' ] || fail '外库未在替换数据、启动旧版本之前确认恢复编号'
 grep -Fq 'rollback 不会恢复数据库' "$output" || fail '外置库回退缺少数据库说明'
 grep -Fq '还原平台数据卷' "$output" || fail '外置库回退缺少数据卷说明'
 ! grep -Eq 'pg_restore|pg_dump|switch database' "$VERIFY_EVENTS" || fail '外置库回退操作了内置库'
@@ -755,10 +975,27 @@ printf 'existing' > "$install/previous/sentinel"
 if VERIFY_BAD_DUMP=1 VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
   fail 'pg_restore 无法读取升级备份时仍完成升级'
 fi
-grep -Fxq pg_dump "$VERIFY_EVENTS" || fail '未模拟升级备份'
+grep -Fxq 'decode dump' "$VERIFY_EVENTS" || fail '未完整解码升级转储'
 [ "$(cat "$install/previous/sentinel")" = existing ] && [ "$(cat "$install/VERSION")" = "$old_version" ] ||
   fail '备份验证失败破坏了上次回退点'
 printf '%s\n' '通过：备份不可解析时保留当前版本和已有回退点'
+
+setup_install upgrade-rotation "$old_version"
+old_point=$install/backups/upgrade/picus-backup-20000101-000000
+mkdir -p "$old_point" "$install/previous"
+cp "$install/application.yaml" "$install/VERSION" "$old_point/"
+printf '%s\n' 'fake pg_dump' > "$old_point/db.dump"
+printf '%s\n' 99999999 > "$old_point/UPGRADE"
+tar -C "$VERIFY_DATA_ROOT/picus" -cf "$old_point/picus-data.tar" .
+printf '%s\n' "$old_point" > "$install/previous/BACKUP"
+if VERIFY_TRUNCATE_FRESH="$install/backups/upgrade" sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+  fail '核对旧升级备份时新转储被截断仍完成升级'
+fi
+set -- "$install"/backups/upgrade/picus-backup-*/db.dump
+[ "$#" = 2 ] && [ "$(cat "$1")" = 'fake pg_dump' ] && [ "$(cat "$2")" = cut ] &&
+  [ "$(cat "$install/previous/BACKUP")" = "$old_point" ] && [ "$(cat "$install/VERSION")" = "$old_version" ] ||
+  fail '未触发升级轮转截断或损坏了上次回退点'
+printf '%s\n' '通过：轮转期间升级转储被截断时，旧回退点和备份仍然有效'
 
 reject_upgrade() {  # reject_upgrade <scenario name> <installed version> <description>
   setup_install "$1" "$2"

@@ -280,6 +280,17 @@ type Module struct {
 	now       func() time.Time // tests move time
 }
 
+// QuarantineRestored retires only ends already recorded in the snapshot.
+// A pending end would otherwise be posted as firing or raised by the direct
+// fallback. Mark the held route dropped too so a late webhook cannot release it.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
+	tag, err := tx.Exec(ctx, `UPDATE local_alerts SET done = true,
+		route_state = CASE WHEN route_state IN ('pending', 'suppressed', 'muted') THEN 'dropped' ELSE route_state END,
+		state_at = CASE WHEN route_state IN ('pending', 'suppressed', 'muted') THEN now() ELSE state_at END
+		WHERE ends_at IS NOT NULL AND (NOT done OR route_state IN ('pending', 'suppressed', 'muted'))`)
+	return tag.RowsAffected(), err
+}
+
 func New(pool *pgxpool.Pool, am Alertmanager, incs Incidents, cfg config.Alerting, publicURL string, log *slog.Logger) *Module {
 	return &Module{pool: pool, am: am, incidents: incs, cfg: cfg, publicURL: publicURL, log: log,
 		kick: make(chan struct{}, 1), now: time.Now}

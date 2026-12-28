@@ -1,15 +1,71 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
+	"os"
 	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
 
 	"picus/internal/managed"
 	"picus/internal/store"
 	"picus/internal/testdb"
 )
+
+// Rollback must work before migration. Exercise each distinct schema era,
+// including the oldest supported target, using the actual migration chain.
+func TestRestoreWithoutMigratingTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version int64
+	}{
+		{"v0.1.1", 20261125160000},
+		{"v0.1.5", 20261224220000},
+		{"v0.1.6", 20261226100000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := testdb.Empty(t, "rollback")
+			db, err := sql.Open("pgx", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../internal/store/migrations"), goose.WithAllowOutofOrder(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := provider.UpTo(ctx, tc.version); err != nil {
+				t.Fatal(err)
+			}
+			pool, err := pgxpool.New(ctx, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			id, err := prepareRestoredDB(ctx, pool, pool.Config().ConnConfig.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if started, err := store.Open(ctx, dsn); !errors.Is(err, store.ErrRestoreHeld) {
+				if started != nil {
+					started.Close()
+				}
+				t.Fatalf("startup did not stop before migration: %v", err)
+			}
+			if err := reconcileRestoredDB(ctx, pool, "UTC", id); err != nil {
+				t.Fatal(err)
+			}
+			if have, err := provider.GetDBVersion(ctx); err != nil || have != tc.version {
+				t.Fatalf("offline recovery changed schema version to %d: %v", have, err)
+			}
+		})
+	}
+}
 
 func TestReconcileRestoredDB(t *testing.T) {
 	ctx := t.Context()
@@ -81,7 +137,7 @@ func TestReconcileRestoredDB(t *testing.T) {
 		       ('silence','not reviewed','{}','pending','mcp','alice',NULL),
 		       ('silence','completed','{}','applied','mcp','alice',gen_random_uuid())`)
 	proposalStates := `SELECT array_agg(status ORDER BY id) FROM config_proposals`
-	if err := reconcileRestoredDB(ctx, pool); err != nil {
+	if err := reconcileRestoredDB(ctx, pool, "UTC", ""); err != nil {
 		t.Fatal(err)
 	}
 	check(actionStates, "approved", "running", "succeeded", "pending", "running", "approved")
@@ -89,8 +145,19 @@ func TestReconcileRestoredDB(t *testing.T) {
 	check(proposalStates, "approved", "pending", "applied")
 
 	exec(`INSERT INTO jobs (kind, args, max_attempts, run_at) VALUES ('database_restore_pending', '{}', 1, 'infinity')`)
+	// Compensating this snapshot would enqueue a new automatic write even after
+	// deleting every queued delivery. Prove the hold survives until it is safe.
+	exec(`UPDATE managed_targets SET auto_approve=true;
+		INSERT INTO alertmanager_residual (sealed, report, created_by, status)
+		VALUES ('', '{}', 'alice', 'applying')`)
+	if err := reconcileRestoredDB(ctx, pool, "UTC", ""); err == nil {
+		t.Fatal("unsafe import compensation was allowed")
+	}
+	check(`SELECT ARRAY[count(*)::text] FROM jobs WHERE kind='database_restore_pending'`, "1")
+	check(actionStates, "approved", "running", "succeeded", "pending", "running", "approved")
+	exec(`UPDATE managed_targets SET auto_approve=false`)
 	for range 2 { // The second start must not write a second audit event.
-		if err := reconcileRestoredDB(ctx, pool); err != nil {
+		if err := reconcileRestoredDB(ctx, pool, "UTC", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,7 +173,7 @@ func TestReconcileRestoredDB(t *testing.T) {
 	check(`SELECT array_agg(result_code ORDER BY sha256) FROM managed_deliveries`, "unchanged", "interrupted", "", "interrupted")
 	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE sealed IS NOT NULL`, "pending")
 	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE finished_at IS NULL`, "pending")
-	check(`SELECT array_agg(kind ORDER BY id) FROM jobs WHERE kind IN ('managed_execute', 'managed_reconcile')`, "managed_reconcile")
+	check(`SELECT ARRAY[count(*)::text] FROM jobs WHERE kind IN ('managed_execute', 'managed_reconcile')`, "0")
 	check(`SELECT ARRAY[(SELECT count(*)::text FROM jobs WHERE kind = 'database_restore_pending'),
 		(SELECT count(*)::text FROM audit_log WHERE action = 'database.restore_reconciled')]`, "0", "1")
 	check(`SELECT ARRAY[detail->>'managed_deliveries'] FROM audit_log WHERE action = 'database.restore_reconciled'`, "2")
