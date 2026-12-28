@@ -8,7 +8,7 @@ import { AppShell } from './app/AppShell';
 import { ErrorBoundary, lazyRetry } from './app/ErrorBoundary';
 import { canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
-import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
+import { followPasswordChangeRequired, followSessionChanges, followSessionExpired, usePasswordPromptSkipped, useMe, useSessionChanged } from './lib/session';
 import { pages, PagePreload, warmInitialPage } from './app/pages';
 import { EmptyState } from './ui/Surface';
 import { Button } from './ui/Button';
@@ -46,6 +46,7 @@ const queryClient = new QueryClient({
 });
 followPasswordChangeRequired(queryClient);
 followSessionExpired(queryClient);
+followSessionChanges(queryClient);
 
 function canVisit(path: string, role: string): boolean {
   return canVisitPath(path, role);
@@ -67,8 +68,16 @@ function App() {
   // Mount the session queries while the default translations are still in flight.
   const { t, ready } = useTranslation(undefined, { useSuspense: false });
   const me = useMe();
+  const sessionChanged = useSessionChanged();
   const [promptSkipped, skipPrompt] = usePasswordPromptSkipped();
   if (!ready) return <div role="status" className="h-full" />;
+  if (sessionChanged) {
+    return (
+      <div className="grid h-full place-items-center">
+        <EmptyState title={t('errors:auth.session_changed')} action={<Button size="sm" variant="primary" onClick={() => window.location.replace('/')}>{t('overview.refresh')}</Button>} />
+      </div>
+    );
+  }
   if (me.isPending) return <p role="status" className="grid h-full place-items-center text-[13px] text-muted">{t('loading')}</p>;
   if (me.isError && me.data === undefined) {
     return (
@@ -82,7 +91,7 @@ function App() {
   if (user.must_change_password) return <PasswordPrompt required />;
   if (user.initial_password && !promptSkipped) return <PasswordPrompt onSkip={skipPrompt} />;
   return (
-    <Routes>
+    <Routes key={user.session_generation}>
       <Route element={<AppShell user={user} />}>
         {Object.entries(pages)
           .filter(([path]) => canVisit(path, user.role))

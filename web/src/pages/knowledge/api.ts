@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { api, ApiError, apiError } from '../../lib/api';
+import { api, apiError, sessionFetch } from '../../lib/api';
 import type { InputLimitSource } from '../llm/api';
 
 export type DocType = 'sop' | 'runbook' | 'case' | 'manual';
@@ -38,12 +38,7 @@ export interface KnowledgeImportJob {
 }
 
 async function packFetch(path: string, init: RequestInit): Promise<Response> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1/knowledge/${path}`, { ...init, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
+  const response = await sessionFetch(`/api/v1/knowledge/${path}`, { ...init, credentials: 'same-origin' });
   if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
   return response;
 }
@@ -389,12 +384,7 @@ async function uploadDocuments(input: { files: File[]; type: DocType | ''; owner
   }
   if (input.type) form.append('type', input.type);
   if (input.owner.trim()) form.append('owner', input.owner.trim());
-  let response: Response;
-  try {
-    response = await fetch('/api/v1/knowledge/documents', { method: 'POST', body: form, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
+  const response = await sessionFetch('/api/v1/knowledge/documents', { method: 'POST', body: form, credentials: 'same-origin' });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw apiError(response.status, payload);
   return payload as ImportResponse;

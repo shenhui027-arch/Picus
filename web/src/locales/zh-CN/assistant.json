@@ -44,9 +44,11 @@
     "earlier": "加载更早的消息",
     "earlierLoading": "正在加载…",
     "earlierFailed": "加载失败：{{error}}",
-    "interrupted": "连接中断，显示的是已保存的内容",
     "sendFailed": "发送失败，请重试",
     "stopFailed": "停止失败，请重试",
+    "recovering": "正在核对回复状态…",
+    "recoveryPending": "暂时无法确认回复状态",
+    "refreshReply": "刷新状态",
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，结论需人工确认。"
   },

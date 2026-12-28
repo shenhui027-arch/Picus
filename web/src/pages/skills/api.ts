@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, apiError, download } from '../../lib/api';
+import { api, ApiError, apiError, download, sessionFetch } from '../../lib/api';
 
 export interface Finding {
   rule: string;
@@ -112,10 +112,9 @@ const listKey = ['skills'] as const;
 const skillKey = (name: string) => ['skills', 'one', name] as const;
 
 async function skillRequest<T>(path: string, init: RequestInit): Promise<T> {
-  let response: Response;
+  const response = await sessionFetch(`/api/v1${path}`, { ...init, credentials: 'same-origin' });
   let text: string;
   try {
-    response = await fetch(`/api/v1${path}`, { ...init, credentials: 'same-origin' });
     text = await response.text();
   } catch {
     throw new ApiError(0, '', 'network.unreachable');

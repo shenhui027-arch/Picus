@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, ApiError, onPasswordChangeRequired, onSessionExpired } from './api';
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { api, ApiError, installSessionGuard, onPasswordChangeRequired, onSessionExpired } from './api';
 import { assistantDock } from './assistantDock';
 
 export interface User {
@@ -7,6 +7,8 @@ export interface User {
   username: string;
   display_name: string;
   role: 'admin' | 'operator' | 'viewer';
+  /** Opaque write precondition returned by login and me. It cannot authenticate a request. */
+  session_generation?: string;
   /** True while the account still uses the factory password; a change is suggested, not required. */
   initial_password: boolean;
   /** True while the account has a password an administrator set; the API refuses everything but the change until then. */
@@ -28,6 +30,9 @@ interface SystemInfo {
 }
 
 const meKey = ['me'];
+const sessionStateKey = ['session-state'];
+const changeNotice = 'picus.sessionChanged';
+const tabOwner = 'picus.tabOwner';
 
 const skipKey = ['password-prompt-skipped'];
 const skipStorage = 'picus.skipPasswordPrompt';
@@ -36,18 +41,49 @@ function readSkipStorage(): boolean {
   try { return sessionStorage.getItem(skipStorage) === '1'; } catch { return false; }
 }
 
-function clearSkipStorage() {
-  try { sessionStorage.removeItem(skipStorage); } catch { /* storage off */ }
+function clearTabStorage() {
+  try {
+    sessionStorage.removeItem(skipStorage);
+    sessionStorage.removeItem(tabOwner);
+  } catch { /* storage off */ }
 }
 
 /** Clears cached data and tab state belonging to the previous session while keeping auth/public queries alive. */
 function resetSessionState(client: QueryClient) {
-  clearSkipStorage();
+  clearTabStorage();
   client.setQueryData(skipKey, false);
   assistantDock.reset();
+  client.getMutationCache().clear();
   client.removeQueries({
-    predicate: query => query.queryKey[0] !== meKey[0] && query.queryKey[0] !== skipKey[0] && query.queryKey[0] !== 'system-public',
+    predicate: query => ![meKey[0], skipKey[0], sessionStateKey[0], 'system-public'].includes(String(query.queryKey[0])),
   });
+}
+
+function endSession(client: QueryClient, state: 'ended' | 'changed') {
+  if (client.getQueryData(sessionStateKey) === 'changed') return;
+  client.setQueryData(sessionStateKey, state);
+  client.setQueryData(meKey, null);
+  resetSessionState(client);
+}
+
+/** A changed document stays locked until an explicit reload, including outstanding callbacks. */
+export function useSessionChanged() {
+  return useQuery<'ended' | 'changed' | null>({ queryKey: sessionStateKey, queryFn: () => null, enabled: false, gcTime: Infinity }).data === 'changed';
+}
+
+/** A hard reload can miss the other tab's logout. Do not restore its open assistant conversation. */
+function rememberTabOwner(client: QueryClient, user: User) {
+  const owner = `${user.id}:${user.role}`;
+  try {
+    const previous = sessionStorage.getItem(tabOwner);
+    if (previous && previous !== owner) resetSessionState(client);
+    sessionStorage.setItem(tabOwner, owner);
+  } catch { /* storage off */ }
+}
+
+function announceSessionChange() {
+  // Only a wake-up signal. Neither identity nor a credential is stored or trusted here.
+  try { localStorage.setItem(changeNotice, String(Math.random())); } catch { /* focus and server checks still apply */ }
 }
 
 /** Whether the user dismissed the change-password prompt. Kept for the browser tab, so a reload does not ask again; sign-out forgets it. */
@@ -61,30 +97,91 @@ export function usePasswordPromptSkipped() {
   return [skipped, skip] as const;
 }
 
+const meQuery = queryOptions({
+  queryKey: meKey,
+  queryFn: async ({ client, signal }) => {
+    try {
+      const user = await api<User>('/auth/me', { signal });
+      signal.throwIfAborted();
+      const previous = client.getQueryData<User | null>(meKey);
+      if (previous === null || (previous && (previous.id !== user.id || previous.role !== user.role || previous.session_generation !== user.session_generation))) {
+        endSession(client, 'changed');
+        return null;
+      }
+      if (previous === undefined) rememberTabOwner(client, user);
+      return user;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        if (client.getQueryData(meKey)) endSession(client, 'ended');
+        else if (client.getQueryData(meKey) === undefined) {
+          clearTabStorage();
+          assistantDock.reset();
+        }
+        return null;
+      }
+      throw error;
+    }
+  },
+  staleTime: 60_000,
+  retry: false,
+});
+
 /** The signed-in user, or null when there is no session. */
 export function useMe() {
-  return useQuery({
-    queryKey: meKey,
-    queryFn: async ({ client, signal }) => {
-      try {
-        const user = await api<User>('/auth/me', { signal });
-        const previous = client.getQueryData<User | null>(meKey);
-        // A different tab can change the session cookie. Never reuse the previous
-        // account's queries, drafts or page selections after an access change.
-        if (!signal.aborted && previous && (previous.id !== user.id || previous.role !== user.role)) resetSessionState(client);
-        return user;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
-          clearSkipStorage();
-          assistantDock.reset();
-          return null;
-        }
-        throw error;
-      }
-    },
-    staleTime: 60_000,
-    retry: false,
+  return useQuery(meQuery);
+}
+
+/** Recheck after a tab switch even while me is fresh. Writes share a pending check and fail closed
+ * if it fails. Active tabs do not make a second round trip for every POST. */
+export function followSessionChanges(client: QueryClient) {
+  let dirty = false;
+  let checking: Promise<void> | undefined;
+  const locked = () => client.getQueryData(sessionStateKey) === 'changed';
+  const verify = () => {
+    if (!dirty || locked()) return;
+    if (!checking) {
+      const request = client.fetchQuery({ ...meQuery, staleTime: 0, networkMode: 'always' }).then(() => {
+        if (checking === request) dirty = false;
+      }).finally(() => { if (checking === request) checking = undefined; });
+      checking = request;
+    }
+    return checking;
+  };
+  const stop = installSessionGuard({
+    current: () => client.getQueryData(sessionStateKey) ? undefined : client.getQueryData<User | null>(meKey)?.session_generation,
+    verify,
+    changed: () => endSession(client, 'changed'),
   });
+  const invalidate = () => {
+    dirty = true;
+    // A response from before the tab was hidden or the cookie changed cannot verify the next write.
+    if (client.getQueryData(meKey) !== undefined) void client.cancelQueries({ queryKey: meKey });
+    checking = undefined;
+  };
+  const focus = () => {
+    dirty = true;
+    void verify()?.catch(() => { /* keep dirty; the next write must try again */ });
+  };
+  const visibility = () => document.visibilityState === 'visible' ? focus() : invalidate();
+  const pageshow = (event: PageTransitionEvent) => { if (event.persisted) focus(); };
+  const storage = (event: StorageEvent) => {
+    if (event.key !== changeNotice || locked()) return;
+    invalidate();
+    focus();
+  };
+  window.addEventListener('storage', storage);
+  window.addEventListener('blur', invalidate);
+  window.addEventListener('focus', focus);
+  window.addEventListener('pageshow', pageshow);
+  document.addEventListener('visibilitychange', visibility);
+  return () => {
+    stop();
+    window.removeEventListener('storage', storage);
+    window.removeEventListener('blur', invalidate);
+    window.removeEventListener('focus', focus);
+    window.removeEventListener('pageshow', pageshow);
+    document.removeEventListener('visibilitychange', visibility);
+  };
 }
 
 export function useLogin() {
@@ -92,7 +189,16 @@ export function useLogin() {
   return useMutation({
     mutationFn: (credentials: { username: string; password: string }) => api<User>('/auth/login', { method: 'POST', body: credentials }),
     onSuccess: user => {
+      void client.cancelQueries({ queryKey: meKey });
+      announceSessionChange();
+      // A prior console may still have async continuations. Never give that document a new owner.
+      if (client.getQueryData(sessionStateKey) || client.getQueryData(meKey)) {
+        if (client.getQueryData(meKey)) endSession(client, 'changed');
+        window.location.replace('/');
+        return;
+      }
       resetSessionState(client);
+      rememberTabOwner(client, user);
       client.setQueryData(meKey, user);
     },
   });
@@ -105,8 +211,9 @@ export function useLogout() {
     // Everything cached belongs to the session that just ended. The "me" query stays, set to
     // signed-out, because the app is watching it to decide between the console and the login page.
     onSuccess: () => {
-      client.setQueryData(meKey, null);
-      resetSessionState(client);
+      void client.cancelQueries({ queryKey: meKey });
+      endSession(client, 'ended');
+      announceSessionChange();
     },
   });
 }
@@ -116,7 +223,11 @@ export function useChangePassword() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (passwords: { current_password: string; new_password: string }) => api<void>('/auth/password', { method: 'POST', body: passwords }),
-    onSuccess: () => client.setQueryData<User | null>(meKey, user => (user ? { ...user, initial_password: false, must_change_password: false } : user)),
+    onSuccess: () => {
+      void client.cancelQueries({ queryKey: meKey });
+      client.setQueryData<User | null>(meKey, user => (user ? { ...user, initial_password: false, must_change_password: false } : user));
+      announceSessionChange();
+    },
   });
 }
 
@@ -132,8 +243,7 @@ export function followPasswordChangeRequired(client: QueryClient) {
 export function followSessionExpired(client: QueryClient) {
   return onSessionExpired(() => {
     if (!client.getQueryData<User | null>(meKey)) return;
-    client.setQueryData(meKey, null);
-    resetSessionState(client);
+    endSession(client, 'ended');
   });
 }
 

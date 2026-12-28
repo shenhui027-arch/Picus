@@ -1,6 +1,6 @@
 import i18n from '../../i18n';
 import { useMutation, useQuery, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
-import { api, ApiError, apiError } from '../../lib/api';
+import { api, ApiError, apiError, sessionFetch } from '../../lib/api';
 import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
 import { conversationAccessLost } from './stream';
@@ -257,17 +257,12 @@ export async function convertConversationReport(
   conversationId: string,
   body: ConvertReportRequest,
 ): Promise<PageReceipt> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1/assistant/conversations/${conversationId}/report`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
+  const response = await sessionFetch(`/api/v1/assistant/conversations/${conversationId}/report`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 
   const parsed: (PageReceipt & { errors?: PageReceiptWarning[] }) | null = await response.json().catch(() => null);
   if (response.ok) {

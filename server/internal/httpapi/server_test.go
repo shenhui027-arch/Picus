@@ -20,6 +20,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/testdb"
 )
 
 func newTestServer(console fstest.MapFS) http.Handler {
@@ -47,6 +48,112 @@ func TestSystemPublicNeedsNoSession(t *testing.T) {
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "测试站点") || strings.Contains(got.Body.String(), "version") {
 		t.Fatalf("status %d body %s", got.Code, got.Body.String())
 	}
+}
+
+func TestConsoleSessionPrecondition(t *testing.T) {
+	user := auth.User{ID: 7, Role: "operator"}
+	const token = "test-session"
+	stamp := sessionGeneration(token, user)
+	for _, tc := range []struct {
+		name, expected string
+		websocket, ok  bool
+	}{
+		{"matching", stamp, false, true},
+		{"legacy", "", false, true},
+		{"another login", sessionGeneration("other", user), false, false},
+		{"another account", sessionGeneration(token, auth.User{ID: 8, Role: user.Role}), false, false},
+		{"another role", sessionGeneration(token, auth.User{ID: 7, Role: "admin"}), false, false},
+		{"socket", stamp, true, true},
+		{"stale socket", sessionGeneration("other", user), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/sample/1", nil)
+			if tc.websocket {
+				r.Method = http.MethodGet
+				r.Header.Set("Upgrade", "websocket")
+				r.URL.RawQuery = "session_generation=" + tc.expected
+			} else if tc.expected != "" {
+				r.Header.Set(sessionGenerationHeader, tc.expected)
+			}
+			w := httptest.NewRecorder()
+			if matchesSession(w, r, token, user) != tc.ok {
+				t.Fatal("unexpected session decision")
+			}
+			if !tc.ok && (w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "auth.session_changed")) {
+				t.Fatalf("mismatch response: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func TestConsoleWritesStayWithOriginalLogin(t *testing.T) {
+	db := testdb.New("httpapi")
+	t.Cleanup(db.Close)
+	pool := db.Pool(t)
+	service := auth.NewService(pool)
+	if err := service.Bootstrap(t.Context(), "test-login"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (username, password_hash, role)
+		SELECT 'other', password_hash, role FROM users WHERE username = 'admin'`); err != nil {
+		t.Fatal(err)
+	}
+	h := New(service, config.Config{}, "test", fstest.MapFS{}, slog.New(slog.NewTextHandler(io.Discard, nil)), pool.Ping, readTokenTestRoutes{})
+	type login struct {
+		cookie *http.Cookie
+		stamp  string
+	}
+	signIn := func(name string) login {
+		t.Helper()
+		w := post(t, h, "/api/v1/auth/login", `{"username":"`+name+`","password":"test-login"}`)
+		if w.Code != http.StatusOK || len(w.Result().Cookies()) != 1 {
+			t.Fatalf("login %s: %d", name, w.Code)
+		}
+		cookie := w.Result().Cookies()[0]
+		var body struct {
+			Generation string `json:"session_generation"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Generation == "" || strings.Contains(w.Body.String(), cookie.Value) {
+			t.Fatal("expected an opaque generation independent of the HttpOnly cookie")
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+		req.AddCookie(cookie)
+		me := httptest.NewRecorder()
+		h.ServeHTTP(me, req)
+		if me.Code != http.StatusOK || !strings.Contains(me.Body.String(), body.Generation) {
+			t.Fatal("login and me disagree")
+		}
+		return login{cookie, body.Generation}
+	}
+	check := func(path string, current login, stamp string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/"+path, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(current.cookie)
+		if stamp != "" {
+			r.Header.Set(sessionGenerationHeader, stamp)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || (want == http.StatusConflict && (!strings.Contains(w.Body.String(), "auth.session_changed") || w.Header().Get("Set-Cookie") != "")) {
+			t.Fatalf("%s: got %d, want %d", path, w.Code, want)
+		}
+	}
+	a, b := signIn("admin"), signIn("other")
+	for i := 0; i < 20; i++ {
+		check("sample/1", b, a.stamp, http.StatusConflict)
+		a, b = b, a
+	}
+	check("auth/logout", b, a.stamp, http.StatusConflict)
+	check("auth/password", b, a.stamp, http.StatusConflict)
+	check("sample/1", b, b.stamp, http.StatusOK)
+	check("sample/1", b, "", http.StatusOK)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'viewer' WHERE username = 'other'`); err != nil {
+		t.Fatal(err)
+	}
+	check("sample/1", b, b.stamp, http.StatusConflict)
+	check("auth/logout", a, a.stamp, http.StatusNoContent)
+	check("sample/1", a, a.stamp, http.StatusUnauthorized)
 }
 
 func TestSystemInfoReportsReleaseBuild(t *testing.T) {

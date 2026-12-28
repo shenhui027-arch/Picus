@@ -10,9 +10,10 @@ import { Badge, Button, ChartSkeleton, EmptyState, FilterSelect, IconButton, Inf
 import { buildOverlaySeries } from './anomalyOverlay';
 import { defaultRangeSeconds, errorMessage, fixedRange, GrafanaLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
-import { hostMatcher, serviceCallsQuery, withSelector } from './links';
-import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
+import { hostMatcher, serviceCallsQuery } from './links';
+import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, type MetricPanel } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
+import { metricPanelQuery, metricSelection, type PanelHost } from './metricSelection';
 import { DialectsView } from './dialects/DialectsView';
 import { QueryTranslateBar } from './QueryTranslateBar';
 
@@ -26,21 +27,13 @@ const refreshOptions = [
 const chartHeight = 150;
 
 /** `onClose` marks the ad-hoc query card (an expression from the URL): its text is used as is, it spans the grid and can be dismissed. */
-function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: MetricPanel; sel: string; range: TimeRange; refreshSeq: number; onClose?: () => void }) {
+function MetricPanelCard({ panel, host, range, refreshSeq, onClose }: { panel: MetricPanel; host?: PanelHost; range: TimeRange; refreshSeq: number; onClose?: () => void }) {
   const { t } = useTranslation('telemetry');
   // Panels are identified by id; the server's title is the fallback for a panel this build has no name for.
   const title = t(`metrics.panels.${panel.id}`, { defaultValue: panel.title });
-  const query = useMemo(() => (onClose ? panel.query : withSelector(panel.query, sel)), [panel.query, sel, onClose]);
-  const result = useQuery({
-    ...rangeQuery(query, range, refreshSeq),
-    // Keep the old curves while a refresh is in flight so the grid does not flash.
-    placeholderData: keepPreviousData,
-  });
-  const series = useMemo(
-    () => (result.data?.items ?? []).map((item: RangeSeries) => ({ name: seriesName(panel.legend, item.labels), points: item.points })),
-    [result.data, panel.legend],
-  );
-  const hasPoints = series.some(s => s.points.some(([, value]) => value !== null));
+  // A different query or window has no selectable curve until its own response arrives.
+  const { query, options } = useMemo(() => metricPanelQuery(panel, host, range, refreshSeq), [panel, host, range, refreshSeq]);
+  const result = useQuery(options);
 
   let body;
   if (result.isError && !result.data) {
@@ -51,14 +44,14 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
     );
   } else if (!result.data) {
     body = <div className="px-4 pb-4 pt-3"><ChartSkeleton height={chartHeight} /></div>;
-  } else if (!hasPoints) {
+  } else if (!result.data.series.some(s => s.points.some(([, value]) => value !== null))) {
     body = (
       <div className="flex min-h-[120px] flex-1 items-center justify-center">
         <EmptyState compact title={t('metrics.noData')} />
       </div>
     );
   } else {
-    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey="metrics-grid" />;
+    body = <TimeSeriesChart key={result.data.selection.source} title={title} {...result.data} height={chartHeight} syncKey="metrics-grid" />;
   }
 
   return (
@@ -103,8 +96,9 @@ function AnomalyOverlayCard({
 }) {
   const { t } = useTranslation('telemetry');
   const displayTitle = title || t('metrics.anomalyCompare');
-  const valueResult = useQuery({ ...rangeQuery(valueQuery, range, refreshSeq), placeholderData: keepPreviousData });
-  const upperResult = useQuery({ ...rangeQuery(upperQuery, range, refreshSeq), placeholderData: keepPreviousData });
+  const valueResult = useQuery(rangeQuery(valueQuery, range, refreshSeq));
+  const upperResult = useQuery(rangeQuery(upperQuery, range, refreshSeq));
+  const reading = valueResult.data ?? upperResult.data;
 
   const series = useMemo(
     () => buildOverlaySeries(valueResult.data?.items ?? [], upperResult.data?.items ?? [], {
@@ -128,7 +122,7 @@ function AnomalyOverlayCard({
         />
       </div>
     );
-  } else if (!valueResult.data && !upperResult.data) {
+  } else if (!reading || valueResult.isPending || upperResult.isPending) {
     body = <div className="px-4 pb-4 pt-3"><ChartSkeleton height={220} /></div>;
   } else if (!hasPoints) {
     body = (
@@ -137,7 +131,8 @@ function AnomalyOverlayCard({
       </div>
     );
   } else {
-    body = <TimeSeriesChart title={displayTitle} series={series} unit={unit} range={range} height={220} syncKey="metrics-grid" />;
+    const chart = metricSelection('anomaly', unit, reading, undefined, valueResult.data && upperResult.data);
+    body = <TimeSeriesChart key={chart.selection.source} title={displayTitle} series={series} {...chart} height={220} syncKey="metrics-grid" />;
   }
 
   return (
@@ -214,7 +209,7 @@ export function MetricsPage() {
   const environment = params.get('environment') ?? '';
   const identity = [service, namespace, environment].filter(Boolean).join(' / ');
   const explicit = params.get('query')?.trim();
-  const serviceQuery = service && traceMetrics ? serviceCallsQuery(traceMetrics, service, namespace, environment) : '';
+  const serviceQuery = service && traceMetrics ? serviceCallsQuery(traceMetrics, service, params.get('namespace') ?? undefined, params.get('environment') ?? undefined) : '';
   const adhoc = explicit || serviceQuery;
   const adhocUpper = explicit ? params.get('upper')?.trim() : '';
   const isServiceQuery = !!serviceQuery && adhoc === serviceQuery;
@@ -286,6 +281,7 @@ export function MetricsPage() {
   // An empty set means either no host metrics or a probe that failed; the probe says which.
   const coverage = useQuery(coverageQuery);
   const hostLabel = panels.data?.host_label ?? '';
+  const panelHost = useMemo(() => ({ name: host || t('metrics.allDevices'), selector: hostMatcher(hostLabel, host) }), [host, hostLabel, t]);
   // What the reader is looking at: the query they opened, else the host they picked (the panels are fixed).
   const watched = adhoc || (host && hostLabel ? `{${hostMatcher(hostLabel, host)}}` : '');
   usePageSubject(watched ? { kind: 'metric_query', id: watched, name: adhoc || host, range: rangeToIso(range) } : null);
@@ -426,7 +422,7 @@ export function MetricsPage() {
                 onClose={closeAdhoc}
               />
             ) : (
-              <MetricPanelCard key={adhoc} panel={adhocPanel} sel="" range={range} refreshSeq={refreshSeq} onClose={closeAdhoc} />
+              <MetricPanelCard key={adhoc} panel={adhocPanel} range={range} refreshSeq={refreshSeq} onClose={closeAdhoc} />
             )}
           </div>
         )}
@@ -457,7 +453,7 @@ export function MetricsPage() {
         ) : (
           <div className="grid grid-cols-1 content-start gap-3.5 min-[900px]:grid-cols-2">
             {panels.data.items.map(panel => (
-              <MetricPanelCard key={panel.id} panel={panel} sel={hostMatcher(hostLabel, host)} range={range} refreshSeq={refreshSeq} />
+              <MetricPanelCard key={panel.id} panel={panel} host={panelHost} range={range} refreshSeq={refreshSeq} />
             ))}
           </div>
         )}

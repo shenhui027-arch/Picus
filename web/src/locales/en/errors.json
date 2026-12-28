@@ -2,6 +2,7 @@
   "auth": {
     "required": "Sign in to continue",
     "session_expired": "Your session has expired. Sign in again.",
+    "session_changed": "Your account or permissions changed. Refresh the page and try again.",
     "forbidden": "You don't have permission to do this",
     "password_change_required": "Change your password to continue",
     "missing_credentials": "Enter your username and password",
@@ -368,6 +369,7 @@
     "nothing_written": "This run changed nothing on any host, so there is nothing to roll back"
   },
   "telemetry": {
+    "apm_scope_required": "Services with this name use different metric sources. Select the namespace and environment and try again.",
     "selector_required": "Invalid log stream selector",
     "selector_too_long": "Log stream selector is too long"
   }

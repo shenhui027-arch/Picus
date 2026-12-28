@@ -18,6 +18,7 @@ import { FilterBar, type SortDirection } from '../../../packages/ui/src/data.js'
 import { CountFilter, DetailTable, type DetailColumn } from '../../../packages/ui/src/history.js';
 import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
+import { sessionDraft } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, HScrollStrip, InteractiveChartFrame, Panel, QuadrantScatterChart, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type SankeyLink, type SankeyNode, type Tone, type TrendRibbon, type TrendSeries } from '../../ui';
@@ -1369,7 +1370,7 @@ export function ApmAlertTemplatesDrawer({
     if (onSelectTemplate) {
       onSelectTemplate(seed);
     } else {
-      void navigate('/incidents?view=rules', { state: { ...jump, ruleSeed: seed } });
+      void navigate('/incidents?view=rules', { state: { ...jump, ruleSeed: sessionDraft(seed) } });
     }
   };
 

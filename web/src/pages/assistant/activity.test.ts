@@ -242,6 +242,19 @@ describe('thinking kept while streaming', () => {
     assistant_message: message([], 'streaming'),
   })!;
 
+  it('keeps the assigned run, painted text and follow-up selections across a local stop', () => {
+    const selections = [{ kind: 'message' as const, message_id: 6, quote: 'CPU' }];
+    const started = { ...start, user: { ...start.user, selections }, assistant: { ...start.assistant, run_id: null } };
+    const pending = applyEvent(started, { type: 'step_start', step: call('query_metrics', { run_id: 27 }) })!;
+    const painted = applyEvent(pending, { type: 'text', delta: 'Partial result', parent_step_id: null })!;
+    const stopped = stopLocally(painted);
+    expect(stopped.user.selections).toBe(selections);
+    expect(stopped.assistant).toMatchObject({ status: 'stopped', run_id: 27 });
+    expect(stopped.assistant.steps?.at(-1)?.text).toBe('Partial result');
+    const done = applyEvent(painted, { type: 'done', message: { ...message([]), run_id: null } })!;
+    expect(done.assistant.run_id).toBe(27);
+  });
+
   it('spreads buffered snapshots across frames without crossing a checked step or the next panel', () => {
     const burst = Array.from({ length: 32 }, (_, i) => ({ type: 'ui_preview' as const, preview: i }));
     const checked = { type: 'step_end' as const, step: call('show_ui') };

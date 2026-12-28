@@ -2,6 +2,7 @@
   "auth": {
     "required": "請先登入",
     "session_expired": "登入已過期，請重新登入",
+    "session_changed": "登入帳號或權限已變更，請重新整理頁面後重新操作。",
     "forbidden": "沒有權限執行這個操作",
     "password_change_required": "請先修改密碼再繼續",
     "missing_credentials": "請輸入使用者名稱和密碼",
@@ -368,6 +369,7 @@
     "nothing_written": "這次執行沒有改動過主機，不需要回滾"
   },
   "telemetry": {
+    "apm_scope_required": "同名服務來自多個採集來源，請指定名稱空間和環境後重試。",
     "selector_required": "日誌流選擇器格式不正確",
     "selector_too_long": "日誌流選擇器過長"
   }

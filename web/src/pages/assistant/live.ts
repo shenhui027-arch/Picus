@@ -104,6 +104,9 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     };
   }
   if (!live) return live;
+  if ((event.type === 'step_start' || event.type === 'step_end') && event.step.parent_step_id == null && event.step.run_id > 0 && live.assistant.run_id === null) {
+    live = { ...live, assistant: { ...live.assistant, run_id: event.step.run_id } };
+  }
   const steps = live.assistant.steps ?? [];
   switch (event.type) {
     case 'ui_preview': {
@@ -217,6 +220,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
         uiDraftPhase: 'idle',
         assistant: {
           ...event.message,
+          run_id: event.message.run_id ?? live.assistant.run_id,
           pages,
           page_fallback: pageFallback,
           thoughts: closeThought(live.assistant.thoughts),

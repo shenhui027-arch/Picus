@@ -2,6 +2,7 @@
   "auth": {
     "required": "请先登录",
     "session_expired": "登录已过期，请重新登录",
+    "session_changed": "登录账号或权限已变更，请刷新页面后重新操作。",
     "forbidden": "没有权限执行这个操作",
     "password_change_required": "请先修改密码再继续",
     "missing_credentials": "请输入用户名和密码",
@@ -368,6 +369,7 @@
     "nothing_written": "这次运行没有改动过主机，不需要回滚"
   },
   "telemetry": {
+    "apm_scope_required": "同名服务来自多个采集来源，请指定命名空间和环境后重试。",
     "selector_required": "日志流选择器格式不正确",
     "selector_too_long": "日志流选择器过长"
   }

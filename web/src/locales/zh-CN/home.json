@@ -4,6 +4,7 @@
     "watch": "值班",
     "demo": "含演示数据",
     "updated": "更新于 {{time}}",
+    "latest": "最近更新 {{time}}",
     "period": "趋势时间范围",
     "periods": {
       "900": "15 分钟",
@@ -52,6 +53,12 @@
   "moreCount": "另 {{count}} 项",
   "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",
   "refresh": {
+    "stale": "旧值",
+    "missing": "缺失",
+    "denied": "无权查看",
+    "refreshingAt": "正在更新，显示 {{time}} 的记录",
+    "retrySource": "重试{{source}}",
+    "restartFailed": "重启记录读取失败",
     "updated": "事件更新于 {{time}} {{zone}}",
     "loading": "正在读取",
     "now": "立即刷新",

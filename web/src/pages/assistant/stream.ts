@@ -1,5 +1,5 @@
 import type { SelectionRef } from '../../genui/selection';
-import { ApiError, apiError } from '../../lib/api';
+import { ApiError, apiError, sessionFetch } from '../../lib/api';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { createSseParser } from './sse';
 import type { Message, Reasoning, StreamEvent } from './types';
@@ -37,6 +37,8 @@ export function conversationSubject(messages: readonly Message[]): PageSubject |
 }
 
 const eventTypes = new Set(['start', 'text', 'thinking', 'ui_preview', 'step_start', 'step_end', 'page', 'notice', 'retry', 'done']);
+// The server sends a comment every 15s. Allow two missed pings, including the wait for headers.
+const idleMs = 30_000;
 
 /**
  * The server's reasons for refusing a reply that the page tells apart. "assistant.no_model" is worded
@@ -50,19 +52,36 @@ export const replyCodes = { noModel: 'assistant.no_model' } as const;
  * when the server refuses before streaming.
  */
 async function streamReply(path: string, body: object, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<boolean> {
-  let response: Response;
+  signal.throwIfAborted();
+  const request = new AbortController();
+  const abort = () => request.abort(signal.reason);
+  const expire = () => request.abort();
+  let timer = setTimeout(expire, idleMs);
+  const touch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(expire, idleMs);
+  };
+  const interrupted = new Promise<boolean>((resolve, reject) => {
+    request.signal.addEventListener('abort', () => signal.aborted ? reject(signal.reason) : resolve(false), { once: true });
+  });
+  signal.addEventListener('abort', abort, { once: true });
   try {
-    response = await fetch(`/api/v1${path}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    throw new ApiError(0, '', 'network.unreachable');
+    return await Promise.race([readReply(path, body, request.signal, onEvent, touch), interrupted]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
   }
+}
+
+async function readReply(path: string, body: object, signal: AbortSignal, onEvent: (event: StreamEvent) => void, touch: () => void): Promise<boolean> {
+  const response = await sessionFetch(`/api/v1${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  signal.throwIfAborted();
   if (!response.ok) {
     throw apiError(response.status, await response.json().catch(() => null));
   }
@@ -70,7 +89,7 @@ async function streamReply(path: string, body: object, signal: AbortSignal, onEv
 
   let done = false;
   const parser = createSseParser(({ event, data }) => {
-    if (!eventTypes.has(event)) return;
+    if (done || signal.aborted || !eventTypes.has(event)) return;
     let payload: unknown;
     try {
       payload = JSON.parse(data);
@@ -79,22 +98,28 @@ async function streamReply(path: string, body: object, signal: AbortSignal, onEv
     }
     if (!payload || typeof payload !== 'object') return;
     if (event === 'done') done = true;
-    onEvent({ type: event, ...payload } as StreamEvent);
+    onEvent({ ...payload, type: event } as StreamEvent);
   });
   const reader = response.body.getReader();
-  for (;;) {
-    let chunk: ReadableStreamReadResult<Uint8Array>;
-    try {
-      chunk = await reader.read();
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return done;
+  // A proxy may keep the body open after done, or never acknowledge cancellation.
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    while (!done && !signal.aborted) {
+      const chunk = await reader.read().catch(() => null);
+      if (!chunk || signal.aborted) break;
+      if (chunk.done) {
+        parser.flush();
+        break;
+      }
+      if (chunk.value.byteLength) touch();
+      parser.push(chunk.value);
     }
-    if (chunk.done) {
-      parser.flush();
-      return done;
-    }
-    parser.push(chunk.value);
+    return done;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!signal.aborted) cancel();
+    reader.releaseLock();
   }
 }
 
@@ -132,31 +157,59 @@ export function conversationAccessLost(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
+// The start frame can precede assignment of the run. Until then only the message ID is known.
+type ReplyIdentity = { id: number; run_id?: number | null };
+
+export function sameReply(message: ReplyIdentity, reply: ReplyIdentity) {
+  return message.id === reply.id || (reply.run_id != null && message.run_id === reply.run_id);
+}
+
+/** A stale page may not have this turn yet. A later reply also supersedes a retired retry. */
+export function replyStored(messages: readonly (ReplyIdentity & { status: string; role?: string; model_name?: string })[], reply: ReplyIdentity) {
+  const copy = messages.find(message => sameReply(message, reply));
+  if (copy) return copy.status !== 'streaming';
+  return messages.some(message => message.id > reply.id && message.role === 'assistant' && (message.run_id || message.model_name));
+}
+
 /**
- * Polls the server conversation copy until reply `messageId` stops streaming or hits a terminal
+ * Polls the server conversation copy until the reply stops streaming or hits a terminal
  * status/retry cap, preventing `busy` / `sendingRef` from getting stuck on 5xx or offline faults.
  */
-export async function settleReply<T extends { messages: { id: number; status: string }[] }>(
+export async function settleReply<T extends { messages: (ReplyIdentity & { status: string })[] }>(
   convId: string,
   messageId: number,
   mine: () => boolean,
   deps: {
+    runId?: number | null;
     fetchPage: (id: string) => Promise<T>;
+    cancelPage?: () => void;
     wait?: (ms: number) => Promise<void>;
     now?: () => number;
   },
 ): Promise<void> {
+  const reply = { id: messageId, run_id: deps.runId };
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  // Bound even the first GET, which can hang just like the stream it is checking.
   const deadline = now() + 15_000;
-  for (let attempt = 0; attempt < 15 && mine() && now() < deadline; attempt += 1) {
-    try {
-      const page = await deps.fetchPage(convId);
-      if (!mine()) return;
-      if (!page.messages.some(message => message.id === messageId && message.status === 'streaming')) return;
-    } catch (error) {
-      if (!(error instanceof ApiError) || conversationAccessLost(error) || error.status === 0 || error.status >= 500) return;
+  let timer: ReturnType<typeof setTimeout>;
+  const expired = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 15_000); });
+  try {
+    for (let attempt = 0; attempt < 15 && mine() && now() < deadline; attempt += 1) {
+      try {
+        const page = await Promise.race([deps.fetchPage(convId), expired]);
+        if (!mine()) return;
+        if (!page) {
+          deps.cancelPage?.();
+          return;
+        }
+        if (replyStored(page.messages, reply)) return;
+      } catch (error) {
+        if (!(error instanceof ApiError) || conversationAccessLost(error) || error.status === 0 || error.status >= 500) return;
+      }
+      if (attempt < 14 && await Promise.race([wait(1000), expired]) === null) return;
     }
-    await wait(1000);
+  } finally {
+    clearTimeout(timer!);
   }
 }

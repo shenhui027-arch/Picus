@@ -34,6 +34,7 @@ export interface Asset {
   issues: Issue[] | null;
   /** Set by the page, not the server: this read failed and the row is the last good one. */
   stale?: boolean;
+  lastSuccessAt?: number;
 }
 
 /** Splits the idle count into those known to be idle and those whose traffic is unknown. */
@@ -127,6 +128,8 @@ export interface HomeTodo {
   sources: { name: TodoSourceName; state: 'ok' | 'error'; total: number }[] | null;
   actionable_total: number;
   notification_total: number;
+  /** The approvals count can outlive a partial response without altering the current to-do list. */
+  previousApprovals?: { total: number; at: number };
 }
 
 // Every block polls on its own and keeps what it shows while the next answer is on its way, so a
@@ -140,6 +143,7 @@ const poll = { placeholderData: keepPreviousData, retry: 1 } as const;
 
 const assetsKey = ['home', 'assets'];
 const incidentsKey = ['home', 'incidents'];
+const todoKey = ['home', 'todo'];
 
 export interface HomeAssets {
   items: Asset[];
@@ -152,12 +156,14 @@ export function useHomeAssets() {
     queryKey: assetsKey,
     queryFn: async () => {
       const next = await api<HomeAssets>('/home/assets');
-      const previous = client.getQueryData<HomeAssets>(assetsKey);
+      const previous = client.getQueryState<HomeAssets>(assetsKey);
       return {
         ...next,
         items: next.items.map(asset => {
-          const last = previous?.items.find(item => item.kind === asset.kind);
-          return asset.state === 'error' && last?.state === 'ok' ? { ...last, stale: true } : asset;
+          const last = previous?.data?.items.find(item => item.kind === asset.kind);
+          return asset.state === 'error' && last?.state === 'ok'
+            ? { ...last, stale: true, lastSuccessAt: last.lastSuccessAt ?? previous?.dataUpdatedAt }
+            : asset;
         }),
       };
     },
@@ -173,9 +179,11 @@ export function useHomeIncidents(enabled = true) {
     enabled,
     queryFn: async (): Promise<HomeIncidents> => {
       const next = await api<HomeIncidents>('/home/incidents');
-      const previous = client.getQueryData<HomeIncidents>(incidentsKey);
       if (next.state === 'ok') return { ...next, lastSuccessAt: Date.now() };
-      return previous?.state === 'ok' ? { ...previous, stale: true } : next;
+      const previous = client.getQueryState<HomeIncidents>(incidentsKey);
+      return previous?.data?.state === 'ok'
+        ? { ...previous.data, stale: true, lastSuccessAt: previous.data.lastSuccessAt ?? previous.dataUpdatedAt }
+        : next;
     },
     refetchInterval: 15_000,
     ...poll,
@@ -216,5 +224,18 @@ export function useHomeChangesSummary(days = 7, tz?: string, enabled = true) {
 }
 
 export function useHomeTodo(enabled: boolean) {
-  return useQuery({ queryKey: ['home', 'todo'], queryFn: () => api<HomeTodo>('/home/todo'), refetchInterval: 15_000, enabled, ...poll });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: todoKey,
+    queryFn: async (): Promise<HomeTodo> => {
+      const next = await api<HomeTodo>('/home/todo');
+      if (!next.sources?.some(s => s.name === 'approvals' && s.state === 'error')) return next;
+      const previous = client.getQueryState<HomeTodo>(todoKey);
+      if (previous?.error instanceof ApiError && (previous.error.status === 401 || previous.error.status === 403)) return next;
+      const last = previous?.data?.sources?.find(s => s.name === 'approvals' && s.state === 'ok');
+      const previousApprovals = last && previous ? { total: last.total, at: previous.dataUpdatedAt } : previous?.data?.previousApprovals;
+      return { ...next, previousApprovals };
+    },
+    refetchInterval: 15_000, enabled, ...poll,
+  });
 }

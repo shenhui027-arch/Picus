@@ -16,7 +16,7 @@ export type ChartItem = {
   filters?: Readonly<Record<string, string>>;
   samples?: readonly { series: string; key?: string; at?: number; value: number | null; unit?: string }[];
 };
-type ChartCapture = {
+export type ChartCapture = {
   captured_ms: number;
   subject?: { kind: string; id: string; name: string; from?: string; to?: string };
 };
@@ -60,7 +60,7 @@ export function createSelection(limit: number, capture?: () => ChartCapture) {
   return {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     snapshot: () => all,
-    items: (source: string, scope?: string) => groups.get(group(scope, source, capture?.().subject)) ?? empty,
+    items: (source: string, scope?: string, read = capture) => groups.get(group(scope, source, read?.().subject)) ?? empty,
     // Only a completed handoff or a dismissed undo affordance forgets history.
     clear,
     clearAll() {
@@ -86,12 +86,12 @@ export function createSelection(limit: number, capture?: () => ChartCapture) {
       if (same(history.at(-1), next)) history.pop();
       publish(next, undefined, false);
     },
-    clearSource(source: string, scope?: string) {
-      const id = group(scope, source, capture?.().subject);
+    clearSource(source: string, scope?: string, read = capture) {
+      const id = group(scope, source, read?.().subject);
       if (groups.has(id)) publish(all.filter(e => keyOf(e) !== id), id);
     },
-    select(source: string, item: ChartItem, append = false, action?: Action, scope?: string) {
-      const snapshot = capture?.();
+    select(source: string, item: ChartItem, append = false, action?: Action, scope?: string, read = capture) {
+      const snapshot = read?.();
       const id = group(scope, source, snapshot?.subject);
       const existing = all.find(e => keyOf(e) === id && e.item.key === item.key);
       if (existing) return publish(all.filter(e => e !== existing), id);
@@ -125,11 +125,12 @@ type Selection = ReturnType<typeof createSelection>;
 type Workspace = { store: Selection; scope: string; disabled: boolean; delegate: () => () => void };
 const Context = createContext<Workspace | null>(null);
 
-export function useChartPick(source: string) {
+/** A chart with its own result can bind gestures and highlights independently of the page subject. */
+export function useChartPick(source: string, capture?: () => ChartCapture) {
   const context = useContext(Context);
   const store = context?.disabled ? undefined : context?.store;
   const scope = context?.scope;
-  const read = useCallback(() => store?.items(source, scope) ?? empty, [store, scope, source]);
+  const read = useCallback(() => store?.items(source, scope, capture) ?? empty, [store, scope, source, capture]);
   const items = useSyncExternalStore(store?.subscribe ?? noop, read, noItems);
   const owner = useMemo(() => ({ token: Symbol(), hasAction: false }), [store, scope, source]);
   useLayoutEffect(() => () => {
@@ -137,9 +138,9 @@ export function useChartPick(source: string) {
   }, [store, owner]);
   const select = useCallback((item: ChartItem, append?: boolean, action?: Action) => {
     if (action) owner.hasAction = true;
-    store?.select(source, item, append, action && { ...action, owner: owner.token }, scope);
-  }, [store, scope, source, owner]);
-  const clear = useCallback(() => store?.clearSource(source, scope), [store, scope, source]);
+    store?.select(source, item, append, action && { ...action, owner: owner.token }, scope, capture);
+  }, [store, scope, source, owner, capture]);
+  const clear = useCallback(() => store?.clearSource(source, scope, capture), [store, scope, source, capture]);
   return useMemo(() => ({ select, clear, items, enabled: !!store }), [select, clear, items, store]);
 }
 

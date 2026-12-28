@@ -4,6 +4,7 @@
     "watch": "On call",
     "demo": "Includes demo data",
     "updated": "Updated at {{time}}",
+    "latest": "Latest update {{time}}",
     "period": "Trend time range",
     "periods": {
       "900": "15 min",
@@ -52,6 +53,12 @@
   "moreCount": "{{count}} more",
   "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
   "refresh": {
+    "stale": "Stale",
+    "missing": "Missing",
+    "denied": "No access",
+    "refreshingAt": "Updating. Showing records from {{time}}.",
+    "retrySource": "Retry {{source}}",
+    "restartFailed": "Restart records unavailable",
     "updated": "Incidents updated {{time}} {{zone}}",
     "loading": "Loading",
     "now": "Refresh now",

@@ -26,7 +26,7 @@ import { collectTurnWhatIfState, resolveConvertTargetMessage, useWhatIfOverrides
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
-import { answerQuestion, conversationSubject, replyCodes, retryReply, sendMessage, settleReply, shouldRestoreAbortedDraft, type ReplyContext, type ReplyOptions } from './stream';
+import { answerQuestion, conversationAccessLost, conversationSubject, replyCodes, replyStored, retryReply, sameReply, sendMessage, settleReply, shouldRestoreAbortedDraft, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 import './assistant.css';
 
@@ -80,11 +80,6 @@ function Welcome({ onPick, missing, isAdmin, variant }: {
       {variant === 'panel' && !missing && <Examples onPick={onPick} />}
     </div>
   );
-}
-
-interface LiveState {
-  convId: string;
-  live: Live;
 }
 
 /** What was just sent, shown at once while the server sets the reply up. */
@@ -197,13 +192,15 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     updateDraft(current => ({ ...current, template }));
   }
   const [convertState, setConvertState] = useState<{ open: boolean; messageId?: number }>({ open: false });
-  const [liveState, setLiveState] = useState<LiveState | null>(null);
+  // Keep painted turns across a dropped stream or a conversation switch until their saved copies arrive.
+  const [liveById, setLiveById] = useState(() => new Map<string, Live>());
   const [pending, setPending] = useState<Pending | null>(null);
   // The reply a retry replaces: hidden from the moment the retry starts.
   const [replacing, setReplacing] = useState<number | null>(null);
   // The choice being sent: its card shows it as made, and its message has no bubble of its own.
   const [answering, setAnswering] = useState<Answering | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [noModel, setNoModel] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
@@ -218,8 +215,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // What the user added while the reply was written, and the reply as last seen: what the run did
   // not take up when it ends (or is stopped) goes back into the box instead of being lost.
   const steersRef = useRef<string[]>([]);
-  const liveRef = useRef<LiveState | null>(null);
-  liveRef.current = liveState;
+  const liveRef = useRef(liveById);
+  liveRef.current = liveById;
   // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
   const idRef = useRef(id);
   idRef.current = id;
@@ -259,37 +256,53 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<string | null>(null);
-  // A reply the server is writing that this view does not stream (begun in another tab, in the drawer,
-  // or before the reader came back here): shown as in progress, followed, and it can be stopped from here.
+  const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
+  const held = id ? liveById.get(id) : undefined;
+  const denied = conversationAccessLost(detail.error);
+  const live = held && !denied && (ours || !replyStored(detail.data?.messages ?? [], held.assistant)) ? held : null;
+  useEffect(() => {
+    if (!id || !held || live) return;
+    setLiveById(previous => {
+      if (previous.get(id) !== held) return previous;
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+  }, [id, held, live]);
+  // The conversation query follows a run still active after this view's stream ended or the reader returned.
   const elsewhere = busy ? undefined : detail.data?.messages.find(message => message.status === 'streaming');
   const working = busy || elsewhere !== undefined;
+  const checking = recovering || !!elsewhere || (!busy && !!live);
+  const unconfirmed = !busy && (!elsewhere || detail.isError);
 
   function showContext(open: boolean, tools = false) {
     if (!panel && !narrow && !compactWidth && follow.atBottom) follow.settle();
     setToolsRequest(request => tools ? request + 1 : 0);
     setContextOpen(open);
   }
-  const pacer = useFramePacer((events: StreamEvent[]) =>
-    setLiveState(previous => {
-      const target = targetRef.current;
-      let live = previous && previous.convId === target ? previous.live : null;
+  const pacer = useFramePacer((events: StreamEvent[]) => {
+    const target = targetRef.current;
+    setLiveById(previous => {
+      let live = previous.get(target) ?? null;
       for (const event of events) live = applyEvent(live, event);
-      return live ? { convId: target, live } : null;
-    }),
-  );
+      return live ? new Map(previous).set(target, live) : previous;
+    });
+  });
 
   // Leaving the conversation closes this view's stream. The server keeps writing the reply.
   useEffect(() => {
     if (sendingRef.current !== null && sendingRef.current !== id && !(sendingRef.current === 'pending' && id === undefined)) {
       // The view is the new conversation's at once: nothing of the old send stays on it or blocks its input,
       // however long the old request still takes.
+      if (sendingRef.current !== 'pending') {
+        void client.invalidateQueries({ queryKey: conversationKey(sendingRef.current), refetchType: 'none' });
+      }
       opRef.current++;
       abortRef.current?.abort();
       abortRef.current = null;
       stopSendRef.current = null;
       sendingRef.current = null;
       pacer.reset();
-      setLiveState(null);
       setPending(null);
       setReplacing(null);
       setAnswering(null);
@@ -299,6 +312,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     // a conversation that a send has just created keeps what it was sent with.
     if (sendingRef.current !== id) {
       if (id !== undefined) setPicked(null);
+      setRecovering(false);
       setSendError(null);
       setNoModel(false);
     }
@@ -310,6 +324,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // Leaving altogether closes the view's stream.
   useEffect(
     () => () => {
+      const target = sendingRef.current;
+      if (target && target !== 'pending') void client.invalidateQueries({ queryKey: conversationKey(target), refetchType: 'none' });
       opRef.current++;
       abortRef.current?.abort();
     },
@@ -354,7 +370,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     requestAnimationFrame(() => element.setSelectionRange(element.value.length, element.value.length));
   }, [prompt, inputRef, id, updateDraft, currentDraft, trends, canReceive, t]);
 
-  const live = liveState && liveState.convId === id ? liveState.live : null;
   // Older pages the reader asked for sit before the newest page. They also hold what was the newest page
   // when they were loaded, so the newest page moving on as the conversation grows leaves no gap; from the
   // newest page's first message on, the newest page is the truth (a retried reply is gone from it).
@@ -365,12 +380,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     [older, cut, newest]);
   const analysis = usePageAnalysis(panel && !detail.isError && detail.data?.conversation.id === Number(id) ? id : undefined, history, working);
   const stored = history.filter(
-    message => message.id !== replacing && (!live || (message.id !== live.user.id && message.id !== live.assistant.id)),
+    message => message.id !== replacing && (!live || (message.id !== live.user.id && !sameReply(message, live.assistant))),
   );
-  const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
   let tail: Message[] = [];
   if (live) tail = answering ? [live.assistant] : [live.user, live.assistant];
-  else if (ours && pending) tail = pending.text ? [{ ...placeholder(-1, 'user', pending.text), selections: pending.selections }, placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
+  else if (ours && pending && !denied) tail = pending.text ? [{ ...placeholder(-1, 'user', pending.text), selections: pending.selections }, placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
+  const liveId = live ? live.assistant.id : tail.length ? -2 : (elsewhere?.id ?? null);
   const messages: ShownMessage[] = [...stored, ...tail].map(message => ({
     message,
     key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
@@ -430,13 +445,15 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
    * closing the reply, or be out of reach. Ends early when the view moves on, the conversation is gone,
    * an unrecoverable server/network failure occurs, or the bounded poll window elapses.
    */
-  async function settle(convId: string, messageId: number, mine: () => boolean) {
+  async function settle(convId: string, messageId: number, runId: number | null, mine: () => boolean) {
     if (!mine()) return;
     // An in-flight initial read may predate this reply. Do not reuse it as the final server copy.
     await client.cancelQueries({ queryKey: conversationKey(convId) });
     await settleReply(convId, messageId, mine, {
+      runId,
       // Use the same query as the visible conversation so access denials retire its cached rows too.
       fetchPage: target => client.fetchQuery({ ...conversationQuery(target), staleTime: 0, retry: false }),
+      cancelPage: () => { void client.cancelQueries({ queryKey: conversationKey(convId) }); },
     });
   }
 
@@ -475,6 +492,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const outgoingText = text;
     setSendError(null);
     setNoModel(false);
+    setRecovering(false);
     setBusy(true);
     const controller = new AbortController();
     const op = ++opRef.current;
@@ -493,6 +511,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     let draftId = id;
     // The reply's message, once the server has started it.
     let replyId: number | null = null;
+    let runId: number | null = null;
     const options: ReplyOptions = {
       model_id: model?.id ?? null,
       use_knowledge: useKnowledge,
@@ -531,26 +550,43 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       targetRef.current = target;
       let stopRequested = false;
       stopSendRef.current = () => {
-        if (replyId === null) stopRequested = true;
-        else stopRun(target, replyId);
+        setRecovering(true);
+        // Before start, wait for the exact message to stop. Never cancel another tab's run.
+        if (replyId === null) {
+          stopRequested = true;
+          return;
+        }
+        controller.abort();
+        stopRun(target, replyId);
       };
       const onEvent = (event: StreamEvent) => {
+        if (!mine() || controller.signal.aborted) return;
         if (event.type === 'start') {
+          if (replyId !== null) return;
           replyId = event.assistant_message.id;
-          if (panel && mine()) analysis.start(target, event.user_message.id, replyId, manual && !refs);
-          if (stopRequested) stopRun(target, replyId);
+          runId = event.assistant_message.run_id;
+          if (panel) analysis.start(target, event.user_message.id, replyId, manual && !refs);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           void client.invalidateQueries({ queryKey: conversationsKey });
+        } else if (event.type === 'done') {
+          if (!event.message || replyId === null || !sameReply(event.message, { id: replyId, run_id: runId })) return;
+          runId = event.message.run_id ?? runId;
+        } else if ((event.type === 'step_start' || event.type === 'step_end') && event.step.parent_step_id == null && event.step.run_id > 0) {
+          runId ??= event.step.run_id;
         }
-        if (mine()) pacer.push(event);
+        pacer.push(event);
+        if (event.type === 'start' && stopRequested) stopSendRef.current?.();
       };
       const finished = answer
         ? await answerQuestion(target, answer.messageId, answer.optionId, options, controller.signal, onEvent)
         : outgoingText === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, outgoingText, options, controller.signal, onEvent);
       if (!mine()) return;
+      if (!finished || replyId === null) {
+        setRecovering(true);
+        if (replyId === null) void client.invalidateQueries({ queryKey: conversationKey(target) });
+      }
       await pacer.flush();
-      if (!finished && mine()) setSendError(t('page.interrupted'));
     } catch (error) {
       // Stopped by the reader: what had already arrived still goes on screen.
       if (mine()) await pacer.flush();
@@ -578,18 +614,18 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
         // running) until the server has stored how it ended.
         try {
-          await settle(convId, replyId, mine);
+          await settle(convId, replyId, runId, mine);
         } finally {
           void client.invalidateQueries({ queryKey: conversationsKey });
         }
       }
       // A send that lost the view leaves the state of whatever runs there now alone.
       if (mine()) {
-        const unused = unusedSteers(steersRef.current, liveRef.current?.live.assistant.steps ?? []);
+        const unused = unusedSteers(steersRef.current, convId ? liveRef.current.get(convId)?.assistant.steps ?? [] : []);
         steersRef.current = [];
         // Back in front of whatever is being typed now, so neither is lost.
         if (unused.length > 0) updateDraft(current => ({ ...current, text: [...unused, current.text.trim()].filter(Boolean).join('\n') }), convId);
-        setLiveState(null);
+        if (replyId !== null || controller.signal.aborted) setRecovering(false);
         setPending(null);
         setReplacing(null);
         setAnswering(null);
@@ -605,7 +641,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const op = opRef.current;
     void stopReply(target, messageId).then(() => {
       if (op !== opRef.current || idRef.current !== target) return;
-      setLiveState(previous => previous?.convId === target && previous.live.assistant.id === messageId ? { ...previous, live: stopLocally(previous.live) } : previous);
+      setLiveById(previous => {
+        const live = previous.get(target);
+        return live?.assistant.id === messageId ? new Map(previous).set(target, stopLocally(live)) : previous;
+      });
+      if (sendingRef.current !== target) void client.invalidateQueries({ queryKey: conversationKey(target) });
     }).catch((error: unknown) => {
       if (op === opRef.current && idRef.current === target) {
         setSendError(error instanceof ApiError ? error.message : t('page.stopFailed'));
@@ -615,8 +655,16 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
 
   function stop() {
     if (stopSendRef.current) stopSendRef.current();
-    else if (sendingRef.current === 'pending') abortRef.current?.abort();
-    else if (id && elsewhere) stopRun(id, elsewhere.id);
+    else if (sendingRef.current === 'pending') {
+      setRecovering(true);
+      abortRef.current?.abort();
+    } else if (id && elsewhere) stopRun(id, elsewhere.id);
+  }
+
+  async function refreshReply() {
+    const op = opRef.current;
+    const result = await detail.refetch();
+    if (op === opRef.current && idRef.current === id && result.isSuccess) setRecovering(false);
   }
 
   // Adds the text in the box to the reply being written. It leaves the box at once, so it cannot go twice;
@@ -723,7 +771,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       <MessageList
         conversationId={numericConvId ? Number(id) : undefined}
         messages={messages}
-        liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : (elsewhere?.id ?? null))}
+        liveId={!working && live && live.assistant.status !== 'streaming' ? null : liveId}
         livePageState={live?.pageState}
         notices={live?.notices ?? []}
         loadStep={fetchStep}
@@ -824,6 +872,16 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 {t('page.viewerCap')}
               </p>
             )}
+            {checking && !denied && (
+              <div className={`${note} ui-reveal flex flex-wrap items-center gap-x-2 pb-1 text-[13px] text-muted`}>
+                <span role="status">{t(unconfirmed ? 'page.recoveryPending' : 'page.recovering')}</span>
+                {unconfirmed && id && (
+                  <Button size="sm" variant="ghost" disabled={detail.isFetching} onClick={() => void refreshReply()}>
+                    {t('page.refreshReply')}
+                  </Button>
+                )}
+              </div>
+            )}
             {(tooLarge || sendError) && (
               <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
                 {tooLarge ? t('errors.selection_too_large') : sendError}
@@ -876,7 +934,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               onSend={() => void reply(draft.trim())}
               onOpenTools={() => showContext(true, true)}
               onStop={stop}
-              onSteer={busy && !selections && !trends && !(pending?.selections && !live) ? steer : undefined}
+              onSteer={busy && !recovering && !selections && !trends && !(pending?.selections && !live) ? steer : undefined}
             />
             {centered && !missing && <Examples onPick={pick} />}
           </div>
