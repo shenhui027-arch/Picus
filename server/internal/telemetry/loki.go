@@ -177,6 +177,9 @@ func (l lokiLogs) search(w http.ResponseWriter, r *http.Request) {
 		matchers = append(matchers, `deployment_environment=`+strconv.Quote(env))
 	}
 	logql := "{" + strings.Join(matchers, ",") + "}"
+	if host := strings.TrimSpace(q.Get("host")); host != "" {
+		logql += ` | host_name=` + strconv.Quote(host)
+	}
 	if lvl := strings.TrimSpace(q.Get("level")); lvl != "" {
 		logql += ` | detected_level=` + strconv.Quote(strings.ToLower(lvl))
 	}
@@ -191,6 +194,42 @@ func (l lokiLogs) search(w http.ResponseWriter, r *http.Request) {
 	nq.Set("query", logql)
 	cloned.URL.RawQuery = nq.Encode()
 	l.query(w, cloned)
+}
+
+// lokiHostQuery translates Picus's exact host scope just before execution.
+// Only the first stage after a selector is eligible: parsed fields, compound
+// filters and line contents must retain their native LogQL semantics.
+// Continuation reads need the host stage alone, without keyword filters.
+func lokiHostQuery(query string) (upstream, hostStage string) {
+	if !strings.Contains(query, ` | host_name="`) {
+		return query, ""
+	}
+	selector := logSampleSelector(query)
+	filter, ok := strings.CutPrefix(query[len(selector):], ` | host_name=`)
+	if !ok || !strings.HasPrefix(filter, `"`) {
+		return query, ""
+	}
+	value, err := strconv.QuotedPrefix(filter)
+	if err != nil || value == `""` {
+		return query, ""
+	}
+	tail := filter[len(value):]
+	if tail != "" && !strings.HasPrefix(tail, " |") {
+		return query, ""
+	}
+	matchers, err := parser.ParseMetricSelector(selector)
+	if err != nil || len(matchers) == 0 {
+		return query, ""
+	}
+	for _, matcher := range matchers {
+		if matcher.Name == "host_name" || matcher.Name == "host" {
+			return query, ""
+		}
+	}
+	// One predicate covers both stream labels and structured metadata. Prefer
+	// host_name per entry so a conflicting host cannot match a second machine.
+	hostStage = ` | (host_name=` + value + ` or (host_name="" and host=` + value + `))`
+	return selector + hostStage + tail, hostStage
 }
 
 func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +264,7 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	position := cursor.Position
+	query, _ = lokiHostQuery(query)
 	fetchLimit := min(lokiPage, limit+len(position.Seen)+1)
 	items, label, err := m.readLogItems(ctx, query, tr, fetchLimit)
 	if err != nil {
@@ -318,6 +358,7 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 				Line:    entry.line,
 				Level:   logLevel(stream.Stream),
 				Service: stream.Stream[serviceLabel],
+				Host:    cmp.Or(stream.Stream["host_name"], entry.metadata["host_name"], stream.Stream["host"], entry.metadata["host"]),
 				Labels:  stream.Stream,
 				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
 				ns:      entry.ns,
@@ -399,6 +440,7 @@ func (l lokiLogs) volume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	step := max(1, (tr.seconds()+volumeBuckets-1)/volumeBuckets)
+	query, _ = lokiHostQuery(query)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	// A point at t counts (t-step, t], so the first evaluation is one step in: starting at the range
@@ -506,6 +548,7 @@ func (l lokiLogs) facets(w http.ResponseWriter, r *http.Request) {
 		{"detected_level", "级别"},
 	}
 	facets := make([]facet, len(facetFields))
+	query, _ = lokiHostQuery(query)
 	group, groupCtx := errgroup.WithContext(ctx)
 	for i, field := range facetFields {
 		group.Go(func() error {

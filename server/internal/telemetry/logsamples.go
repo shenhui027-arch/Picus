@@ -101,7 +101,7 @@ func logSampleStreamMatches(head, line lokiLine) bool {
 	return true
 }
 
-func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine, serviceLabel string) {
+func logSampleContinuations(ctx context.Context, m *Module, query, hostStage string, heads []lokiLine, serviceLabel string) {
 	selector := logSampleSelector(query)
 	if selector == "" {
 		return
@@ -119,7 +119,7 @@ func logSampleContinuations(ctx context.Context, m *Module, query string, heads 
 				streamSelector = overviewServiceSelector(selector, serviceLabel, service)
 			}
 			start := time.Unix(0, head.ns)
-			lines, err := readLokiLines(ctx, m, streamSelector, timeRange{start, start.Add(2 * time.Second)}, 80, true)
+			lines, err := readLokiLines(ctx, m, streamSelector+hostStage, timeRange{start, start.Add(2 * time.Second)}, 80, true)
 			if err != nil {
 				return nil
 			}
@@ -224,8 +224,9 @@ func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	upstream, hostStage := lokiHostQuery(query)
 	if order == "peak" {
-		tr, err = m.logPeakSpan(ctx, query, tr)
+		tr, err = m.logPeakSpan(ctx, upstream, tr)
 		if err != nil {
 			m.fail(w, r, lokiSource, err)
 			return
@@ -237,7 +238,7 @@ func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
 		// read as far as one request goes so the template's own lines are found among them.
 		readLimit = 1000
 	}
-	physical, err := readLokiLines(ctx, m, query, tr, readLimit, order != "latest")
+	physical, err := readLokiLines(ctx, m, upstream, tr, readLimit, order != "latest")
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return
@@ -272,7 +273,7 @@ func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
 		selected = append(selected, line)
 	}
 	serviceLabel := m.lokiServiceLabel(ctx)
-	logSampleContinuations(ctx, m, query, selected, serviceLabel)
+	logSampleContinuations(ctx, m, query, hostStage, selected, serviceLabel)
 	for _, line := range selected {
 		body.Items = append(body.Items, logSampleItem{
 			NS: strconv.FormatInt(line.ns, 10), Time: nsToMs(line.ns), Line: truncateLogLine(line.line, 4000),
