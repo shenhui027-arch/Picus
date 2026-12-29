@@ -303,6 +303,25 @@ func distributedRefs(slices [][]rca.TraceRef, limit int, alertAt time.Time, keep
 	}
 }
 
+// A nil controls map admits the unscoped pilot. An empty map means no scoped control qualified.
+func rcaSlowThresholdMS(pilot [][]rca.TraceRef, controls map[string]bool) (float64, bool) {
+	var durations []float64
+	seen := map[string]bool{}
+	for _, refs := range pilot {
+		for _, ref := range refs {
+			if !seen[ref.ID] && ref.Duration > 0 && (controls == nil || controls[ref.ID]) {
+				durations = append(durations, float64(ref.Duration)/float64(time.Millisecond))
+				seen[ref.ID] = true
+			}
+		}
+	}
+	if len(durations) == 0 {
+		return 0, false
+	}
+	sort.Float64s(durations)
+	return durations[max(0, int(math.Ceil(float64(len(durations))*rcaTraceSlowQuantile))-1)], true
+}
+
 func rcaTraceFromView(view traceView) rca.Trace {
 	spans := view.Spans[:min(len(view.Spans), rcaTraceSpanLimit)]
 	trace := rca.Trace{ID: view.TraceID, Partial: view.Partial, Spans: make([]rca.Span, 0, len(spans))}
@@ -354,67 +373,6 @@ func rcaTraceFromView(view traceView) rca.Trace {
 		}
 	}
 	return trace
-}
-
-type rcaTraceSample struct {
-	trace rca.Trace
-	class rca.SpanStatus
-}
-
-func rcaTraceTopology(samples map[string]rcaTraceSample) ([]RCATraceCall, []string) {
-	calls := make(map[[2]string]RCATraceCall)
-	services := make(map[string]bool)
-	add := func(client, server, connectionType string) {
-		if client == "" || server == "" || client == server {
-			return
-		}
-		key := [2]string{client, server}
-		if previous, ok := calls[key]; ok && previous.ConnectionType != "" {
-			return
-		}
-		calls[key] = RCATraceCall{Client: client, Server: server, ConnectionType: connectionType}
-	}
-	for _, sample := range samples {
-		parents := make(map[string]rca.Span, len(sample.trace.Spans))
-		for _, span := range sample.trace.Spans {
-			parents[span.ID] = span
-			if span.Service != "" {
-				services[span.Service] = true
-			}
-		}
-		for _, span := range sample.trace.Spans {
-			if strings.EqualFold(span.Kind, "client") || strings.EqualFold(span.Kind, "producer") {
-				connectionType := ""
-				if span.DBSystem != "" {
-					connectionType = "database"
-				} else if span.MessagingSystem != "" {
-					connectionType = "messaging_system"
-				}
-				add(span.Service, span.Peer, connectionType)
-			}
-			if strings.EqualFold(span.Kind, "server") || strings.EqualFold(span.Kind, "consumer") {
-				if parent, ok := parents[span.Parent]; span.Parent != "" && ok {
-					add(parent.Service, span.Service, "")
-				}
-			}
-		}
-	}
-	result := make([]RCATraceCall, 0, len(calls))
-	for _, call := range calls {
-		result = append(result, call)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Client != result[j].Client {
-			return result[i].Client < result[j].Client
-		}
-		return result[i].Server < result[j].Server
-	})
-	names := make([]string, 0, len(services))
-	for name := range services {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return result, names
 }
 
 func rcaTraceHTTPStatus(span spanView) int {
@@ -776,20 +734,8 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		}
 		body.Sampling.SlowRule = "先核对基线资源属性，排除冲突后仅用完整对照估计阈值。" + body.Sampling.SlowRule
 	}
-	var durations []float64
-	seen := map[string]bool{}
-	for _, refs := range pilot {
-		for _, ref := range refs {
-			if !seen[ref.ID] && ref.Duration > 0 && (controls == nil || controls[ref.ID]) {
-				durations = append(durations, float64(ref.Duration)/float64(time.Millisecond))
-				seen[ref.ID] = true
-			}
-		}
-	}
 	var slow []rca.Trace
-	if len(durations) > 0 {
-		sort.Float64s(durations)
-		threshold := durations[max(0, int(math.Ceil(float64(len(durations))*rcaTraceSlowQuantile))-1)]
+	if threshold, ok := rcaSlowThresholdMS(pilot, controls); ok {
 		body.Sampling.SlowThresholdMS = &threshold
 		slowSlices := searchGroup("慢调用链", buildTraceQL(service, "", int(math.Floor(threshold)), filters...), fault, rcaTracePilotPerSlice)
 		for i := range slowSlices {
@@ -808,48 +754,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if body.RequestedScope == nil {
 		normal = fetchGroup("故障前基线对照", normalRefs, rca.SpanUnknown)
 	}
-	for _, class := range faultReads {
-		if class == rca.SpanUnknown {
-			body.FaultUnknown++
-		} else {
-			body.FaultKnown++
-		}
-	}
-	summary := rca.SummarizeTraces(failed, slow, normal, alertAt)
-	body.Calls, body.Services = rcaTraceTopology(samples)
-	faultSamples := make(map[string]rcaTraceSample, len(failed)+len(slow))
-	for _, traces := range [][]rca.Trace{failed, slow} {
-		for _, trace := range traces {
-			if _, seen := faultSamples[trace.ID]; seen {
-				continue
-			}
-			faultSamples[trace.ID] = rcaTraceSample{trace: trace}
-			if !trace.Partial {
-				body.FaultSamples++
-			}
-		}
-	}
-	faultCalls, faultServices := rcaTraceTopology(faultSamples)
-	faultObjects := make(map[string]bool, len(faultServices)+len(faultCalls))
-	for _, name := range faultServices {
-		faultObjects[name] = true
-	}
-	for _, call := range faultCalls {
-		faultObjects[call.Client] = true
-		faultObjects[call.Server] = true
-		faultObjects[rca.EdgeName(call.Client, call.Server)] = true
-	}
-	body.FaultObjects = rcaNames(faultObjects)
-	body.Failed, body.Slow, body.Normal = summary.Failed, summary.Slow, summary.Normal
-	if summary.Errors != nil {
-		body.Errors = summary.Errors
-	}
-	if summary.Sides != nil {
-		body.Sides = summary.Sides
-	}
-	if summary.Slows != nil {
-		body.Slows = summary.Slows
-	}
+	body.summarize(failed, slow, normal, alertAt, samples, faultReads)
 	body.Sampling.Searches, body.Sampling.Fetched, body.Sampling.BytesRead = budget.searches, budget.fetched, budget.read
 	if body.FaultKnown == 0 {
 		rcaTraceNote(&body.Missing, "故障窗没有可判定的根请求，调用链信号未知")
