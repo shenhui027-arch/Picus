@@ -428,8 +428,8 @@ if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
 else
   docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
 fi
-image_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
-printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
+local_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
+printf '%s\n' "$local_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 # The platform hands these binaries to hosts; refuse a package whose image carries other ones.
 set --
 if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
@@ -460,12 +460,20 @@ printf '%s\n' "$BUILD_COMMIT" > "$OUT/BUILD_COMMIT"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
 cp deploy/verify-images.sh "$OUT/images/verify.sh"
-sh tools/image-inputs.sh "$OUT" "$ARCH" "$V" "$image_id" > "$OUT/images/LOCK"
+{ docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
+[ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
+# Bind the record to the same platform config that a classic daemon will
+# load. A containerd-backed builder may identify its local image by the index.
+image_id=$(tar -xzOf - manifest.json < "$OUT/images/picus-$V.tar.gz" |
+  jq -er --arg image "picus/picus:$V" '
+    if length == 1 and .[0].RepoTags == [$image] then
+      .[0].Config | capture("^(?:blobs/sha256/(?<blob>[0-9a-f]{64})|(?<legacy>[0-9a-f]{64})[.]json)$")
+      | "sha256:" + (.blob // .legacy)
+    else error("expected one platform image") end')
+sh tools/image-inputs.sh "$OUT" "$ARCH" "$V" "$local_id" "$image_id" > "$OUT/images/LOCK"
 MSYS_NO_PATHCONV=1 docker cp "$image_box:/usr/local/share/picus/distribution" "$WORK/distribution"
 if python3 -c 'import sys' >/dev/null 2>&1; then python_bin=python3; else python_bin=python; fi
 "$python_bin" -B tools/distribution.py collect "$WORK/distribution" "$ARCH" "$OUT" "$EDGE_BASE_IMAGE"
-{ docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
-[ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
 checksums "$OUT"
 tar -C "$WORK" -czf - "$NAME" > "$WORK/$NAME.tar.gz"
 

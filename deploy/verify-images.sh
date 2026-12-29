@@ -100,14 +100,36 @@ verify_saved_bundle() {
   unset manifest members
 }
 
+# The lock identifies an image by its platform config. Classic Docker reports
+# that digest as .Id. A containerd store can return an index or manifest ID
+# instead. Resolve the immutable engine ID, never re-read a mutable tag.
+matches_locked_config() (
+  [ "$1" != "$2" ] || exit 0
+  # Older engines cannot select a platform on export. Only accept their
+  # default export when it contains one unambiguous configuration.
+  manifest=$(docker image save --platform "$IMAGE_PLATFORM" "$1" 2>/dev/null |
+    tar -xOf - manifest.json 2>/dev/null) ||
+    manifest=$(docker image save "$1" 2>/dev/null | tar -xOf - manifest.json 2>/dev/null) || exit 1
+  # Docker emits exactly one config for the requested platform. Reject an
+  # ambiguous export and never extract its layers into the filesystem.
+  printf '%s\n' "$manifest" | tr -d '[:space:]' | awk -v digest="${2#sha256:}" '
+    {
+      if (split($0, fields, /"Config":"/) != 2) exit 1
+      split(fields[2], config, /"/)
+      if (config[1] != "blobs/sha256/" digest && config[1] != digest ".json") exit 1
+    }
+    END {if (NR != 1) exit 1}'
+)
+
 verify_platform_id() {
-  [ "$1" = "$(awk '$5 == "package" {print $4}' "$IMAGE_LOCK")" ] ||
+  matches_locked_config "$1" "$(awk '$5 == "package" {print $4}' "$IMAGE_LOCK")" ||
     die "平台镜像 ID 与 Picus $VERSION ($IMAGE_PLATFORM) 的发布记录不符。"
 }
 
 image_matches() {
   actual=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$1" 2>/dev/null) &&
-    [ "$actual" = "$IMAGE_PLATFORM $2" ]
+    [ "${actual% *}" = "$IMAGE_PLATFORM" ] &&
+    matches_locked_config "${actual#* }" "$2"
 }
 
 prepare_image_set() (
@@ -124,6 +146,7 @@ prepare_image_set() (
     if [ -n "$BUNDLE" ]; then
       # Never silently fill a hole in a supplied archive from the cache or network.
       image_matches "$image" "$id" || die "离线镜像 $image 与清单中的架构或 ID 不符。"
+      [ "$image" != "$target" ] || continue
     elif image_matches "$target" "$id"; then
       continue
     elif ! image_matches "$id" "$id"; then
@@ -131,11 +154,12 @@ prepare_image_set() (
       [ -z "$registry" ] || source=$target
       docker pull --platform "$IMAGE_PLATFORM" "$source" || die "无法获取 $target，请提供对应版本的完整离线镜像包。"
       image_matches "$source" "$id" || die "镜像 $source 与发布清单中的架构或 ID 不符。"
+      [ "$source" != "$target" ] || continue
     fi
-    if ! image_matches "$target" "$id"; then
-      docker tag "$id" "$target"
-      image_matches "$target" "$id" || die "无法将 $target 指向发布清单中的镜像。"
-    fi
+    # Only the ID of the verified local object can be tagged on both stores.
+    local_id=${actual#* }
+    docker tag "$local_id" "$target"
+    image_matches "$target" "$local_id" || die "无法将 $target 指向发布清单中的镜像。"
   done
 )
 
@@ -207,7 +231,13 @@ dependency_tag_id() {
     die "无法确认依赖镜像标签 $1。"
   case $actual in
     "$IMAGE_PLATFORM $2" | "$IMAGE_PLATFORM $3") printf '%s\n' "${actual#* }" ;;
-    *) die "依赖镜像标签 $1 已指向其他镜像，未覆盖该标签。" ;;
+    *)
+      # Only the initial snapshot compares against the release config. Once
+      # recorded, both sides of a rollback must be exact local identities.
+      [ "${4:-}" = locked ] && [ "${actual% *}" = "$IMAGE_PLATFORM" ] &&
+        matches_locked_config "${actual#* }" "$3" ||
+        die "依赖镜像标签 $1 已指向其他镜像，未覆盖该标签。"
+      printf '%s\n' "${actual#* }" ;;
   esac
 }
 
@@ -218,7 +248,7 @@ save_dependency_images() (
   registry=$(env_get IMAGE_REGISTRY)
   while read -r ref old prior; do
     target=$(awk -v name="${ref#"$registry"}" '$3 == name {print $4}' "$IMAGE_LOCK")
-    after=$(dependency_tag_id "$ref" "$old" "$target") || exit 1
+    after=$(dependency_tag_id "$ref" "$old" "$target" locked) || exit 1
     printf '%s %s %s\n' "$ref" "$old" "$after"
   done > "$1/DEPENDENCY_IMAGES" <<EOF
 $2
@@ -236,7 +266,8 @@ restore_failed_dependencies() (
     [ -n "$target" ] && [ "$prior" != "$target" ] || continue
     actual=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$ref") || { failed=1; continue; }
     [ "${actual#* }" != "$prior" ] || continue
-    [ "$actual" = "$IMAGE_PLATFORM $target" ] && docker tag "$prior" "$ref" || failed=1
+    [ "${actual% *}" = "$IMAGE_PLATFORM" ] && matches_locked_config "${actual#* }" "$target" &&
+      docker tag "$prior" "$ref" || failed=1
   done <<EOF
 $1
 EOF
@@ -267,8 +298,9 @@ check_dependency_images() (
     die "升级备份中的依赖镜像记录缺失或与原站点不符。"
   while read -r ref old after; do
     if [ -f "$2/lib/images/LOCK" ]; then
-      awk -v name="${ref#"$registry"}" -v id="$old" -v p="$IMAGE_PLATFORM" '
-        $1 == p && $3 == name && $4 == id {ok=1} END {exit !ok}' "$2/lib/images/LOCK" ||
+      previous=$(awk -v name="${ref#"$registry"}" -v p="$IMAGE_PLATFORM" '
+        $1 == p && $3 == name {print $4}' "$2/lib/images/LOCK")
+      [ -n "$previous" ] && matches_locked_config "$old" "$previous" ||
         die "升级前运行的 $ref 与原版镜像清单不符。"
     fi
     image_matches "$old" "$old" || die "升级前的依赖镜像 $ref ($old) 已不在本机或架构不符。"

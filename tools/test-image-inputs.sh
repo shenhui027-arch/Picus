@@ -88,7 +88,13 @@ compose=compose.external-observability.yaml verify_image_inputs
 key() { printf 'cache/%s' "$(printf '%s' "$1" | tr '/:@' '___')"; }
 docker() {
   case $1 in
-    image) cat "$(key "$5")" ;;
+    image)
+      if [ "$2" = save ]; then
+        [ "$3 $4 $5" = "--platform linux/amd64 sha256:$index_id" ] || return 1
+        tar -cf - manifest.json
+      else
+        cat "$(key "$5")"
+      fi ;;
     inspect)
       [ "$2 $3 $4" = '-f {{.Config.Image}} {{.Image}} site-db' ] || die "错误的容器筛选"
       cat actual-images ;;
@@ -184,3 +190,20 @@ refuse verify_dependency_images "$work/backup"
 cp original-images actual-images
 verify_dependency_images "$work/backup"
 echo '通过：升级中止复原原标签，回退复原原容器镜像，拒绝覆盖外部改动'
+
+# A containerd store addresses an index by its engine ID. The release still
+# pins the platform config and rollback must keep a taggable local ID.
+index_id=$(digest original)
+printf 'linux/amd64 sha256:%s\n' "$index_id" > "$(key "sha256:$index_id")"
+cp "$(key "sha256:$index_id")" "$(key "$db")"
+printf '[{"Config":"blobs/sha256/%s","RepoTags":null}]' "$d" > manifest.json
+image_matches "$db" "sha256:$d"
+refuse image_matches "$db" "sha256:$o"
+cp "$(key "$obs")" "$(key "mirror/$db")"
+BUNDLE=offline.tar.gz prepare_image_set mirror/ "mirror/$db"
+cmp "$(key "sha256:$index_id")" "$(key "mirror/$db")"
+[ "$(dependency_tag_id "$db" "sha256:$old_db" "sha256:$d" locked)" = "sha256:$index_id" ]
+refuse dependency_tag_id "$db" "sha256:$old_db" "sha256:$d"
+printf '[{"Config":"blobs/sha256/%s"},{"Config":"blobs/sha256/%s"}]' "$d" "$o" > manifest.json
+refuse image_matches "$db" "sha256:$d"
+echo '通过：多架构存储按目标平台的配置核验，标签和回退使用本地镜像身份'

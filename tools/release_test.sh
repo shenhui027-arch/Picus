@@ -154,17 +154,20 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 SH
+TEST_PLATFORM_CONFIG=$(digest "$archive")
 for arch in amd64 arm64; do
-  TEST_ARCH=$arch sh "$repo/tools/image-inputs.sh" "$platform" "$arch" "$version" "$TEST_PLATFORM_ID" > "$work/inputs"
+  TEST_ARCH=$arch sh "$repo/tools/image-inputs.sh" "$platform" "$arch" "$version" "$TEST_PLATFORM_ID" "$TEST_PLATFORM_CONFIG" > "$work/inputs"
   selected=$TEST_AMD
   [ "$arch" != arm64 ] || selected=$TEST_ARM
   [ "$(wc -l < "$work/inputs")" -eq 3 ] || fail '镜像清单未去重'
+  grep -Fxq "linux/$arch core picus/picus:$version $TEST_PLATFORM_CONFIG package" "$work/inputs" ||
+    fail '平台镜像清单没有区分本地 ID 和离线包配置摘要'
   grep -Fxq "linux/$arch core pgvector/pgvector:pg17 $TEST_CONFIG docker.io/pgvector/pgvector@$selected" "$work/inputs" ||
     fail '镜像清单没有使用对应平台的来源和配置摘要'
   grep -Fxq "linux/$arch obs alpine:3.21 $TEST_CONFIG docker.io/library/alpine@$TEST_AMD" "$work/inputs" ||
     fail '单架构镜像来源不匹配'
 done
-if TEST_OS=windows sh "$repo/tools/image-inputs.sh" "$platform" amd64 "$version" "$TEST_PLATFORM_ID" > "$work/inputs"; then
+if TEST_OS=windows sh "$repo/tools/image-inputs.sh" "$platform" amd64 "$version" "$TEST_PLATFORM_ID" "$TEST_PLATFORM_CONFIG" > "$work/inputs"; then
   fail '单架构镜像未检查操作系统'
 fi
 printf '%s\n' '通过：按架构解析第三方来源和镜像 ID，拒绝非 Linux 配置'
