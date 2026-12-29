@@ -204,9 +204,11 @@ func (s *Service) Watch(incidentService *incidents.Service) {
 // onChange runs inside the incident's transaction: it only writes rows and queues jobs.
 func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
 	if change.Kind == incidents.ChangeCycleRecoveryRetracted {
-		_, err := tx.Exec(ctx, stopDeliverySQL+`cycle_id = $6 AND event = 'resolved'`,
-			append(stopArgs("recovery_retracted"), change.Cycle.ID)...)
-		return err
+		if _, err := tx.Exec(ctx, stopDeliverySQL+`cycle_id = $6 AND event = 'resolved'`,
+			append(stopArgs("recovery_retracted"), change.Cycle.ID)...); err != nil {
+			return err
+		}
+		return retractDigestRecovery(ctx, tx, change.Cycle.ID)
 	}
 	if change.Quiet || s.cfg.Notifications.Mode == config.NotifyConclusionsOnly {
 		return nil
@@ -524,6 +526,13 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			}
 			if claim.at.IsZero() {
 				return true, tx.Commit(ctx)
+			}
+			if event == "digest" {
+				// A recovery may have been retracted since the initial read.
+				// This snapshot is protected by the delivery claim's row lock.
+				if err := tx.QueryRow(ctx, `SELECT message FROM notify_deliveries WHERE id = $1`, id).Scan(&message); err != nil {
+					return false, err
+				}
 			}
 
 			if sendErr == nil && threadKey != "" {

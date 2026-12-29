@@ -196,16 +196,20 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				WHERE lower(recipient) = $1 AND status = 'held' AND event = 'updated'
 				  AND incident_id IN (`+incidents.SuppressedIncidentIDsSQL+`)
 				RETURNING id
+			), held AS (
+				SELECT d.* FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id AND c.enabled
+				WHERE lower(d.recipient) = $1 AND d.status = 'held'
+				  AND d.id NOT IN (SELECT id FROM skipped)
+				ORDER BY d.id FOR UPDATE OF d
 			)
 			SELECT d.channel_id, d.target_revision, (array_agg(d.recipient ORDER BY d.id))[1], array_agg(d.id ORDER BY d.id),
 					jsonb_agg(jsonb_build_object('event', d.event, 'title', d.title, 'link', d.message->>'link',
 						'incident', jsonb_build_object('status', COALESCE(d.message #>> '{incident,activity,status}',
 							d.message #>> '{incident,status}', ''),
-							'activity', CASE WHEN d.event = 'resolved' AND d.message #>> '{incident,activity,manual_resolve_while_firing}' = 'true'
-								THEN jsonb_build_object('status', 'resolved', 'manual_resolve_while_firing', true) END)) ORDER BY d.id)
-				FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id AND c.enabled
-				WHERE lower(d.recipient) = $1 AND d.status = 'held'
-				  AND d.id NOT IN (SELECT id FROM skipped)
+							'activity', CASE WHEN d.event = 'resolved'
+								THEN jsonb_build_object('id', d.cycle_id, 'status', 'resolved',
+									'manual_resolve_while_firing', d.message #>> '{incident,activity,manual_resolve_while_firing}' = 'true') END)) ORDER BY d.id)
+				FROM held d
 				GROUP BY d.channel_id, d.target_revision ORDER BY min(d.id) LIMIT $2`, recipient, slots)
 			if err != nil {
 				return fmt.Errorf("read held email deliveries: %w", err)
@@ -232,8 +236,10 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				if err != nil {
 					return fmt.Errorf("record email digest: %w", err)
 				}
-				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'digested'
-					WHERE id = ANY($1::bigint[]) AND status = 'held'`, group.IDs); err != nil {
+				// Keep the source-to-digest link private to the stored recovery.
+				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'digested',
+					message = CASE WHEN event = 'resolved' THEN message || jsonb_build_object('digest_id', $2::bigint) ELSE message END
+					WHERE id = ANY($1::bigint[]) AND status = 'held'`, group.IDs, id); err != nil {
 					return fmt.Errorf("merge held email deliveries: %w", err)
 				}
 				if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
@@ -243,6 +249,48 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 			return nil
 		})
 		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The source rows were locked when the digest was assembled. After stopping
+// held recoveries, this fresh snapshot also sees a concurrent flush's commit.
+func retractDigestRecovery(ctx context.Context, tx pgx.Tx, cycleID int64) error {
+	rows, err := tx.Query(ctx, `SELECT id, message FROM notify_deliveries
+		WHERE id IN (SELECT (message->>'digest_id')::bigint FROM notify_deliveries
+			WHERE cycle_id = $1 AND event = 'resolved' AND status = 'digested')
+		AND event = 'digest' AND retry_blocked_reason = ''
+		AND (status IN ('pending','retrying','failed') OR
+			(status = 'skipped' AND error_info->>'code' = 'notify.delivery_unknown'))
+		ORDER BY id FOR UPDATE`, cycleID)
+	if err != nil {
+		return err
+	}
+	digests, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID  int64
+		Msg Message
+	}])
+	if err != nil {
+		return err
+	}
+	for _, d := range digests {
+		msg := d.Msg
+		msg.Digest = slices.DeleteFunc(msg.Digest, func(item Message) bool {
+			return item.Event == "resolved" && item.Incident != nil && item.Incident.Activity != nil && item.Incident.Activity.ID == cycleID
+		})
+		if len(msg.Digest) == 0 {
+			if err := stopDeliveries(ctx, tx, []int64{d.ID}, "recovery_retracted", "system"); err != nil {
+				return err
+			}
+			continue
+		}
+		// Keep the existing job, backoff, claim and attempt history. A sender
+		// already past hand-off has its own snapshot and can record its receipt.
+		msg.Title = fmt.Sprintf("%d 条告警通知已合并", len(msg.Digest))
+		if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET message = $2, title = $3 WHERE id = $1`,
+			d.ID, msg, msg.Title); err != nil {
 			return err
 		}
 	}

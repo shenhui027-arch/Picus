@@ -226,6 +226,50 @@ func TestEmailThreadAndUpdateWindow(t *testing.T) {
 	}
 }
 
+func TestRetractedRecoveryIsRemovedFromQueuedDigests(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 2)
+	ctx := t.Context()
+	// Hold both workers before hand-off, including one that may have
+	// already read the original snapshot when the recovery is retracted.
+	ops := sync.OnceFunc(testService.lockEmailRecipient("ops@example.com"))
+	dba := sync.OnceFunc(testService.lockEmailRecipient("dba@example.com"))
+	defer ops()
+	defer dba()
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+		(channel_id, event, cycle_id, title, message, status, recipient) VALUES
+		($1,'resolved',17,'撤回恢复','{}','held','ops@example.com'),
+		($1,'created',17,'保留首报','{}','held','ops@example.com'),
+		($1,'resolved',18,'保留恢复','{}','held','ops@example.com'),
+		($1,'resolved',17,'撤回恢复','{}','held','dba@example.com')`, channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	if _, err := testPool.Exec(ctx, `UPDATE notify_deliveries SET status='retrying', attempts=1
+		WHERE channel_id=$1 AND event='digest' AND recipient='ops@example.com'`, channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	ops()
+	dba()
+	waitFor(t, 10*time.Second, "both digests to finish", func() bool {
+		var n int
+		return testPool.QueryRow(ctx, `SELECT count(*) FROM notify_deliveries WHERE channel_id=$1
+			AND event='digest' AND status IN ('sent','skipped')`, channel.ID).Scan(&n) == nil && n == 2
+	})
+	got := waitMails(t, smtp, 1)[0]
+	if len(got.To) != 1 || got.To[0] != "ops@example.com" || strings.Contains(got.Text+got.HTML, "撤回恢复") ||
+		!strings.Contains(got.Text, "保留首报") || !strings.Contains(got.Text, "保留恢复") {
+		t.Fatalf("unexpected digest to %v: %s", got.To, got.Text)
+	}
+	for _, d := range allDeliveries(t) {
+		if d.Event == "digest" && ((d.Recipient == "ops@example.com" && d.Attempts != 2) ||
+			(d.Recipient == "dba@example.com" && (d.Attempts != 0 || d.RetryBlockedReason != "recovery_retracted"))) {
+			t.Fatalf("unexpected digest outcome: %+v", d)
+		}
+	}
+}
+
 func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
 	smtp := newFakeSMTP(t)
 	channel := emailSetup(t, smtp, 1)
