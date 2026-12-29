@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -61,6 +62,52 @@ func TestKnowledgeSearchLinkedDocuments(t *testing.T) {
 
 	if out, asked := run(`{"query":"连接数打满"}`); out["linked"] != nil || asked != "" {
 		t.Fatalf("linked without being asked: %s, neighbors = %q", out["linked"], asked)
+	}
+}
+
+func TestKnowledgeSearchFiltersInvestigationNeighbors(t *testing.T) {
+	// Only the first page has neighbors. Its first hit is excluded, and a
+	// neighbor of the other hit becomes a direct hit on the next page.
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/incidents/5":
+			fmt.Fprint(w, `{"group":{"members":[{"id":6}]}}`)
+		case "/api/v1/knowledge/search":
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `{"total":3,"items":[{"document":{"id":13,"title":"补位文档"}}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"total":3,"items":[
+				{"document":{"id":8,"title":"同组案例","incident_id":6}},
+				{"document":{"id":9,"title":"手册"}}],
+				"neighbors":[
+					{"document":{"id":10,"title":"本事件","incident_id":5},"via_document":{"id":9,"title":"手册"}},
+					{"document":{"id":11,"title":"同组复盘","incident_id":6},"via_document":{"id":9,"title":"手册"}},
+					{"document":{"id":12,"title":"关联已排除的案例"},"via_document":{"id":8,"title":"同组案例"}},
+					{"document":{"id":13,"title":"补位文档"},"via_document":{"id":9,"title":"手册"}},
+					{"document":{"id":14,"title":"检查单"},"via_document":{"id":9,"title":"手册"}}
+				]}`)
+		default:
+			t.Fatalf("unexpected request: %s", r.URL)
+		}
+	})
+	tool := toolNamed(t, Builtin(api, nil, nil), "search_knowledge")
+	res, err := tool.Run(WithIncident(t.Context(), 5), viewer, json.RawMessage(`{"query":"连接数","neighbors":true,"limit":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type doc struct {
+		ID int64 `json:"document_id"`
+	}
+	var out struct {
+		Hits   []doc `json:"hits"`
+		Linked []doc `json:"linked"`
+	}
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Hits, []doc{{9}, {13}}) || !reflect.DeepEqual(out.Linked, []doc{{14}}) {
+		t.Fatalf("unexpected investigation evidence: %s", res.Content)
 	}
 }
 
