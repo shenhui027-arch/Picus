@@ -206,8 +206,37 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		res.Observation = agent.ObservationNoData
 		return res, nil
 	}
-	for _, service := range []string{a.Service, a.Client, a.Server} {
-		res.Targets = appendTarget(res.Targets, map[string]string{"service_name": service})
-	}
+	res.Targets = apmTargets(a.View, q, out)
 	return res, nil
+}
+
+func apmTargets(view string, q url.Values, out map[string]json.RawMessage) []agent.Target {
+	if (view == "edges" || view == "latency" || view == "baseline") && (q.Has("client") || q.Has("server")) {
+		var targets []agent.Target
+		for _, side := range []string{"client", "server"} {
+			targets = appendTarget(targets, map[string]string{
+				"service_name":           q.Get(side),
+				"service_namespace":      q.Get(side + "_service_namespace"),
+				"deployment_environment": q.Get(side + "_deployment_environment"),
+			})
+		}
+		return targets
+	}
+	namespace, environment := q.Get("namespace"), q.Get("environment")
+	switch view {
+	case "trace-logs":
+		namespace, environment = "", ""
+	case "profiles":
+		// A profile source can lack one or both requested identity labels.
+		scope := string(out["aggregation_scope"])
+		if scope != `"identity"` && scope != `"namespace"` {
+			namespace = ""
+		}
+		if scope != `"identity"` && scope != `"environment"` {
+			environment = ""
+		}
+	}
+	return appendTarget(nil, map[string]string{
+		"service_name": q.Get("service"), "service_namespace": namespace, "deployment_environment": environment,
+	})
 }

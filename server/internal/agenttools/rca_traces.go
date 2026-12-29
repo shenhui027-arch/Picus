@@ -111,7 +111,14 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		}
 		out.Slow = append(out.Slow, rcaSlowOutput{row.Service, row.Operation, row.Peer, row.Gap, number(float64(row.SlowMedian) / float64(time.Millisecond)), normal, row.NormalKnown, number(row.Share), rcaExampleIDs(row.TraceIDs)})
 	}
-	verdict := t.traceSummaryVerdict(a, fault, resp)
+	complete := rca.FaultCoverageComplete(resp.FaultKnown, resp.FaultUnknown, s.SlowThresholdMS != nil,
+		len(resp.Incomplete) > 0 || len(resp.Missing) > 0, out.ScopeUnverified)
+	// A normal sample has no error or slow location. Bind it to the service
+	// selected by TraceQL. resp.Services also includes baseline-only spans.
+	if len(targets) == 0 && a.Service != "" && complete {
+		targets = appendTarget(targets, out.serviceLabels(a.Service, a.Service))
+	}
+	verdict := t.traceSummaryVerdict(a, fault, resp, complete)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -130,7 +137,7 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		return finish(concluded(out, summary, verdict))
 	}
 	res, err := result(out, summary)
-	if resp.FaultKnown > 0 && resp.Failed == 0 && resp.Slow == 0 && !traceCoverageComplete(a, resp) {
+	if resp.FaultKnown > 0 && resp.Failed == 0 && resp.Slow == 0 && !complete {
 		res.Observation = agent.ObservationPartialScan
 	}
 	return finish(res, err)
@@ -144,13 +151,8 @@ func rcaSubject(service string) string {
 	return "服务 " + service + " 及其上下游"
 }
 
-func traceCoverageComplete(a rcaArgs, resp telemetry.RCATracesResponse) bool {
-	return rca.FaultCoverageComplete(resp.FaultKnown, resp.FaultUnknown, resp.Sampling.SlowThresholdMS != nil,
-		len(resp.Incomplete) > 0 || len(resp.Missing) > 0, a.scopeOutput(resp.Scoped, resp.ScopeUnverified).ScopeUnverified)
-}
-
 // A partial sample may establish a failure but cannot rule one out.
-func (t *toolset) traceSummaryVerdict(a rcaArgs, fault window, resp telemetry.RCATracesResponse) string {
+func (t *toolset) traceSummaryVerdict(a rcaArgs, fault window, resp telemetry.RCATracesResponse, complete bool) string {
 	if t.verdicts.Off || resp.Failed > t.verdicts.TraceErrors || resp.Slow > 0 || len(resp.Errors) > 0 || len(resp.Slows) > 0 {
 		return ""
 	}
@@ -160,7 +162,7 @@ func (t *toolset) traceSummaryVerdict(a rcaArgs, fault window, resp telemetry.RC
 		return noDataConclusion("trace_error_summary", rcaSubject(a.Service), t.span(fault), source,
 			"故障窗内没有可判定的调用链", "可能没有请求、采样失败或根请求结果未知。", blind...)
 	}
-	if !traceCoverageComplete(a, resp) {
+	if !complete {
 		return ""
 	}
 	slow := fmt.Sprintf("慢调用阈值 %v ms", number(*resp.Sampling.SlowThresholdMS))

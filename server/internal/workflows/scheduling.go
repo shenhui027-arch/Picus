@@ -476,6 +476,8 @@ func deliveryOutcome(wait *waitState, byID map[int64]notify.DeliveryState, stopp
 				switch d.ErrorParams["reason"] {
 				case "workflow_cancelled":
 					reason = "cancelled"
+				case "workflow_run_interrupted":
+					reason = "interrupted"
 				case "step_timeout":
 					reason = "timeout"
 				}
@@ -612,11 +614,10 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx, timezone string) (int64,
 	return count, nil
 }
 
-// interruptRun ends a run as interrupted, in one transaction: steps that were running or
-// waiting_approval become unknown when their type is notify or propose and failed otherwise, both
-// with reason interrupted; pending steps are skipped with reason run_ended; the run gets status
-// interrupted, reason interrupted, finished_at now. Pending requests filed by the run are
-// withdrawn in that transaction. The orphan sweep must recheck ownership after locking.
+// interruptRun stops outstanding deliveries and records their receipts before
+// clearing waits. Other unfinished notifications and proposals have unknown
+// outcomes. Pending requests are withdrawn in the same transaction.
+// The orphan sweep must recheck ownership after locking.
 // A driver interrupting its own run is still registered until this transaction ends.
 func (m *Module) interruptRun(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
@@ -634,6 +635,9 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		}
 		if status != RunRunning || (orphanOnly && m.hasDriver(runID)) {
 			return nil
+		}
+		if err := m.stopNotifications(ctx, tx, runID, "workflow_run_interrupted"); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, interruptStepsSQL+` AND run_id = $1`, runID); err != nil {
 			return fmt.Errorf("interrupt workflow steps: %w", err)

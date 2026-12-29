@@ -131,6 +131,60 @@ func TestWorkflowDeliveryClaimHonorsDeadlineBeforeSettlement(t *testing.T) {
 	expectStep(t, steps, "retry", StepFailed, "timeout")
 }
 
+func TestMarkInterruptedStopsOnlyWaitingNotifications(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	e, sender, run, ids := parkedNotifications(t, func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}, "queued", "retry", "manual")
+	e.m.wg.Wait()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Completing one branch wakes the run. Its explicit retry is independent
+	// of the two outstanding waits when the new driver is lost.
+	exec(`UPDATE notify_deliveries SET status = 'failed', attempts = 1 WHERE id = $1`, ids["manual"])
+	if err := e.m.settleRun(ctx, run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expectStep(t, e.steps(run.ID), "manual", StepFailed, "delivery_failed")
+	exec(`UPDATE notify_deliveries SET status = 'pending' WHERE id = $1`, ids["manual"])
+	exec(`UPDATE notify_deliveries SET status = 'retrying', attempts = 1 WHERE id = $1`, ids["retry"])
+	if ok, err := claimRun(ctx, testPool, run.ID); err != nil || !ok {
+		t.Fatalf("claim resumed run: ok=%v, err=%v", ok, err)
+	}
+	exec(`UPDATE workflow_run_steps SET deadline_at = now() - interval '1 second' WHERE run_id = $1 AND step_id = 'retry'`, run.ID)
+	if err := e.m.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE jobs SET run_at = now() + interval '1 hour' WHERE kind <> 'notify_send'`)
+	if err := sender.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Stop(ctx)
+	waitForNotificationJobs(t, ctx)
+	states, err := e.m.deps.Notifier.Deliveries(ctx, []int64{ids["queued"], ids["retry"], ids["manual"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := indexDeliveries(states)
+	if calls.Load() != 1 || byID[ids["manual"]].Status != "sent" {
+		t.Fatalf("only the completed branch's manual retry should send: calls=%d, deliveries=%+v", calls.Load(), states)
+	}
+	steps := e.steps(run.ID)
+	for _, id := range []string{"queued", "retry"} {
+		expectStep(t, steps, id, StepFailed, "interrupted")
+		d := byID[ids[id]]
+		if d.Status != "failed" || d.ErrorCode != "notify.delivery_abandoned" || d.ErrorParams["reason"] != "workflow_run_interrupted" {
+			t.Fatalf("interrupted delivery %s: %+v", id, d)
+		}
+	}
+}
+
 func TestRevocationStopsOnlyUnsentWorkflowNotifications(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

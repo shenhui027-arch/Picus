@@ -236,14 +236,16 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			probeWarning = message
 		}
 	}
+	// The requested lookback discovers services. Health observations only cover the rate window.
+	observed := window{start: win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second), end: win.end}
 	if n := a.TopErrorRate; n != nil {
-		return resp.errorRanking(win, *n, warnings, probeWarning)
+		return resp.errorRanking(observed, *n, warnings, probeWarning)
 	}
 
 	out, names, targets := resp.overview(win, want)
 	out.Warnings = warnings
 	if probeWarning != "" {
-		return partialServiceOverview(win, targets, out, probeWarning)
+		return partialServiceOverview(observed, targets, out, probeWarning)
 	}
 	if want != "" && out.Total == 0 && out.Components.Total == 0 {
 		if len(names) == 0 {
@@ -266,8 +268,8 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	}
 
 	summary := out.summary(want)
-	finish := win.withTargets(targets)
-	if verdict := t.serviceOverviewVerdict(&out, want, win); verdict != "" {
+	finish := observed.withTargets(targets)
+	if verdict := t.serviceOverviewVerdict(&out, want, observed); verdict != "" {
 		return finish(concluded(out, summary, verdict))
 	}
 	return finish(result(out, summary))
@@ -280,8 +282,6 @@ func partialServiceOverview(win window, targets []agent.Target, value any, warni
 }
 
 func (resp *serviceOverviewResponse) errorRanking(win window, n int, warnings []string, probeWarning string) (agent.ToolResult, error) {
-	// The requested lookback is for discovery. The ranking only covers the rate window.
-	win.start = win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second)
 	ranking := ServiceErrorRanking{
 		Window: win.out(), RateWindowSec: resp.WindowSeconds, TraceMetrics: resp.TraceMetrics,
 		Total: resp.Total, TopErrorRate: n, Services: []RankedService{}, Warnings: warnings,
