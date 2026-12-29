@@ -407,6 +407,7 @@ picus_ready() {
 
 pg_healthy() {
   id=$(dc ps -q postgres 2> /dev/null) && [ -n "$id" ] &&
+    [ "$id" = "${1:-$id}" ] &&
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$id" 2> /dev/null)" = healthy ]
 }
 
@@ -1128,15 +1129,29 @@ prune_backups() {  # prune_backups <dir> <keep> <database host> [upgrade]
 }
 
 pg_up() {  # restoring needs postgres even when the platform is down
-  if ! pg_healthy; then
-    dc up -d --pull never --no-build --no-deps postgres || return 1
-    n=0
-    until pg_healthy; do
-      n=$((n + 1))
-      [ "$n" -lt 40 ] || return 1
-      sleep 3
-    done
-  fi
+  original_pg=""
+  case $CMD in
+    upgrade | rollback)
+      # Compose up can recreate a stopped database from a moved local tag,
+      # even with --pull never. Only start the site's original container.
+      original_pg=$(dc ps -aq postgres) || return 1
+      case $original_pg in
+        '' | *[[:space:]]*) die "无法唯一确认原站点的 PostgreSQL 容器，已中止操作。" ;;
+      esac
+      pg_state=$(docker inspect -f '{{.Name}} {{.State.Running}}' "$original_pg") || return 1
+      case $pg_state in
+        '/postgres true') ;;
+        '/postgres false') docker start "$original_pg" > /dev/null || return 1 ;;
+        *) die "原站点的 PostgreSQL 容器名称不符，已中止操作。" ;;
+      esac ;;
+    *) pg_healthy || dc up -d --pull never --no-build --no-deps postgres || return 1 ;;
+  esac
+  n=0
+  until pg_healthy "$original_pg"; do
+    n=$((n + 1))
+    [ "$n" -lt 40 ] || return 1
+    sleep 3
+  done
   check_active_database
 }
 

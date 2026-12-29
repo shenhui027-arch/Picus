@@ -169,7 +169,8 @@ func (s EvidenceScope) matches(targets []agent.Target) bool {
 func (s EvidenceScope) matchTargets(targets []agent.Target) (matched, scoped bool) {
 	expected := make(map[string]string)
 	for key, value := range s.labels {
-		if incidents.IsScopeLabel(key) && strings.TrimSpace(value) != "" {
+		// OTel's service instance is independent of the Prometheus scrape target.
+		if (incidents.IsScopeLabel(key) || key == "service_instance_id") && strings.TrimSpace(value) != "" {
 			expected[key] = strings.TrimSpace(value)
 		}
 	}

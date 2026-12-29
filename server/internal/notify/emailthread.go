@@ -258,19 +258,33 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 // The source rows were locked when the digest was assembled. After stopping
 // held recoveries, this fresh snapshot also sees a concurrent flush's commit.
 func retractDigestRecovery(ctx context.Context, tx pgx.Tx, cycleID int64) error {
-	// Older senders copied the title and link but neither ID. In that case
-	// only consider later digests of the same channel and recipient. Never
-	// infer the identity of a tagged entry from its displayed content.
+	// Older senders copied the title and link but neither ID. Require a
+	// one-to-one match between a source and an untagged entry, including
+	// already sent digests in the count. IDs only rule out impossible pairs.
 	rows, err := tx.Query(ctx, `WITH sources AS (
-		SELECT id, channel_id, recipient, title, message->>'link' AS link, (message->>'digest_id')::bigint AS digest_id
+		SELECT id, channel_id, lower(recipient) AS recipient, title, COALESCE(message->>'link', '') AS link,
+			(message->>'digest_id')::bigint AS digest_id
 		FROM notify_deliveries WHERE cycle_id = $1 AND event = 'resolved' AND status = 'digested'
 	), affected AS (
 		SELECT DISTINCT digest_id AS id, NULL::jsonb AS legacy FROM sources WHERE digest_id IS NOT NULL
 		UNION ALL
 		SELECT d.id, jsonb_agg(jsonb_build_object('title', s.title, 'link', s.link))
-		FROM sources s JOIN notify_deliveries d ON d.channel_id = s.channel_id AND d.id > s.id
-			AND lower(d.recipient) = lower(s.recipient)
-		WHERE s.digest_id IS NULL AND d.event = 'digest' AND d.status IN ('pending','retrying','failed','skipped')
+		FROM sources s CROSS JOIN LATERAL (
+			SELECT min(m.id) AS id
+			FROM notify_deliveries m CROSS JOIN LATERAL jsonb_array_elements(m.message->'digest') item
+			WHERE m.channel_id = s.channel_id AND m.id > s.id AND m.event = 'digest'
+				AND lower(m.recipient) = s.recipient AND item->>'event' = 'resolved'
+				AND COALESCE(item #>> '{incident,activity,id}', '0') = '0'
+				AND item->>'title' = s.title AND COALESCE(item->>'link', '') = s.link
+			HAVING count(*) = 1
+		) d
+		WHERE s.digest_id IS NULL AND NOT EXISTS (
+			SELECT 1 FROM notify_deliveries other
+			WHERE other.channel_id = s.channel_id AND other.id < d.id AND other.id <> s.id
+				AND other.event = 'resolved' AND other.status = 'digested' AND other.message->>'digest_id' IS NULL
+				AND lower(other.recipient) = s.recipient AND other.title = s.title
+				AND COALESCE(other.message->>'link', '') = s.link
+		)
 		GROUP BY d.id
 	)
 	SELECT d.id, d.message, a.legacy FROM affected a JOIN notify_deliveries d ON d.id = a.id
