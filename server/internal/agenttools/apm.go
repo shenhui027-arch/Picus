@@ -206,37 +206,54 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		res.Observation = agent.ObservationNoData
 		return res, nil
 	}
-	res.Targets = apmTargets(a.View, q, out)
+	res.Targets = a.targets(out)
 	return res, nil
 }
 
-func apmTargets(view string, q url.Values, out map[string]json.RawMessage) []agent.Target {
-	if (view == "edges" || view == "latency" || view == "baseline") && (q.Has("client") || q.Has("server")) {
-		var targets []agent.Target
-		for _, side := range []string{"client", "server"} {
-			targets = appendTarget(targets, map[string]string{
-				"service_name":           q.Get(side),
-				"service_namespace":      q.Get(side + "_service_namespace"),
-				"deployment_environment": q.Get(side + "_deployment_environment"),
-			})
+func (a apmArgs) targets(out map[string]json.RawMessage) []agent.Target {
+	var targets []agent.Target
+	add := func(service string, namespace, environment *string) {
+		if strings.TrimSpace(service) == "" {
+			return
 		}
-		return targets
+		// Metric selectors distinguish an omitted dimension from an equality
+		// with "", which selects only series without that label.
+		labels := map[string]string{"service_name": service}
+		if namespace != nil {
+			labels["service_namespace"] = *namespace
+		}
+		if environment != nil {
+			labels["deployment_environment"] = *environment
+		}
+		targets = append(targets, agent.Target{Labels: labels})
 	}
-	namespace, environment := q.Get("namespace"), q.Get("environment")
-	switch view {
+	switch a.View {
+	case "edges", "latency", "baseline":
+		if a.Client != "" || a.Server != "" {
+			add(a.Client, a.ClientNamespace, a.ClientEnvironment)
+			add(a.Server, a.ServerNamespace, a.ServerEnvironment)
+			return targets
+		}
+	case "coverage", "compare":
+		// These trace filters only constrain nonempty values.
+		if a.Namespace != nil && *a.Namespace == "" {
+			a.Namespace = nil
+		}
+		if a.Environment != nil && *a.Environment == "" {
+			a.Environment = nil
+		}
 	case "trace-logs":
-		namespace, environment = "", ""
+		a.Namespace, a.Environment = nil, nil
 	case "profiles":
 		// A profile source can lack one or both requested identity labels.
 		scope := string(out["aggregation_scope"])
 		if scope != `"identity"` && scope != `"namespace"` {
-			namespace = ""
+			a.Namespace = nil
 		}
 		if scope != `"identity"` && scope != `"environment"` {
-			environment = ""
+			a.Environment = nil
 		}
 	}
-	return appendTarget(nil, map[string]string{
-		"service_name": q.Get("service"), "service_namespace": namespace, "deployment_environment": environment,
-	})
+	add(a.Service, a.Namespace, a.Environment)
+	return targets
 }

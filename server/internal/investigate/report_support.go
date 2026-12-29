@@ -152,33 +152,52 @@ func (s EvidenceScope) Supports(source agent.Step) (compatible, known bool) {
 		}
 		return true, false
 	}
-	if !s.matches(source.Targets) {
+	matched, scoped := s.matchTargets(source.Targets)
+	if !matched {
 		return false, true
 	}
-	return true, source.Span != nil && !s.start.IsZero() && !s.end.IsZero()
+	return true, scoped && source.Span != nil && !s.start.IsZero() && !s.end.IsZero()
 }
 
 func (s EvidenceScope) matches(targets []agent.Target) bool {
-	for _, target := range targets {
-		if s.matchesTarget(target.Labels) {
-			return true
-		}
-	}
-	return false
+	matched, _ := s.matchTargets(targets)
+	return matched
 }
 
-func (s EvidenceScope) matchesTarget(labels map[string]string) bool {
-	for key, value := range labels {
-		if incidents.IsScopeLabel(key) {
-			observed, expected := strings.TrimSpace(value), strings.TrimSpace(s.labels[key])
-			if key == "namespace" && s.namespace != "" {
-				expected = s.namespace
-			}
-			if observed != "" && expected != "" && observed != expected {
-				return false
-			}
+// All required dimensions must belong to the same matching object. A missing
+// key is unknown, while a present key (including "") is an exact constraint.
+func (s EvidenceScope) matchTargets(targets []agent.Target) (matched, scoped bool) {
+	expected := make(map[string]string)
+	for key, value := range s.labels {
+		if incidents.IsScopeLabel(key) && strings.TrimSpace(value) != "" {
+			expected[key] = strings.TrimSpace(value)
 		}
 	}
+	if s.namespace != "" {
+		expected["namespace"] = s.namespace
+	}
+nextTarget:
+	for _, target := range targets {
+		complete := true
+		for key, want := range expected {
+			got, present := target.Labels[key]
+			if !present {
+				complete = false
+			} else if strings.TrimSpace(got) != want {
+				continue nextTarget
+			}
+		}
+		if s.matchesObject(target.Labels) {
+			if complete {
+				return true, true
+			}
+			matched = true
+		}
+	}
+	return matched, false
+}
+
+func (s EvidenceScope) matchesObject(labels map[string]string) bool {
 	names := incidents.ExactObjectNames(labels, "")
 	observedService := strings.TrimSpace(cmp.Or(labels["service"], labels["service_name"]))
 	expectedService := strings.TrimSpace(cmp.Or(s.service, s.labels["service"], s.labels["service_name"]))
