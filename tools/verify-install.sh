@@ -17,10 +17,11 @@
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
 if [[ ${1:-} == --release && $# -ge 3 ]]; then
-  shift
+  record=$2 previous=$3
+  shift 3
   if python3 -c 'import sys' >/dev/null 2>&1; then python_bin=python3; else python_bin=python; fi
   # The verifier checks the original bytes before starting DinD and validates the complete transcript.
-  exec "$python_bin" -B tools/verify_release.py "$1" --offline "$2" --bash "$BASH" "${:3}"
+  exec "$python_bin" -B tools/verify_release.py "$record" --offline "$previous" --bash "$BASH" "$@"
 fi
 KEEP=0
 if [[ ${1:-} == --keep ]]; then
@@ -93,6 +94,7 @@ machine() {  # machine <phase> <network> [dockerd options]
 if [[ ${1:-} == --matrix ]]; then
   shift
   prev_dir=$1 dist=$2 arch=$3 old=$4 new=$5
+  shift 2
   machine_options=(--pull=never)
   for pair in "$old" "$new"; do
     if [[ $pair == "$old" ]]; then base=$prev_dir; else base=$dist; fi
@@ -104,7 +106,7 @@ if [[ ${1:-} == --matrix ]]; then
     machine "$phase" none
     box=$ID-$phase
     [[ $(docker inspect -f '{{.HostConfig.NetworkMode}}' "$box") == none ]]
-    docker exec -i -e PICUS_PACKAGE_CYCLE=1 "$box" sh -eu -s -- "$phase" "${:3}" < tools/verify-package-cycle.sh
+    docker exec -i -e PICUS_PACKAGE_CYCLE=1 "$box" sh -eu -s -- "$phase" "$@" < tools/verify-package-cycle.sh
     docker stop "$box" >/dev/null
   done
   exit 0

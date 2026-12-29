@@ -22,16 +22,18 @@ if (( $# )); then
   dirty=$(git status --porcelain -- server tools)
   mkdir -p dist
   report=$(mktemp "dist/skill-clients-$2.XXXXXXXX")
-  profile=$2
+  suite=$2
+  shift 2
+  profile=$suite
   [[ $profile != core ]] || profile=
-  ONLY=$profile PICUS_IT_REPORT="$ROOT/$report" bash tools/skill-clients-it.sh "${:3}"
+  ONLY=$profile PICUS_IT_REPORT="$ROOT/$report" bash tools/skill-clients-it.sh "$@"
   "$python_bin" -B tools/release_evidence.py "$report"
   after=$(git status --porcelain -- server tools)
   head=$(git rev-parse HEAD)
   if [[ -n $dirty || -n $after || $head != "$revision" ]]; then
     echo "仅供开发自测，源码有本地修改或运行中提交发生变化：$report"
   else
-    printf '\n<!-- picus-it %s %s -->\n' "$revision" "$2" >> "$report"
+    printf '\n<!-- picus-it %s %s -->\n' "$revision" "$suite" >> "$report"
     echo "真实依赖记录（仅表中通过项）：$report"
   fi
   exit 0
@@ -198,6 +200,7 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
 step deploy/upgrade-mock env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/verify-upgrade-offline.sh && sh tools/test-image-inputs.sh'
 step deploy/operations env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/test_ops_cli.sh && sh tools/test_layout015.sh'
 step deploy/native "$python_bin" -B tools/test_native_release.py
+step release/arguments bash tools/test-release-arguments.sh
 step release/identity "$python_bin" -B tools/test_verify_release.py
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool "$PROM_IMAGE" test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml
