@@ -188,9 +188,14 @@ case $1 in
           printf '%s\n' "$service"
         done ;;
       'ps -aq')
+        if [ "${3:-}" = postgres ]; then
+          printf '%s\n' "${VERIFY_PG_CONTAINERS-postgres-id}"
+          exit 0
+        fi
         [ "$#" != 2 ] || printf '%s\n' dependency-id
         [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
-      'ps -q') [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ] || printf '%s\n' postgres-id ;;
+      'ps -q')
+        [ -e "$VERIFY_IMAGES/postgres-stopped" ] || [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ] || printf '%s\n' postgres-id ;;
       'exec -T')
         case "$3 $4 ${5:-} ${6:-}" in
           'postgres sh -c pg_dump '*)
@@ -327,6 +332,7 @@ case $1 in
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
         done
         if [ "$*" = 'up -d --pull never --no-build --no-deps postgres' ]; then
+          [ ! -e "$VERIFY_IMAGES/postgres-stopped" ] || fail '原容器停机时不能按漂移的标签重建数据库'
           if [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ]; then
             read -r volume expected pending < "${compose_env%/*}/.picus-data"
             [ "$expected" = initialize ] && [ "${#pending}" -eq 64 ] && [ "$volume" = "$(cat "$VERIFY_DATA_ROOT/.picus-volume")" ] ||
@@ -423,9 +429,15 @@ case $1 in
           $1 == "image:" {sub(/^.*[}]/, "", $2); print reg $2, ($2=="pgvector/pgvector:pg17-legacy" ? old : id)}' "$VERIFY_IMAGES/../install/compose.yaml" ;;
       '-f {{.MountLabel}} picus-id') printf '%s\n' labels >> "$VERIFY_EVENTS" ;;
       '-f {{.Image}} picus-id') cat "$VERIFY_IMAGES/container" ;;
+      '-f {{.Name}} {{.State.Running}} postgres-id')
+        if [ -e "$VERIFY_IMAGES/postgres-stopped" ]; then echo '/postgres false'; else echo '/postgres true'; fi ;;
       '-f {{.State.Health.Status}} postgres-id') printf '%s\n' healthy ;;
       *) fail "未模拟的 inspect：$*" ;;
     esac ;;
+  start)
+    [ "$*" = 'start postgres-id' ] && [ -f "$VERIFY_IMAGES/postgres-stopped" ] || fail "启动了错误的容器：$*"
+    rm "$VERIFY_IMAGES/postgres-stopped"
+    printf '%s\n' 'start postgres-id' >> "$VERIFY_EVENTS" ;;
   load)
     [ "$2" = -i ] && [ -s "$3" ] || fail "镜像包不存在：$*"
     set_tag "picus/picus:$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
@@ -663,6 +675,27 @@ diff -u "$scenario/loki-expected.yaml" "$scenario/loki-at-start.yaml" || fail '�
 diff -u "$scenario/loki-expected.yaml" "$install/config/loki.yaml" || fail '升级后 Loki 配置与启动时不一致'
 printf '%s\n' '通过：--data-dir 升级在启动前保留 Loki 的 720h 保留期和清理开关'
 
+(
+  setup_install upgrade-stopped-postgres "$old_version"
+  : > "$VERIFY_IMAGES/postgres-stopped"
+  cp -R "$install" "$scenario/before"
+  for ids in '' "$(printf '%s\n' postgres-id other-id)"; do
+    if VERIFY_PG_CONTAINERS="$ids" sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+      fail '未找到唯一原库容器时仍继续升级'
+    fi
+    grep -Fq '无法唯一确认' "$output" || fail '未说明原库容器缺失或不唯一'
+    assert_events ''
+    assert_unchanged
+  done
+  if VERIFY_DB_PROFILE='17|mismatch|0.8.7' sh "$pkg/install.sh" upgrade --dir "$install" --yes > "$output" 2>&1; then
+    fail '离线原库排序版本异常时仍继续升级'
+  fi
+  grep -Fq '排序版本' "$output" || fail '未从原容器读取数据库状态'
+  assert_events "$(printf '%s\n' 'start postgres-id' 'lineage picus')"
+  assert_unchanged
+)
+printf '%s\n' '通过：升级预检只按 ID 启动唯一的原库容器，不按镜像标签重建'
+
 check_database_upgrade() (
   setup_install "upgrade-database-$1" "$old_version"
   export VERIFY_DB_PROFILE="$2"
@@ -674,7 +707,12 @@ check_database_upgrade() (
   fi
   if sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
     [ "$3" = ok ] || fail "放行了不兼容的 PostgreSQL：$1"
+    # Recover an uncommitted switch while the original database is offline.
+    : > "$VERIFY_IMAGES/postgres-stopped"
+    printf '%s\n' switching picus picus_prev_old picus_restore_old > "$install/.restore-progress"
+    printf '%s\n' picus_restore_old > "$VERIFY_IMAGES/scratch"
     sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1 || fail '兼容的异构建升级后无法回退'
+    grep -Fxq 'start postgres-id' "$VERIFY_EVENTS" || fail '回退清理中断记录前未启动原库容器'
     grep -Fq 'pgvector/pgvector:pg17-legacy' "$install/compose.yaml" || fail '回退未还原原库镜像引用'
   else
     [ "$3" != ok ] && grep -Fq "$3" "$output" || fail "PostgreSQL 升级判断不符：$1"
