@@ -93,6 +93,9 @@ type deliveryTarget struct {
 	status, reason string
 	sealed         []byte
 	busy           bool
+	unknown        bool
+	attempts       int
+	key            string
 	deadline       *time.Time
 }
 
@@ -101,11 +104,14 @@ func (s *Service) lockTarget(ctx context.Context, tx pgx.Tx, id int64) (delivery
 	var enabled bool
 	var kind, recipient, event string
 	var queued, current, runID int64
-	err := tx.QueryRow(ctx, `SELECT d.status, d.retry_blocked_reason, COALESCE(d.claimed_at > clock_timestamp() - interval '70 seconds', false),
-			c.enabled, c.kind, c.credentials, d.recipient, d.event, d.target_revision, c.target_revision, COALESCE(d.workflow_run_id, 0)
+	err := tx.QueryRow(ctx, `SELECT d.status, d.retry_blocked_reason, d.claimed_at IS NOT NULL,
+			c.enabled, c.kind, c.credentials, d.recipient, d.event, d.target_revision, c.target_revision, COALESCE(d.workflow_run_id, 0),
+			d.status IN ('failed','skipped') AND COALESCE(d.error_info->>'code' = 'notify.delivery_unknown', false),
+			d.attempts, COALESCE(d.delivery_key::text, '')
 		FROM notify_channels c JOIN notify_deliveries d ON d.channel_id = c.id WHERE d.id = $1
 		FOR SHARE OF c FOR UPDATE OF d`, id).
-		Scan(&target.status, &target.reason, &target.busy, &enabled, &kind, &target.sealed, &recipient, &event, &queued, &current, &runID)
+		Scan(&target.status, &target.reason, &target.busy, &enabled, &kind, &target.sealed, &recipient, &event, &queued, &current, &runID,
+			&target.unknown, &target.attempts, &target.key)
 	if err != nil || target.reason != "" {
 		return target, err
 	}
@@ -127,7 +133,7 @@ func (s *Service) lockTarget(ctx context.Context, tx pgx.Tx, id int64) (delivery
 	case queued != current:
 		target.reason = "target_changed"
 	}
-	if event == "workflow" && runID > 0 && target.reason == "" && !target.busy && (waitingForSend(target.status) || target.status == "failed") {
+	if event == "workflow" && runID > 0 && target.reason == "" && !target.busy && (waitingForSend(target.status) || target.status == "failed" || target.unknown) {
 		if s.workflowDeadline == nil {
 			return target, errors.New("workflow delivery deadline reader is unavailable")
 		}
@@ -137,8 +143,10 @@ func (s *Service) lockTarget(ctx context.Context, tx pgx.Tx, id int64) (delivery
 }
 
 type sendClaim struct {
-	at     time.Time
-	sealed []byte
+	at         time.Time
+	sealed     []byte
+	key        string
+	httpStatus int
 }
 
 func (s *Service) claimDelivery(ctx context.Context, tx pgx.Tx, id int64) (sendClaim, error) {
@@ -156,13 +164,17 @@ func (s *Service) claimDelivery(ctx context.Context, tx pgx.Tx, id int64) (sendC
 		return sendClaim{}, stopDeliveries(ctx, tx, []int64{id}, target.reason, "system")
 	}
 	claim := sendClaim{sealed: target.sealed}
-	// A worker runs for at most 60s, plus 5s to record the result. An expired
-	// claim can be replaced on lease recovery. Its old receipt cannot overwrite ours.
-	// The delivery is already locked. Use the same database instant for
-	// the claim and the deadline check, after any lock waits above.
-	err = tx.QueryRow(ctx, `UPDATE notify_deliveries SET claimed_at = statement_timestamp()
-		WHERE id = $1 AND ($2::timestamptz IS NULL OR statement_timestamp() < $2)
-		RETURNING claimed_at`, id, target.deadline).Scan(&claim.at)
+	// Record the attempt in the same transaction as the hand-off. Never
+	// overwrite an expired claim: the previous send may already have arrived.
+	err = tx.QueryRow(ctx, `WITH claimed AS (
+		UPDATE notify_deliveries SET claimed_at = statement_timestamp(), delivery_key = COALESCE(delivery_key, gen_random_uuid())
+		WHERE id = $1 AND claimed_at IS NULL AND ($2::timestamptz IS NULL OR statement_timestamp() < $2)
+		RETURNING id, attempts, claimed_at, delivery_key
+	), attempt AS (
+		INSERT INTO notify_delivery_attempts (delivery_id, number, started_at)
+		SELECT id, attempts + 1, claimed_at FROM claimed
+	)
+	SELECT claimed_at, delivery_key::text FROM claimed`, id, target.deadline).Scan(&claim.at, &claim.key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sendClaim{}, stopDeliveries(ctx, tx, []int64{id}, "step_timeout", "system")
 	}
@@ -174,10 +186,11 @@ func (s *Service) claimDelivery(ctx context.Context, tx pgx.Tx, id int64) (sendC
 // actual result with its original claim, even if cancellation committed first.
 const stopDeliverySQL = `UPDATE notify_deliveries SET
 	retry_blocked_reason = $1,
-	status = CASE WHEN claimed_at IS NOT NULL OR ($1 = 'recovery_retracted' AND status <> 'failed') THEN 'skipped' ELSE 'failed' END,
-	error = CASE WHEN status = 'failed' THEN error WHEN claimed_at IS NOT NULL THEN $4 ELSE $2 END,
-	error_info = CASE WHEN status = 'failed' THEN error_info WHEN claimed_at IS NOT NULL THEN $5::jsonb ELSE $3::jsonb END
-	WHERE status IN ('pending','retrying','held','muted','failed') AND retry_blocked_reason = '' AND `
+	status = CASE WHEN status = 'skipped' OR claimed_at IS NOT NULL OR ($1 = 'recovery_retracted' AND status <> 'failed') THEN 'skipped' ELSE 'failed' END,
+	error = CASE WHEN status IN ('failed','skipped') THEN error WHEN claimed_at IS NOT NULL THEN $4 ELSE $2 END,
+	error_info = CASE WHEN status = 'failed' THEN error_info WHEN claimed_at IS NOT NULL OR status = 'skipped' THEN $5::jsonb ELSE $3::jsonb END
+	WHERE (status IN ('pending','retrying','held','muted','failed') OR
+		(status = 'skipped' AND error_info->>'code' = 'notify.delivery_unknown')) AND retry_blocked_reason = '' AND `
 
 func stopArgs(reason string) []any {
 	params := map[string]any{"reason": reason}
@@ -204,7 +217,8 @@ func revokeChannel(ctx context.Context, tx pgx.Tx, id int64, reason string, reta
 func StopWorkflowDeliveriesOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx, `SELECT d.id FROM notify_deliveries d JOIN workflow_runs r ON r.id=d.workflow_run_id
 		JOIN users u ON u.id=r.on_behalf_of_id WHERE u.username=$1 AND d.event='workflow'
-		AND d.retry_blocked_reason='' AND d.status IN ('pending','retrying','held','muted','failed')
+		AND d.retry_blocked_reason='' AND (d.status IN ('pending','retrying','held','muted','failed') OR
+			(d.status='skipped' AND d.error_info->>'code'='notify.delivery_unknown'))
 		ORDER BY d.id FOR UPDATE OF d`, username)
 	if err != nil {
 		return err

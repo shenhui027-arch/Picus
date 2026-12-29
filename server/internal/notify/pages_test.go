@@ -90,7 +90,7 @@ func (tx *pageDeliveryTx) QueryRow(_ context.Context, _ string, args ...any) pgx
 		}
 		if len(args) == 1 {
 			*out[0].(*string) = tx.status
-			if len(out) == 11 {
+			if len(out) == 14 {
 				*out[3].(*bool), *out[4].(*string), *out[5].(*[]byte) = true, kindIMBot, tx.sealed
 				*out[7].(*string) = pagePublished
 				return nil

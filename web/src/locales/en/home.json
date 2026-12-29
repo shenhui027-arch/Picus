@@ -250,7 +250,8 @@
       "otherWithoutHost": "{{actor}} ran {{what}}",
       "managedDecision": "{{actor}} reviewed {{what}} on {{subject}}",
       "mcpCall": "{{actor}} called an external tool",
-      "mcpCallSubject": "{{actor}} called external tool {{subject}}"
+      "mcpCallSubject": "{{actor}} called external tool {{subject}}",
+      "inspection_task_delete": "removed inspection task"
     },
     "sources": {
       "action": "actions run",

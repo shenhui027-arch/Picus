@@ -4,7 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +27,11 @@ type textPlatform struct {
 
 func (p *textPlatform) sendText(_ context.Context, to target, _ string) error {
 	return p.send(to)
+}
+
+func (p *textPlatform) sendTextOnce(ctx context.Context, to target, text, key string) error {
+	p.keys = append(p.keys, key)
+	return p.sendText(ctx, to, text)
 }
 
 func TestPageDeliveryKeepsPlatformResult(t *testing.T) {
@@ -45,6 +55,87 @@ func TestPageDeliveryKeepsPlatformResult(t *testing.T) {
 	}
 	if !slices.Equal(recipients, []string{"subscriber", "unavailable"}) {
 		t.Fatalf("page recipients %v", recipients)
+	}
+}
+
+func TestIMDeliveryDistinguishesTokenFailureFromLostReceipt(t *testing.T) {
+	const token = `{"code":0,"tenant_access_token":"test","expire":3600}`
+	for _, tc := range []struct {
+		name, tokenResponse, messageResponse, reason string
+		sends                                        int32
+		unknown                                      bool
+	}{
+		{"token disconnected", "", "", reasonUnreachable, 0, false},
+		{"token malformed", "{}", "", reasonProtocol, 0, false},
+		{"message disconnected", token, "", reasonUnreachable, 1, true},
+		{"message malformed", token, "{}", reasonProtocol, 1, true},
+		{"message rejected", token, `{"code":400,"msg":"rejected"}`, reasonRejected, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sends atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				var response string
+				switch r.URL.Path {
+				case "/open-apis/auth/v3/tenant_access_token/internal":
+					response = tc.tokenResponse
+				case "/open-apis/im/v1/messages":
+					sends.Add(1)
+					response = tc.messageResponse
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if response == "" {
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = conn.Close()
+					return
+				}
+				_, _ = io.WriteString(w, response)
+			}))
+			defer server.Close()
+			cfg := config{Platform: Feishu, Enabled: true, AppID: "test", settings: settings{BaseURL: server.URL}, credentials: credentials{AppSecret: "test"}}
+			bot := New(nil, nil, Deps{}, nil)
+			bot.running[Feishu] = &running{cfg: cfg, conn: newConnector(cfg, server.Client())}
+			err := bot.DeliverToBoundUser(t.Context(), 1, Feishu, "subscriber", "title", "body")
+			var failed *notify.DeliveryFailure
+			if !errors.As(err, &failed) || failed.Params["reason"] != tc.reason || sends.Load() != tc.sends || notify.IsUnconfirmed(err) != tc.unknown {
+				t.Fatalf("sends %d, error %v, unknown %v", sends.Load(), err, notify.IsUnconfirmed(err))
+			}
+		})
+	}
+}
+
+func TestPartialWeComDeliveryRemainsUnconfirmed(t *testing.T) {
+	var sends atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch r.URL.Path {
+		case "/cgi-bin/gettoken":
+			_, _ = io.WriteString(w, `{"errcode":0,"access_token":"test","expires_in":3600}`)
+		case "/cgi-bin/message/send":
+			if sends.Add(1) == 1 {
+				_, _ = io.WriteString(w, `{"errcode":0}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"errcode":400,"errmsg":"rejected"}`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	cfg := config{Platform: WeCom, Enabled: true, AppID: "test", settings: settings{BaseURL: server.URL, AgentID: "1"}, credentials: credentials{AppSecret: "test"}}
+	bot := New(nil, nil, Deps{}, nil)
+	bot.running[WeCom] = &running{cfg: cfg, conn: newConnector(cfg, server.Client())}
+	err := bot.DeliverToBoundUser(t.Context(), 1, WeCom, "subscriber", "", strings.Repeat("x", 2050))
+	if sends.Load() != 2 || !notify.IsUnconfirmed(err) {
+		t.Fatalf("partial delivery: sends %d, error %v", sends.Load(), err)
 	}
 }
 
@@ -91,7 +182,9 @@ func TestBoundDeliveryKeepsOriginalRecipients(t *testing.T) {
 		}
 		return failure(reasonUnreachable, "")
 	}
-	send := func(id int64) error { return bot.Deliver(ctx, id, Feishu, "@bound", 0, "snapshot", "body") }
+	send := func(id int64) error {
+		return bot.Deliver(ctx, id, "bound-test", Feishu, "@bound", 0, "snapshot", "body")
+	}
 	if err := send(ids[0]); err == nil || !slices.Equal(recipients, []string{"bound-a", "bound-b", "bound-c"}) {
 		t.Fatalf("first attempts %v: %v", recipients, err)
 	}
@@ -106,6 +199,10 @@ func TestBoundDeliveryKeepsOriginalRecipients(t *testing.T) {
 	}
 	if err := send(ids[0]); err != nil || !slices.Equal(recipients, []string{"bound-c"}) {
 		t.Fatalf("retry recipients %v: %v", recipients, err)
+	}
+	if len(conn.keys) != 4 || conn.keys[0] == "" || conn.keys[0] == conn.keys[1] || conn.keys[1] == conn.keys[2] ||
+		conn.keys[0] == conn.keys[2] || conn.keys[2] != conn.keys[3] {
+		t.Fatalf("expected separate stable keys per binding: %v", conn.keys)
 	}
 	exec(`UPDATE users SET disabled = true WHERE username = 'bound-a';
 		UPDATE users SET must_change_password = true WHERE username = 'bound-c'`)
@@ -166,8 +263,11 @@ func TestBoundIncidentCardRequiresOriginalGrant(t *testing.T) {
 		FROM notify_deliveries d, muted WHERE d.id = $1`, deliveryID); err != nil {
 		t.Fatal(err)
 	}
-	if err := bot.Deliver(ctx, deliveryID, Feishu, "@bound", incidentID, "", ""); err != nil || len(conn.cards) != 2 {
+	if err := bot.Deliver(ctx, deliveryID, "bound-card", Feishu, "@bound", incidentID, "", ""); err != nil || len(conn.cards) != 2 {
 		t.Fatalf("sent %d cards: %v", len(conn.cards), err)
+	}
+	if conn.keys[0] == "" || conn.keys[0] == conn.keys[1] {
+		t.Fatalf("personal cards shared a key: %v", conn.keys)
 	}
 	if _, err := testPool.Exec(ctx, `DELETE FROM imbot_bindings WHERE im_user_id = 'card-a';
 		INSERT INTO imbot_bindings (platform, im_user_id, user_id) SELECT 'feishu', username, id FROM users WHERE username = 'card-a';
@@ -251,7 +351,7 @@ func TestGroupIncidentCardRequiresOriginalGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := bot.Deliver(ctx, deliveryID, Feishu, group.chat, incidentID, "", ""); err != nil {
+		if err := bot.Deliver(ctx, deliveryID, "group-"+group.chat, Feishu, group.chat, incidentID, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

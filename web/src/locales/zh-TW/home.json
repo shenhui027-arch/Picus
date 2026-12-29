@@ -250,7 +250,8 @@
       "otherWithoutHost": "{{actor}} 執行了 {{what}}",
       "managedDecision": "{{actor}} 審批了 {{what}}（{{subject}}）",
       "mcpCall": "{{actor}} 呼叫了外部工具",
-      "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}"
+      "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}",
+      "inspection_task_delete": "移除了巡檢任務"
     },
     "sources": {
       "action": "執行的操作",

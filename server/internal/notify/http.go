@@ -162,7 +162,13 @@ func (s *Service) retryDelivery(w http.ResponseWriter, r *http.Request, user aut
 	if !ok {
 		return
 	}
-	if s.failed(w, r, s.retry(r.Context(), id, user.Username)) {
+	var body struct {
+		ConfirmedAttempts *int `json:"confirmed_attempts"`
+	}
+	if r.ContentLength != 0 && !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	if s.failed(w, r, s.retry(r.Context(), id, user.Username, body.ConfirmedAttempts)) {
 		return
 	}
 	s.writeDelivery(w, r, http.StatusOK, id)
@@ -241,8 +247,10 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.credentials_lost", "这个渠道的凭据用当前主密钥解不开，请重新填写地址")
 	case errors.Is(err, errRetryForbidden):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.retry_forbidden", "这条投递已停止，不能重发")
+	case errors.Is(err, errRetryConfirmationRequired):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.retry_confirmation_required", "请核对最新投递记录，确认可能重复后再重发")
 	case errors.Is(err, errNotFailed):
-		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.not_failed", "只有发送失败的记录可以重发")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.not_failed", "只有发送失败或接收结果未确认的记录可以重发")
 	default:
 		httpapi.Fail(s.log, w, r, err)
 	}

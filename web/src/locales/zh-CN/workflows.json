@@ -247,6 +247,8 @@
   },
   "propose": {
     "action": "动作",
+    "mcpTool": "MCP 写工具",
+    "mcpHidden": "只读账号不能查看调用参数和提案理由。",
     "pickAction": "选择动作",
     "device": "设备",
     "pickDevice": "选择设备",

@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import { LoaderCircle, Play } from 'lucide-react';
+import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { formatClock, formatDateTime, formatNumber, formatPercent } from '../../lib/format';
@@ -129,5 +130,5 @@ export function useReadingError(): (error: string) => string {
 
 export function useCheckName(): (id: string) => string {
   const { t } = useTranslation('inspections');
-  return id => t(`checks.${id}.name`, { defaultValue: id });
+  return useCallback((id: string) => t(`checks.${id}.name`, { defaultValue: id }), [t]);
 }

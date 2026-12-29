@@ -38,13 +38,15 @@ const (
 	// reconcileGrace keeps reconcile away from deliveries whose job may not be visible yet.
 	reconcileGrace = 2 * time.Minute
 	recordTimeout  = 5 * time.Second
+	receiptReserve = time.Second
 )
 
 var (
-	errNotFound       = errors.New("not found")
-	errNameTaken      = &catalog.PublishError{Status: http.StatusConflict, Code: "notify.name_taken", Message: "已有同名的通知渠道"}
-	errNotFailed      = errors.New("delivery is not failed")
-	errRetryForbidden = errors.New("delivery retry is forbidden")
+	errNotFound                  = errors.New("not found")
+	errNameTaken                 = &catalog.PublishError{Status: http.StatusConflict, Code: "notify.name_taken", Message: "已有同名的通知渠道"}
+	errNotFailed                 = errors.New("delivery is not failed")
+	errRetryForbidden            = errors.New("delivery retry is forbidden")
+	errRetryConfirmationRequired = errors.New("delivery retry requires confirmation of the current attempts")
 	// errTargetInvalid means the address is not of the channel's kind: only a channel of the IM
 	// bot may name a chat of the bot, and it may name nothing else.
 	errTargetInvalid = errors.New("这类渠道的地址不对：IM 机器人渠道要选择机器人会话，邮件渠道要填写 SMTP 设置，其它渠道要填 http 或 https 地址")
@@ -57,6 +59,8 @@ var (
 type DeliveryFailure struct {
 	Code   string         `json:"code"`
 	Params map[string]any `json:"params,omitempty"`
+	// Only the sender knows whether a failure happened before hand-off.
+	Unconfirmed bool `json:"-"`
 }
 
 func (f *DeliveryFailure) Error() string {
@@ -68,7 +72,7 @@ func (f *DeliveryFailure) Error() string {
 	case "notify.delivery_lost":
 		return "发送任务已丢失，可以手动重发"
 	case "notify.delivery_unknown":
-		return "通知已进入发送阶段，接收结果未确认"
+		return "接收结果未确认，请先核对接收端，重发可能导致重复通知"
 	case "notify.delivery_abandoned":
 		switch f.Params["reason"] {
 		case "email_update_superseded":
@@ -404,9 +408,8 @@ func (w *sendWorker) NextRetry(job *jobs.Job[sendArgs]) time.Time {
 	return w.service.retryAt(job.Attempt)
 }
 
-// Work sends one delivery. A failure is recorded and returned so the queue retries it, until the last
-// attempt marks the delivery failed. The attempt budget comes from the queue, not from the delivery's
-// own counter, because a manual retry starts a fresh job on a delivery that already has attempts.
+// Work sends one delivery. Only definite failures are returned for automatic
+// retries. A manual retry starts a fresh job without resetting the history.
 func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	s, id := w.service, job.Args.DeliveryID
 	var kind, status, event, recipient, threadKey string
@@ -414,15 +417,25 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	var incidentID *int64
 	var createdAt time.Time
 	var sealed, message []byte
+	var claimed bool
 	err := s.pool.QueryRow(ctx, `SELECT c.kind, c.credentials, d.message, d.status, d.channel_id,
-			d.event, d.recipient, d.thread_key, d.created_at, d.incident_id
+			d.event, d.recipient, d.thread_key, d.created_at, d.incident_id, d.claimed_at IS NOT NULL
 		FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = $1`, id).
-		Scan(&kind, &sealed, &message, &status, &channelID, &event, &recipient, &threadKey, &createdAt, &incidentID)
+		Scan(&kind, &sealed, &message, &status, &channelID, &event, &recipient, &threadKey, &createdAt, &incidentID, &claimed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the channel was deleted, and its deliveries with it
 	}
 	if err != nil {
 		return fmt.Errorf("load delivery: %w", err)
+	}
+	if claimed {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return s.recoverClaim(ctx, tx, id)
+		})
+		if err == nil {
+			s.pageAcks.Delete(id)
+		}
+		return err
 	}
 	if event == pagePublished {
 		return s.sendPageDelivery(ctx, s.pool.Begin, id, job.Attempt >= job.MaxAttempts)
@@ -446,7 +459,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	var mailHeaders mailMessage
 	var msg Message
 	var sendErr error
-	var skipUpdate bool
+	var stopRetry bool
 	last := job.Attempt >= job.MaxAttempts
 	isTrackedEmail := kind == kindEmail && event != "test" && recipient != ""
 	if isTrackedEmail {
@@ -530,7 +543,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 					}
 					if event == "updated" && (superseded || inc.Activity.Status == "resolved") {
 						sendErr = &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "email_update_superseded"}}
-						skipUpdate, last = true, true
+						stopRetry, last = true, true
 					} else {
 						msg.Incident.Activity, msg.Incident.RunbookURL = inc.Activity, redactText(incidents.SafeLink(inc.RunbookURL))
 						msg.Incident.RelatedFault, msg.GroupID = inc.RelatedFault, inc.GroupID
@@ -543,11 +556,13 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 						if err != nil {
 							return false, err
 						}
-						if sent > 0 {
-							mailHeaders.InReplyTo = mailHeaders.MessageID
-							mailHeaders.References = []string{mailHeaders.MessageID}
+						if event != "created" && event != "reopened" {
+							if sent > 0 {
+								mailHeaders.InReplyTo = mailHeaders.MessageID
+								mailHeaders.References = []string{mailHeaders.MessageID}
+							}
 							at := strings.LastIndexByte(mailHeaders.MessageID, '@')
-							mailHeaders.MessageID = fmt.Sprintf("%s.%d%s", mailHeaders.MessageID[:at], sent, mailHeaders.MessageID[at:])
+							mailHeaders.MessageID = fmt.Sprintf("%s.%s%s", mailHeaders.MessageID[:at], claim.key, mailHeaders.MessageID[at:])
 						}
 					}
 				}
@@ -560,7 +575,11 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 					return false, fmt.Errorf("count emails to recipient: %w", err)
 				}
 				if used >= s.cfg.Notifications.Email.PerRecipientHourly {
-					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL, email_reserved_until = NULL, claimed_at = NULL WHERE id = $1`, id); err != nil {
+					// The provisional claim has never left this transaction.
+					if _, err := tx.Exec(ctx, `WITH held AS (
+						UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL, email_reserved_until = NULL, claimed_at = NULL
+						WHERE id = $1 RETURNING id, attempts
+					) DELETE FROM notify_delivery_attempts a USING held h WHERE a.delivery_id = h.id AND a.number = h.attempts + 1`, id); err != nil {
 						return false, fmt.Errorf("hold email delivery: %w", err)
 					}
 					return true, tx.Commit(ctx)
@@ -576,13 +595,13 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			if sendErr != nil {
 				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 				defer cancel()
-				if err := s.record(recordCtx, tx, id, claim.at, sendErr, last); err != nil {
+				if err := s.record(recordCtx, tx, id, claim, sendErr, last); err != nil {
 					return false, err
 				}
 				if err := tx.Commit(recordCtx); err != nil {
 					return false, fmt.Errorf("commit email delivery failure: %w", err)
 				}
-				if skipUpdate {
+				if stopRetry {
 					return true, nil
 				}
 				return true, sendErr
@@ -605,60 +624,35 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		}
 	}
 
-	sendErr = s.dispatch(ctx, id, kind, claim.sealed, message, recipient, mailHeaders)
+	sendErr = s.dispatch(ctx, id, kind, &claim, message, recipient, mailHeaders)
 	var stopped *DeliveryFailure
-	if errors.As(sendErr, &stopped) && stopped.Code == "notify.delivery_abandoned" {
-		skipUpdate, last = true, true
+	if IsUnconfirmed(sendErr) || errors.As(sendErr, &stopped) && stopped.Code == "notify.delivery_abandoned" {
+		stopRetry, last = true, true
 	}
 
-	// Record the outcome even if the queue is stopping, to avoid resending an accepted message.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	if !isTrackedEmail {
-		if err := s.record(recordCtx, nil, id, claim.at, sendErr, last); err != nil {
-			return err
+	err = s.recordAfterSend(ctx, id, claim, sendErr, func(recordCtx context.Context) error {
+		if !isTrackedEmail {
+			return s.record(recordCtx, nil, id, claim, sendErr, last)
 		}
-		if skipUpdate {
-			return nil
-		}
-		return sendErr
-	}
-	if err := func() error {
-		tx, err := s.pool.BeginTx(recordCtx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-		if err != nil {
-			return err
-		}
-		defer func() {
-			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-			defer cancel()
-			_ = tx.Rollback(rollbackCtx)
-		}()
-		if _, err := tx.Exec(recordCtx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
-			return fmt.Errorf("lock email recipient outcome: %w", err)
-		}
-		if err := s.record(recordCtx, tx, id, claim.at, sendErr, last); err != nil {
-			return err
-		}
-		if sendErr == nil && threadKey != "" {
-			if _, err := tx.Exec(recordCtx, `UPDATE notify_email_threads
-				SET sent = sent + 1, last_sent_at = clock_timestamp(), pending_since = NULL
-				WHERE channel_id = $1 AND recipient = $2 AND thread_key = $3`, channelID, recipient, threadKey); err != nil {
-				return fmt.Errorf("record email thread outcome: %w", err)
+		return pgx.BeginTxFunc(recordCtx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(recordCtx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
+				return fmt.Errorf("lock email recipient outcome: %w", err)
 			}
-		}
-		if err := tx.Commit(recordCtx); err != nil {
-			return fmt.Errorf("commit email delivery outcome: %w", err)
-		}
-		return nil
-	}(); err != nil {
+			return s.record(recordCtx, tx, id, claim, sendErr, last)
+		})
+	})
+	if err != nil {
 		return err
+	}
+	if stopRetry {
+		return nil
 	}
 	return sendErr
 }
 
 // dispatch opens the stored credentials and sends the stored message.
-func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, sealed, message []byte, recipient string, m mailMessage) error {
-	c, err := s.openCredentials(sealed)
+func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, claim *sendClaim, message []byte, recipient string, m mailMessage) error {
+	c, err := s.openCredentials(claim.sealed)
 	if err != nil {
 		return &DeliveryFailure{Code: "notify.delivery_credentials_lost"}
 	}
@@ -668,7 +662,7 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 	}
 	switch kind {
 	case kindIMBot:
-		return s.viaBot(ctx, deliveryID, c.URL, msg)
+		return s.viaBot(ctx, deliveryID, claim.key, c.URL, msg)
 	case kindEmail:
 		if c.Email == nil || (recipient == "" && msg.Event != "test") {
 			return &DeliveryFailure{Code: "notify.delivery_credentials_lost"}
@@ -681,9 +675,10 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 		if m.Subject == "" {
 			m.Subject = subject
 		}
-		m.Text, m.HTML = text, html
+		m.Text, m.HTML, m.DeliveryKey = text, html, claim.key
 		if msg.Event == "test" {
 			var firstErr error
+			var accepted bool
 			for index, to := range c.Email.Recipients {
 				// A test fans out serially. A channel edit while SMTP is slow must
 				// stop any recipients whose individual send has not started.
@@ -692,24 +687,44 @@ func (s *Service) dispatch(ctx context.Context, deliveryID int64, kind string, s
 					err := s.pool.QueryRow(ctx, `SELECT c.enabled AND c.target_revision = d.target_revision AND d.retry_blocked_reason = ''
 						FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = $1`, deliveryID).Scan(&allowed)
 					if err != nil || !allowed {
+						if accepted || IsUnconfirmed(firstErr) {
+							return &DeliveryFailure{Code: "notify.delivery_unknown"}
+						}
 						return &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "target_changed"}}
 					}
 				}
-				if err := sendEmail(ctx, *c.Email, c.Secret, to, m); err != nil && firstErr == nil {
+				if err := sendEmail(ctx, *c.Email, c.Secret, to, m); err == nil {
+					accepted = true
+				} else if firstErr == nil || IsUnconfirmed(err) {
 					firstErr = err
 				}
+			}
+			if accepted && firstErr != nil {
+				return &DeliveryFailure{Code: "notify.delivery_unknown"}
 			}
 			return firstErr
 		}
 		return sendEmail(ctx, *c.Email, c.Secret, recipient, m)
 	default:
-		return send(ctx, s.client, kind, c, msg)
+		return send(ctx, s.client, kind, c, msg, claim)
 	}
 }
 
-// record stores the outcome of one attempt.
-func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, claim time.Time, sendErr error, last bool) error {
+// IsUnconfirmed identifies a loss of acknowledgement, including an IM
+// platform response that couldn't be interpreted after sending.
+func IsUnconfirmed(err error) bool {
+	var f *DeliveryFailure
+	if !errors.As(err, &f) {
+		return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	}
+	return f.Unconfirmed || f.Code == "notify.delivery_unknown" || f.Code == "notify.delivery_receiver_invalid"
+}
+
+// record commits one matching receipt, the delivery and its email thread
+// together. Unknown outcomes wait for an operator instead of replaying a POST.
+func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, claim sendClaim, sendErr error, last bool) error {
 	status, reason, blocked := "sent", "", ""
+	outcome, code := "sent", ""
 	var errorInfo any
 	if sendErr != nil {
 		status = "retrying"
@@ -720,7 +735,18 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, claim
 		if !errors.As(sendErr, &failure) {
 			failure = &DeliveryFailure{Code: "notify.delivery_failed"}
 		}
-		if failure.Code == "notify.delivery_abandoned" {
+		outcome, code = "failed", failure.Code
+		if IsUnconfirmed(sendErr) {
+			if tx == nil {
+				return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+					return s.record(ctx, tx, deliveryID, claim, sendErr, last)
+				})
+			}
+			status, outcome = "skipped", "unknown"
+			if failure.Code != "notify.delivery_unknown" {
+				failure = &DeliveryFailure{Code: "notify.delivery_unknown"}
+			}
+		} else if failure.Code == "notify.delivery_abandoned" {
 			blocked, _ = failure.Params["reason"].(string)
 			status = "failed"
 		}
@@ -730,20 +756,108 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, claim
 	if tx != nil {
 		exec = tx.Exec
 	}
-	tag, err := exec(ctx, `UPDATE notify_deliveries
+	tag, err := exec(ctx, `WITH receipt AS (
+		UPDATE notify_delivery_attempts SET outcome = $7, error_code = NULLIF($8::text, ''),
+			http_status = COALESCE(http_status, NULLIF($9::int, 0)), finished_at = COALESCE(finished_at, clock_timestamp())
+		WHERE delivery_id = $1 AND number = (SELECT attempts + 1 FROM notify_deliveries
+			WHERE id = $1 AND claimed_at = $5 FOR UPDATE)
+			AND (outcome = 'sending' OR (outcome = 'sent' AND $7 = 'sent'))
+		RETURNING delivery_id, finished_at
+	), thread AS (
+		UPDATE notify_email_threads t SET sent = t.sent + 1, last_sent_at = GREATEST(t.last_sent_at, r.finished_at),
+			pending_since = CASE WHEN t.pending_since > r.finished_at THEN t.pending_since END
+		FROM receipt r JOIN notify_deliveries d ON d.id = r.delivery_id
+		WHERE $2::text = 'sent' AND d.thread_key <> '' AND t.channel_id = d.channel_id
+			AND t.recipient = d.recipient AND t.thread_key = d.thread_key
+	)
+	UPDATE notify_deliveries
 		SET attempts = attempts + 1, claimed_at = NULL, email_reserved_until = NULL,
-		    error = $3, error_info = $4,
+		    error = $3, error_info = CASE WHEN $7 = 'unknown' AND retry_blocked_reason <> '' THEN COALESCE(error_info, $4::jsonb) ELSE $4::jsonb END,
 		    retry_blocked_reason = CASE WHEN $2::text = 'sent' THEN '' WHEN retry_blocked_reason = '' THEN $6 ELSE retry_blocked_reason END,
-		    status = CASE WHEN retry_blocked_reason <> '' AND $2::text <> 'sent' THEN 'failed' ELSE $2::text END,
-		    sent_at = CASE WHEN $2::text = 'sent' THEN clock_timestamp() ELSE sent_at END
-		WHERE id = $1 AND claimed_at = $5`, deliveryID, status, reason, errorInfo, claim, blocked)
+		    status = CASE WHEN retry_blocked_reason <> '' AND $2::text NOT IN ('sent', 'skipped') THEN 'failed' ELSE $2::text END,
+		    sent_at = CASE WHEN $2::text = 'sent' THEN receipt.finished_at ELSE sent_at END
+		FROM receipt WHERE id = receipt.delivery_id AND claimed_at = $5`,
+		deliveryID, status, reason, errorInfo, claim.at, blocked, outcome, code, claim.httpStatus)
 	if err != nil {
 		return fmt.Errorf("record delivery outcome: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return errors.New("delivery no longer belongs to this attempt")
 	}
+	if outcome == "unknown" {
+		return auth.AuditDetailIn(ctx, tx, "system", "notify.delivery.unknown", fmt.Sprintf("notify_delivery:%d", deliveryID),
+			map[string]any{"started_at": claim.at, "error_code": code, "duplicate_risk": true})
+	}
 	return nil
+}
+
+// Keep the entire write within the queue's shutdown grace. A lock can consume
+// the primary deadline, so an accepted send reserves a separate receipt window.
+func (s *Service) recordAfterSend(ctx context.Context, id int64, claim sendClaim, sendErr error, write func(context.Context) error) error {
+	base := context.WithoutCancel(ctx)
+	deadline := time.Now().Add(recordTimeout)
+	primary := deadline
+	if sendErr == nil {
+		primary = deadline.Add(-receiptReserve)
+	}
+	recordCtx, cancel := context.WithDeadline(base, primary)
+	defer cancel()
+	err := write(recordCtx)
+	if err != nil && sendErr == nil && s.pool != nil {
+		receiptCtx, stop := context.WithDeadline(base, deadline)
+		defer stop()
+		s.saveReceipt(receiptCtx, id, claim)
+	}
+	return err
+}
+
+// If the database itself is down the durable claim remains.
+func (s *Service) saveReceipt(ctx context.Context, id int64, claim sendClaim) {
+	_, err := s.pool.Exec(ctx, `UPDATE notify_delivery_attempts SET outcome = 'sent',
+		finished_at = clock_timestamp(), http_status = NULLIF($3::int, 0)
+		WHERE delivery_id = $1 AND started_at = $2 AND outcome = 'sending'`, id, claim.at, claim.httpStatus)
+	if err != nil {
+		s.log.Warn("could not save notification receipt", "delivery_id", id, "error", err)
+	}
+}
+
+// The lease outlives the worker's 60s timeout and the independent 5s write.
+// Even after a restart, a stored receipt can finish bookkeeping without I/O.
+func (s *Service) recoverClaim(ctx context.Context, tx pgx.Tx, id int64) error {
+	var claim sendClaim
+	var expired bool
+	var blocked, outcome string
+	err := tx.QueryRow(ctx, `SELECT d.claimed_at, d.retry_blocked_reason, COALESCE(a.outcome, ''),
+		d.claimed_at < clock_timestamp() - interval '70 seconds'
+		FROM notify_deliveries d LEFT JOIN notify_delivery_attempts a ON a.delivery_id = d.id AND a.number = d.attempts + 1
+		WHERE d.id = $1 AND d.claimed_at IS NOT NULL AND (d.status IN ('pending','retrying')
+			OR (d.status = 'skipped' AND d.error_info->>'code' = 'notify.delivery_unknown'))
+		FOR UPDATE OF d`, id).Scan(&claim.at, &blocked, &outcome, &expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ack, cached := s.pageAcks.Load(id)
+	if outcome == "sent" || cached && ack.(time.Time).Equal(claim.at) {
+		return s.record(ctx, tx, id, claim, nil, true)
+	}
+	if !expired {
+		return nil
+	}
+	if outcome == "" {
+		// A worker still on the previous version may have claimed after migration.
+		if _, err := tx.Exec(ctx, `INSERT INTO notify_delivery_attempts (delivery_id, number, started_at)
+			SELECT id, attempts + 1, claimed_at FROM notify_deliveries WHERE id = $1`, id); err != nil {
+			return err
+		}
+	}
+	unknown := &DeliveryFailure{Code: "notify.delivery_unknown"}
+	if blocked != "" {
+		unknown.Params = map[string]any{"reason": blocked}
+	}
+	return s.record(ctx, tx, id, claim, unknown, true)
 }
 
 // sendTest sends a test message to one channel right away and returns the delivery that records it.
@@ -793,14 +907,16 @@ func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (
 	if claim.at.IsZero() {
 		return deliveryID, nil
 	}
-	sendErr := s.dispatch(ctx, deliveryID, kind, claim.sealed, snapshot, "", mailMessage{})
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	return deliveryID, s.record(recordCtx, nil, deliveryID, claim.at, sendErr, true)
+	sendCtx, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	sendErr := s.dispatch(sendCtx, deliveryID, kind, &claim, snapshot, "", mailMessage{})
+	return deliveryID, s.recordAfterSend(ctx, deliveryID, claim, sendErr, func(recordCtx context.Context) error {
+		return s.record(recordCtx, nil, deliveryID, claim, sendErr, true)
+	})
 }
 
-// retry puts a failed delivery back in the queue.
-func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) error {
+// retry keeps the logical key and history, and rechecks current authorization.
+func (s *Service) retry(ctx context.Context, deliveryID int64, actor string, confirmedAttempts *int) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -813,7 +929,7 @@ func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) err
 	if err != nil {
 		return err
 	}
-	if target.status != "failed" || target.busy {
+	if target.status != "failed" && !target.unknown || target.busy {
 		return errNotFailed
 	}
 	if target.reason == "" {
@@ -835,10 +951,25 @@ func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) err
 		}
 		return errRetryForbidden
 	}
+	var risk bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notify_delivery_attempts WHERE delivery_id = $1 AND outcome = 'unknown')`,
+		deliveryID).Scan(&risk); err != nil {
+		return err
+	}
+	risk = risk || target.unknown
+	detail := map[string]any{"delivery_key": target.key, "previous_attempts": target.attempts, "duplicate_risk": risk}
+	// lockTarget holds the delivery row until commit. A confirmation from an
+	// older view cannot cover a subsequent attempt, even if that attempt failed.
+	if risk {
+		if confirmedAttempts == nil || *confirmedAttempts != target.attempts {
+			return errRetryConfirmationRequired
+		}
+		detail["confirmed_attempts"] = *confirmedAttempts
+	}
 	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 		return fmt.Errorf("queue delivery %d: %w", deliveryID, err)
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "notify.delivery.retry", fmt.Sprintf("notify_delivery:%d", deliveryID)); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, actor, "notify.delivery.retry", fmt.Sprintf("notify_delivery:%d", deliveryID), detail); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -882,15 +1013,13 @@ type reconcileWorker struct {
 func (w *reconcileWorker) Work(ctx context.Context, _ *jobs.Job[reconcileArgs]) error {
 	n, err := w.service.reconcile(ctx)
 	if n > 0 {
-		w.service.log.Warn("marked deliveries whose send job was lost as failed", "count", n)
+		w.service.log.Warn("reconciled orphaned notification deliveries", "count", n)
 	}
 	return err
 }
 
-// reconcile fails deliveries that wait for a send job that no longer exists. The queue discards
-// jobs whose last attempt never reported an outcome because the process stopped mid-attempt,
-// without calling Work again. This would leave the delivery "retrying" forever.
-// It returns how many deliveries it marked.
+// Reconcile lost jobs and claims left behind by a process exit. A cancelled
+// in-flight delivery may still have an accepted receipt awaiting application.
 func (s *Service) reconcile(ctx context.Context) (int64, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -900,12 +1029,18 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 	// Lock deliveries before reading jobs. Under READ COMMITTED, the next statement sees any retry
 	// committed while this SELECT waited, and retry/record cannot change the locked deliveries.
 	rows, err := tx.Query(ctx,
-		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1
+		`SELECT id, claimed_at IS NOT NULL FROM notify_deliveries
+		 WHERE (status IN ('pending', 'retrying') OR
+		    (claimed_at IS NOT NULL AND status = 'skipped' AND error_info->>'code' = 'notify.delivery_unknown'))
+		 AND created_at < $1
 		 AND (claimed_at IS NULL OR claimed_at < $1) ORDER BY id FOR UPDATE`, time.Now().Add(-reconcileGrace))
 	if err != nil {
 		return 0, fmt.Errorf("list waiting deliveries: %w", err)
 	}
-	waiting, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	waiting, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID      int64
+		Claimed bool
+	}])
 	if err != nil || len(waiting) == 0 {
 		return 0, err
 	}
@@ -921,24 +1056,26 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 		}
 	}
 	var lost []int64
-	for _, id := range waiting {
-		if !queued[id] {
-			lost = append(lost, id)
+	var recovered int64
+	for _, d := range waiting {
+		if d.Claimed {
+			if err := s.recoverClaim(ctx, tx, d.ID); err != nil {
+				return 0, err
+			}
+			recovered++
+		} else if !queued[d.ID] {
+			lost = append(lost, d.ID)
 		}
 	}
 	failure := &DeliveryFailure{Code: "notify.delivery_lost"}
-	unknown := &DeliveryFailure{Code: "notify.delivery_unknown"}
 	tag, err := tx.Exec(ctx,
-		`UPDATE notify_deliveries SET
-		    status = CASE WHEN claimed_at IS NULL THEN 'failed' ELSE 'skipped' END,
-		    error = CASE WHEN claimed_at IS NULL THEN $2 ELSE $4 END,
-		    error_info = CASE WHEN claimed_at IS NULL THEN $3::jsonb ELSE $5::jsonb END
-		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure, unknown.Error(), unknown)
+		`UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
+		  WHERE id = ANY($1) AND claimed_at IS NULL AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure)
 	if err != nil {
 		return 0, fmt.Errorf("fail lost deliveries: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return tag.RowsAffected() + recovered, nil
 }

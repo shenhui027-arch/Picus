@@ -188,6 +188,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 			SELECT task_id, id, status, pass_count, warn_count, fail_count, nodata_count, started_at, finished_at, created_at,
 				row_number() OVER (PARTITION BY task_id ORDER BY id DESC) AS rn
 			FROM inspection_runs
+			WHERE EXISTS (SELECT FROM inspection_tasks t WHERE t.id = inspection_runs.task_id AND t.archived_at IS NULL)
 		) ranked
 		WHERE rn <= $1
 		ORDER BY task_id ASC, id DESC`, maxRecentInspectionRuns)

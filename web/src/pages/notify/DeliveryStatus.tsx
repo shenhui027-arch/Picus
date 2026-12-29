@@ -1,14 +1,14 @@
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { StatusPill, type Tone } from '../../ui';
-import type { DeliveryResult, DeliveryStatus } from './api';
+import { isUnconfirmedDelivery, type DeliveryResult, type DeliveryStatus } from './api';
 
 const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad', held: 'warn', digested: 'neutral', muted: 'neutral', skipped: 'neutral' };
 
 export function DeliveryBadge({ delivery, last }: { delivery: DeliveryResult; last?: boolean }) {
   const { t } = useTranslation('notify');
   const { status, error_code, error_params } = delivery;
-  if (status === 'skipped' && error_code === 'notify.delivery_unknown') {
+  if (isUnconfirmedDelivery(delivery)) {
     return <StatusPill tone="warn">{t('status.unknown')}</StatusPill>;
   }
   if (status === 'failed' && error_code === 'notify.delivery_abandoned') {
@@ -21,7 +21,7 @@ export function DeliveryError({ delivery, placeholder }: { delivery: DeliveryRes
   const { t } = useTranslation('notify');
   const { status, error_code, error_params, error } = delivery;
   const stopped = error_code === 'notify.delivery_abandoned';
-  const unknown = error_code === 'notify.delivery_unknown';
+  const unknown = isUnconfirmedDelivery(delivery);
   const reason = (stopped || unknown) && error_params?.reason
     ? t(`stopReason.${error_params.reason}`, { defaultValue: '' }) : '';
   const text = stopped

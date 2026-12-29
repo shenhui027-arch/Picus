@@ -18,9 +18,8 @@ import (
 // tick is the periodic job. Each part is independent; an error in one is logged and the others still run.
 //  1. fireSchedules.
 //  2. settleWaiting.
-//  3. Requeue runs that have no advance job and are ready to be driven.
+//  3. Occasionally recover runs missing a driver or a wake-up.
 //  4. Finished runs older than retainRuns days are deleted, deleteBatch at a time.
-//  5. Interrupt running runs that have no driver.
 func (m *Module) tick(ctx context.Context) error {
 	var problems []error
 	if err := m.fireSchedules(ctx); err != nil {
@@ -31,9 +30,21 @@ func (m *Module) tick(ctx context.Context) error {
 		m.log.Error("settle waiting workflows", "error", err)
 		problems = append(problems, err)
 	}
-	if err := m.requeue(ctx); err != nil {
-		m.log.Error("requeue workflow runs", "error", err)
-		problems = append(problems, err)
+	m.mu.Lock()
+	repair := !time.Now().Before(m.nextRepair)
+	if repair {
+		m.nextRepair = time.Now().Add(repairInterval)
+	}
+	m.mu.Unlock()
+	if repair {
+		if err := m.interruptOrphans(ctx); err != nil {
+			m.log.Error("interrupt orphaned workflow runs", "error", err)
+			problems = append(problems, err)
+		}
+		if err := m.requeue(ctx); err != nil {
+			m.log.Error("requeue workflow runs", "error", err)
+			problems = append(problems, err)
+		}
 	}
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `DELETE FROM workflow_runs WHERE id IN
@@ -56,10 +67,6 @@ func (m *Module) tick(ctx context.Context) error {
 	})
 	if err != nil {
 		m.log.Error("retain workflow runs", "error", err)
-		problems = append(problems, err)
-	}
-	if err := m.interruptOrphans(ctx); err != nil {
-		m.log.Error("interrupt orphaned workflow runs", "error", err)
 		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
@@ -176,7 +183,13 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 		}
 	}
 	m.mu.Unlock()
-	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
+	// A queued run can still have a second branch waiting. Fresh backlog
+	// entries have never started and need no settlement or per-run SQL.
+	rows, err := m.pool.Query(ctx, `SELECT r.id FROM workflow_runs r
+		WHERE (r.status = 'waiting' OR (r.status = 'queued' AND r.started_at IS NOT NULL))
+		AND EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id
+			AND s.status IN ('running', 'waiting_approval') AND s.wait IS NOT NULL)
+		ORDER BY r.id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
 	}
@@ -283,7 +296,7 @@ func (m *Module) settleRun(ctx context.Context, id int64, driving bool) (err err
 					if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE id = $1 AND status = 'waiting'`, id); err != nil {
 						return fmt.Errorf("queue settled workflow run: %w", err)
 					}
-					if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
+					if err := m.queueReady(ctx, tx); err != nil {
 						return err
 					}
 					return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.requeue", runTarget(id), nil)
@@ -483,36 +496,13 @@ func deliveryOutcome(wait *waitState, byID map[int64]notify.DeliveryState, stopp
 	return o
 }
 
-// MarkInterrupted is called once at startup, after the queue started. It interrupts runs without a
-// driver and queues an advance job for each queued run. Waiting runs are queued too: a branch that
-// became ready while no driver slot was free may have lost its wake-up, and a driver that finds
-// nothing ready parks the run again.
+// MarkInterrupted is called after the queue starts. Existing jobs and live
+// drivers retain their reservations. Parked runs keep their external waits.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	if err := m.interruptOrphans(ctx); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE status = 'waiting'`); err != nil {
-			return fmt.Errorf("queue waiting workflow runs: %w", err)
-		}
-		rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'queued' ORDER BY id FOR UPDATE`)
-		if err != nil {
-			return fmt.Errorf("list queued workflow runs: %w", err)
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return fmt.Errorf("list queued workflow runs: %w", err)
-		}
-		for _, id := range ids {
-			if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
-				return err
-			}
-			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.requeue", runTarget(id), nil); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return m.requeue(ctx)
 }
 
 func (m *Module) hasDriver(runID int64) bool {

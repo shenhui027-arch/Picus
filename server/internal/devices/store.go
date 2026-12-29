@@ -66,9 +66,12 @@ const MetricsStatusSQL = `CASE WHEN ` + validSampleSQL + ` THEN
 	CASE WHEN ` + sampleTimeSQL + ` > now() - make_interval(secs => $1) THEN 'fresh' ELSE 'stale' END
 	ELSE 'missing' END`
 
-// rowColumns ends with the online flag and the database time; $1 is the offline window in seconds.
+// $1 is the offline window in seconds. Inspections use the same database clock as the console.
+const onlineSQL = `(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1))`
+
+// rowColumns ends with the online flag and the database time.
 const rowColumns = `id, name, facts, metrics, ` + MetricsStatusSQL + `, edge_version, enrolled_at, last_seen_at, machine_conflict,
-	(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1)), now()`
+	` + onlineSQL + `, now()`
 
 func scanRow(scanner pgx.Row) (row, error) {
 	var r row
@@ -257,7 +260,7 @@ func (s *store) agentByCredential(ctx context.Context, credential string) (agent
 	return 0, 0, "", ErrUnknownCredential
 }
 
-// list returns every device and the database time the answer is relative to.
+// list returns the console's bounded list and the database time the answer is relative to.
 func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
 	out, err := s.listRows(ctx, "")
 	if err != nil {

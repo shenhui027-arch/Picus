@@ -150,26 +150,23 @@ func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Conte
 		last = true
 	}
 
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	if err := func() error {
+	if err := s.recordAfterSend(ctx, id, sendClaim{at: claim}, recordErr, func(recordCtx context.Context) error {
 		tx, err := begin(recordCtx)
 		if err != nil {
 			return err
 		}
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-			defer cancel()
-			_ = tx.Rollback(cleanup)
-		}()
-		if err := s.record(recordCtx, tx, id, claim, recordErr, last); err != nil {
+		defer tx.Rollback(recordCtx)
+		if err := s.record(recordCtx, tx, id, sendClaim{at: claim}, recordErr, last); err != nil {
 			return err
 		}
 		return tx.Commit(recordCtx)
-	}(); err != nil {
+	}); err != nil {
 		return err
 	}
 	s.pageAcks.Delete(id)
+	if IsUnconfirmed(sendErr) {
+		return nil
+	}
 	return sendErr
 }
 

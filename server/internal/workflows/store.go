@@ -180,12 +180,12 @@ func runSteps(ctx context.Context, db querier, runID int64, ids ...string) ([]Ru
 	return items, nil
 }
 
-// claimRun moves a queued or waiting run to running (started_at set the first time). ok is false
-// when it was in neither state.
+// Only settlement or orphan recovery may wake a parked run. A delayed or duplicate
+// advance job must not restart an outstanding wait.
 func claimRun(ctx context.Context, db querier, runID int64) (ok bool, err error) {
 	err = inTransaction(ctx, db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'running', started_at = COALESCE(started_at, now())
-			WHERE id = $1 AND status IN ('queued', 'waiting')`, runID)
+			WHERE id = $1 AND status = 'queued'`, runID)
 		if err != nil {
 			return fmt.Errorf("claim workflow run: %w", err)
 		}

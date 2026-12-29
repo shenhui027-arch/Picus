@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useIsAdmin } from '../../lib/session';
 import { Badge, Button, Expand, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
 import { cx } from '../../ui/cx';
-import { RiskBadge, useActionName } from '../actions/parts';
+import { isMcp, RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
 import { usePageLabels } from '../reports/labels';
 import type { PageTemplate } from '../reports/types';
@@ -14,7 +14,7 @@ import type { Catalog, ConditionOp, Edge, Issue, Schema, Step, StepOf, Trigger, 
 import { RefInput, Row, Section, type CachedStepTest, type Control } from './fields';
 import { BadJson, compatibleSlotPicks, defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
 import { PageForm, TemplateSelect, TemplateThumbnail, useUpstreamQueries } from './PageStepForm';
-import { SkillGaps, triggerIcons, TypeMark, typeText, useIssueText, useSeconds, useWorkflowReportTemplates } from './parts';
+import { McpProposal, SkillGaps, triggerIcons, TypeMark, typeText, useIssueText, useSeconds, useWorkflowReportTemplates } from './parts';
 import { ScheduleTriggerForm } from './ScheduleTriggerForm';
 import { StepReliabilitySection } from './StepReliabilitySection';
 import { isTestableStep } from './TestStepDrawer';
@@ -417,6 +417,7 @@ function ProposeForm({ step, catalog, onChange, error, disabled }: { step: StepO
   const { t } = useTranslation('workflows');
   const { t: ta } = useTranslation('actions', { keyPrefix: 'params' });
   const actionName = useActionName();
+  if (isMcp(step.config)) return <McpProposal config={step.config} />;
   const set = (patch: Partial<StepOf<'propose'>['config']>) => onChange({ ...step, config: { ...step.config, ...patch } });
   const action = catalog?.actions.find(item => item.id === step.config.action);
   return (
@@ -433,7 +434,7 @@ function ProposeForm({ step, catalog, onChange, error, disabled }: { step: StepO
           </Select>
         )}
       </Row>
-      <DeviceField value={step.config.device_id} onChange={device_id => set({ device_id })} error={error('device_id')} disabled={disabled} />
+      <DeviceField value={step.config.device_id ?? 0} onChange={device_id => set({ device_id })} error={error('device_id')} disabled={disabled} />
       {action && action.params.length > 0 && (
         <div key={action.id} className="ui-reveal flex flex-col gap-3 rounded-lg border border-line bg-bg/40 p-3">
           {action.params.map(param => (
@@ -443,7 +444,7 @@ function ProposeForm({ step, catalog, onChange, error, disabled }: { step: StepO
             >
               {control => (
                 <RefInput
-                  control={control} mono disabled={disabled} value={step.config.params[param.name] ?? ''}
+                  control={control} mono disabled={disabled} value={step.config.params?.[param.name] ?? ''}
                   placeholder={ta(`${param.name}.placeholder`, { defaultValue: '' })}
                   onChange={value => set({ params: { ...step.config.params, [param.name]: value } })}
                 />

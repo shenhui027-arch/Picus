@@ -254,6 +254,8 @@
   },
   "propose": {
     "action": "Action",
+    "mcpTool": "MCP write tool",
+    "mcpHidden": "Viewers cannot see the call arguments or the reason for the proposal.",
     "pickAction": "Choose an action",
     "device": "Device",
     "pickDevice": "Choose a device",

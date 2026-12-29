@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -82,7 +83,7 @@ func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
-func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := m.pathID(w, r, "id")
 	if !ok {
 		return
@@ -92,6 +93,7 @@ func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
 }
 
@@ -175,7 +177,7 @@ func (m *Module) versionsHTTP(w http.ResponseWriter, r *http.Request, _ auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
-func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := m.pathID(w, r, "id")
 	if !ok {
 		return
@@ -193,6 +195,7 @@ func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
 }
 
@@ -263,6 +266,7 @@ func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, user auth
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	hideDetails(item.Steps, user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
 }
@@ -323,6 +327,40 @@ func (m *Module) refreshDeliveryReceipts(ctx context.Context, steps []RunStep) e
 	return nil
 }
 
+// Keep the version used by the engine intact. As on the approval, only operators
+// and admins may inspect an MCP write's arguments and reason.
+func (def *Definition) forUser(user auth.User) *Definition {
+	if def == nil || user.Can("operator") {
+		return def
+	}
+	view := *def
+	view.Steps = slices.Clone(def.Steps)
+	for i, step := range view.Steps {
+		if step.Type == StepPropose {
+			view.Steps[i].Config, _ = viewerProposal(step.Config)
+		}
+	}
+	return &view
+}
+
+// Read only the target: oversized inputs can contain truncation markers in
+// place of whole argument objects. Missing or unreadable inputs also require
+// a restricted receipt since they cannot identify a catalog action.
+func viewerProposal(raw json.RawMessage) (json.RawMessage, bool) {
+	var target struct {
+		Action  string `json:"action"`
+		MCPTool string `json:"mcp_tool"`
+	}
+	if json.Unmarshal(raw, &target) != nil || target.Action == "" {
+		return nil, true
+	}
+	if target.Action != actions.ActionMCPCall && target.MCPTool == "" {
+		return raw, false
+	}
+	view, _ := json.Marshal(ProposeConfig{Action: target.Action, MCPTool: target.MCPTool})
+	return view, true
+}
+
 func hideDetails(steps []RunStep, user auth.User) {
 	if user.Can("admin") {
 		return
@@ -333,11 +371,33 @@ func hideDetails(steps []RunStep, user auth.User) {
 		if canOperate && step.Type != StepNotify {
 			continue
 		}
+		var restrictReceipt bool
+		if step.Type == StepPropose {
+			step.Input, restrictReceipt = viewerProposal(step.Input)
+			if code, ok := step.ReasonParams["code"].(string); ok && restrictReceipt {
+				// The external tool's refusal can echo its arguments.
+				step.ReasonParams = map[string]any{"code": code}
+			}
+		}
 		var output map[string]any
 		if decodeJSON(step.Output, &output) != nil {
+			if restrictReceipt {
+				step.Output = nil
+			}
 			continue
 		}
 		changed := false
+		if restrictReceipt {
+			// Only the approval receipt is public, never a nested call or result.
+			for key := range output {
+				switch key {
+				case "request_id", "existing", "status", "mcp_tool", "decided_by", "decision_note", "exit_code", "error_text":
+				default:
+					delete(output, key)
+					changed = true
+				}
+			}
+		}
 		_, hasRequest := output["request_id"]
 		if _, hasError := output["error_text"]; hasError && !canOperate && (step.Type == StepPropose || hasRequest) {
 			output["error_text"] = ""

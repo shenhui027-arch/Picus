@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -75,6 +76,15 @@ func connRefuse(w http.ResponseWriter) {
 	httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_refused", "回调被拒绝")
 }
 
+// sendStageError distinguishes a failure before the message request from a
+// later failure after a previous part was accepted. Preserve the platform code.
+type sendStageError struct {
+	error
+	partial bool
+}
+
+func (e sendStageError) Unwrap() error { return e.error }
+
 // tokenCache holds one access token until shortly before it expires.
 type tokenCache struct {
 	mu      sync.Mutex
@@ -85,7 +95,7 @@ type tokenCache struct {
 // get returns the cached token, or calls fetch (which returns the token and its lifetime).
 func (c *tokenCache) get(ctx context.Context, fetch func(context.Context) (string, time.Duration, error)) (string, error) {
 	if !connLock(ctx, &c.mu) {
-		return "", failure(reasonUnreachable, "")
+		return "", sendStageError{error: failure(reasonUnreachable, "")}
 	}
 	defer c.mu.Unlock()
 	if c.token != "" && time.Now().Before(c.expires.Add(-5*time.Minute)) {
@@ -93,10 +103,10 @@ func (c *tokenCache) get(ctx context.Context, fetch func(context.Context) (strin
 	}
 	token, lifetime, err := fetch(ctx)
 	if err != nil {
-		return "", err
+		return "", sendStageError{error: err}
 	}
 	if token == "" || lifetime <= 0 {
-		return "", failure(reasonProtocol, "")
+		return "", sendStageError{error: failure(reasonProtocol, "")}
 	}
 	c.token, c.expires = token, time.Now().Add(lifetime)
 	return token, nil
@@ -260,14 +270,16 @@ func connCall(ctx context.Context, client *http.Client, method, address string, 
 	if payload != nil {
 		body, err = json.Marshal(payload)
 		if err != nil {
-			return nil, 0, failure(reasonProtocol, "")
+			return nil, 0, sendStageError{error: failure(reasonProtocol, "")}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	var started atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { started.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
 	if err != nil {
-		return nil, 0, failure(reasonProtocol, "")
+		return nil, 0, sendStageError{error: failure(reasonProtocol, "")}
 	}
 	req.Header = headers.Clone()
 	if req.Header == nil {
@@ -279,6 +291,9 @@ func connCall(ctx context.Context, client *http.Client, method, address string, 
 	}
 	resp, err := connClient(client).Do(req)
 	if err != nil {
+		if !started.Load() {
+			return nil, 0, sendStageError{error: failure(reasonUnreachable, "")}
+		}
 		return nil, 0, failure(reasonUnreachable, "")
 	}
 	defer resp.Body.Close()

@@ -1,6 +1,6 @@
 {
   "title": "MCP",
-  "about": "Once connected, the AI assistant and incident investigations can call the enabled read-only tools of a server. Write tools are only proposed by the AI in a conversation and run after another member approves. This platform's own read-only tools are also exposed over MCP.",
+  "about": "Chat and investigations can use enabled read-only tools. Chat, workflows and investigations with proposal access can request writes. Each call needs human approval. Picus also exposes read-only tools over MCP.",
   "viewEndpoint": "This platform's MCP endpoint",
   "proposalsInbox": "Pending proposals",
   "addServer": "Add MCP server",
@@ -109,7 +109,7 @@
     },
     "confirmWrite": {
       "title": "Enable {{name}}?",
-      "text": "Once enabled, the agent can propose calls to it; every call runs only after another member approves it.",
+      "text": "Chat, workflows and investigations with proposal access can request this tool once enabled. An authorized member must approve each call before it runs.",
       "action": "Enable"
     },
     "details": "Details of {{name}}",

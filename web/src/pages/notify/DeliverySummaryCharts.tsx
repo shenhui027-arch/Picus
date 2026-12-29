@@ -15,6 +15,7 @@ import {
   type TrendSeries,
 } from '../../ui';
 import {
+  isUnconfirmedDelivery,
   useDeliverySummary,
   type ChannelDeliverySummary,
   type Delivery,
@@ -42,27 +43,31 @@ export function deriveDeliverySummary(
 ): Pick<DeliverySummary, 'daily' | 'by_channel' | 'by_event' | 'total'> | null {
   if (total > items.length) return null;
   const dates: string[] = [];
+  // Step through calendar labels, including days with a daylight saving transition.
+  const today = Date.parse(dayKey(now, timezone));
   for (let i = days - 1; i >= 0; i--) {
-    dates.push(dayKey(new Date(now.getTime() - i * 86_400_000), timezone));
+    dates.push(dayKey(today - i * 86_400_000, 'UTC'));
   }
   const byDate = new Map(dates.map(date => [date, {
-    date, sent: 0, failed: 0, retrying: 0, pending: 0, held: 0, digested: 0, muted: 0, skipped: 0, latSum: 0, latCount: 0,
+    date, sent: 0, failed: 0, retrying: 0, pending: 0, held: 0, digested: 0, muted: 0, skipped: 0, unknown: 0, latSum: 0, latCount: 0,
   }]));
-  const chMap = new Map<number, { channel_id: number; channel_name: string; kind: string; total: number; sent: number; failed: number }>();
+  const chMap = new Map<number, Omit<ChannelDeliverySummary, 'success_rate'> & { unknown: number }>();
   const byEvent: Record<string, number> = {};
+  let inWindow = 0;
 
   for (const d of items) {
-    byEvent[d.event] = (byEvent[d.event] ?? 0) + 1;
-    const ch = chMap.get(d.channel_id) ?? { channel_id: d.channel_id, channel_name: d.channel_name, kind: '', total: 0, sent: 0, failed: 0 };
-    ch.total += 1;
-    if (d.status === 'sent') ch.sent += 1;
-    if (d.status === 'failed') ch.failed += 1;
-    chMap.set(d.channel_id, ch);
-
     const pt = byDate.get(dayKey(d.created_at, timezone));
     if (!pt) continue;
-    pt[d.status] += 1;
-    if (d.status === 'sent' && d.sent_at) {
+    inWindow += 1;
+    const status = isUnconfirmedDelivery(d) ? 'unknown' : d.status;
+    pt[status] += 1;
+    byEvent[d.event] = (byEvent[d.event] ?? 0) + 1;
+    const ch = chMap.get(d.channel_id) ?? { channel_id: d.channel_id, channel_name: d.channel_name, kind: '', total: 0, sent: 0, failed: 0, unknown: 0 };
+    ch.total += 1;
+    if (status === 'sent' || status === 'failed' || status === 'unknown') ch[status] += 1;
+    chMap.set(d.channel_id, ch);
+
+    if (status === 'sent' && d.sent_at) {
       const ms = Date.parse(d.sent_at) - Date.parse(d.created_at);
       if (Number.isFinite(ms) && ms >= 0) {
         pt.latSum += ms;
@@ -83,6 +88,7 @@ export function deriveDeliverySummary(
       digested: p.digested,
       muted: p.muted,
       skipped: p.skipped,
+      unknown: p.unknown,
       avg_latency_ms: p.latCount > 0 ? p.latSum / p.latCount : null,
     };
   });
@@ -94,7 +100,7 @@ export function deriveDeliverySummary(
       success_rate: c.sent + c.failed > 0 ? c.sent / (c.sent + c.failed) : null,
     }));
 
-  return { total: items.length, daily, by_channel: byChannel, by_event: byEvent };
+  return { total: inWindow, daily, by_channel: byChannel, by_event: byEvent };
 }
 
 export function DeliverySummaryCharts({
@@ -120,14 +126,19 @@ export function DeliverySummaryCharts({
 
   const series = useMemo<TrendSeries[]>(() => {
     if (!effective) return [];
-    return [
+    const split = effective.daily.some(p => p.unknown !== undefined);
+    const bars: TrendSeries[] = [
       { name: t('status.sent'), type: 'bar', stack: 'dlv', tone: 'ok', data: effective.daily.map(p => p.sent) },
       { name: t('status.failed'), type: 'bar', stack: 'dlv', tone: 'bad', data: effective.daily.map(p => p.failed) },
-      { name: t('status.retrying'), type: 'bar', stack: 'dlv', tone: 'warn', data: effective.daily.map(p => p.retrying) },
+    ];
+    if (split) bars.push({ name: t('status.unknown'), type: 'bar', stack: 'dlv', tone: 'warn', data: effective.daily.map(p => p.unknown ?? null) });
+    return [
+      ...bars,
+      { name: t('status.retrying'), type: 'bar', stack: 'dlv', data: effective.daily.map(p => p.retrying) },
       { name: t('status.held'), type: 'bar', stack: 'dlv', tone: 'info', data: effective.daily.map(p => p.held) },
       { name: t('status.digested'), type: 'bar', stack: 'dlv', tone: 'accent', data: effective.daily.map(p => p.digested) },
       { name: t('status.muted'), type: 'bar', stack: 'dlv', tone: 'neutral', data: effective.daily.map(p => p.muted) },
-      { name: t('status.skipped'), type: 'bar', stack: 'dlv', color: 'var(--color-line-strong)', data: effective.daily.map(p => p.skipped) },
+      { name: t(split ? 'status.skipped' : 'summary.skippedOrUnknown'), type: 'bar', stack: 'dlv', data: effective.daily.map(p => p.skipped) },
       {
         name: t('summary.latency'),
         type: 'line',
@@ -149,10 +160,10 @@ export function DeliverySummaryCharts({
           label: ch.channel_name,
           value: pct,
           tone: pct >= 95 ? ('ok' as const) : pct >= 80 ? ('warn' as const) : ('bad' as const),
-          detail: `${pct}% (${ch.sent} / ${ch.sent + ch.failed})`,
+          detail: [`${pct}% (${ch.sent} / ${ch.sent + ch.failed})`, ch.unknown ? `${t('status.unknown')} ${ch.unknown}` : ''].filter(Boolean).join(' · '),
         };
       });
-  }, [effective?.by_channel]);
+  }, [effective?.by_channel, t]);
 
   const eventSegments = useMemo<ChartSegment[]>(() => {
     const map = effective?.by_event ?? {};

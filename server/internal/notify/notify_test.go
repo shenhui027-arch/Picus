@@ -521,7 +521,7 @@ func TestLastAttemptMarksFailedAndRetryRequeues(t *testing.T) {
 		t.Fatalf("retry of a missing delivery: status %d: %s", status, raw)
 	}
 	receiver.setRespond(always(200, ""))
-	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/notify/deliveries/%d/retry", id), nil)
+	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/notify/deliveries/%d/retry", id), map[string]int{})
 	mustStatus(t, 200, status, raw)
 	if queued := decode[Delivery](t, raw); queued.Status != "pending" || queued.Attempts != failed.Attempts {
 		t.Fatalf("after retry: %+v, want pending with %d attempts", queued, failed.Attempts)

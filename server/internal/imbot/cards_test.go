@@ -345,7 +345,7 @@ func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := bot.Deliver(ctx, deliveryID, DingTalk, "chat-1", incidentID, "", ""); err != nil {
+		if err := bot.Deliver(ctx, deliveryID, "incident-card", DingTalk, "chat-1", incidentID, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -364,7 +364,7 @@ func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT message_ref, cycle_id, final FROM imbot_cards`).Scan(&ref, &cardCycle, &final); err != nil {
 		t.Fatal(err)
 	}
-	if len(conn.keys) != 1 || ref != "message-1" || cardCycle != cycleID || !final {
+	if len(conn.keys) != 1 || conn.keys[0] != "incident-card" || ref != "message-1" || cardCycle != cycleID || !final {
 		t.Fatalf("%d messages sent, tracking %q of cycle %d (want %d), final %v", len(conn.keys), ref, cardCycle, cycleID, final)
 	}
 }

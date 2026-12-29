@@ -17,6 +17,30 @@ it('round-trips older queries with null or omitted arguments through the editor'
   ]);
 });
 
+it('preserves MCP proposal arguments and blocks saving a viewer snapshot without a reason', () => {
+  const definition = emptyDefinition();
+  const proposal: StepOf<'propose'> = {
+    id: 'p', name: 'File ticket', type: 'propose', position: { x: 10, y: 20 },
+    config: {
+      action: 'mcp.call', mcp_tool: 'mcp_tickets_create', reason: 'Review the incident',
+      mcp_arguments: { items: [{ title: '{{ run.id }}', details: '', active: false, count: 0 }] },
+    },
+  };
+  definition.steps = [proposal];
+  definition.edges = [{ from: TRIGGER, to: proposal.id }];
+  const saved = normalized(definition);
+  expect(saved.steps[0].config).toStrictEqual(proposal.config);
+  expect(localIssues(saved, undefined)).toEqual([]);
+
+  proposal.config = { action: 'mcp.call', mcp_tool: 'mcp_tickets_create', reason: '' };
+  const viewer = normalized(definition);
+  expect(viewer.steps[0].config).toStrictEqual(proposal.config);
+  expect(localIssues(viewer, undefined)).toEqual([{ step: 'p', code: 'required', field: 'reason' }]);
+
+  proposal.config = { action: 'diag.collect', device_id: 3, reason: 'Collect logs' };
+  expect(normalized(definition).steps[0].config).toEqual({ ...proposal.config, params: {} });
+});
+
 it('validates a page slot against a compatible upstream query before saving', () => {
   const definition = emptyDefinition();
   const position = { x: 0, y: 0 };

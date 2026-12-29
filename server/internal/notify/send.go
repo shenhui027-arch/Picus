@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,19 +44,33 @@ type credentials struct {
 
 // send posts msg to the receiver and judges its answer. Transport errors can expose the
 // address and its token, so only their classification is returned.
-func send(ctx context.Context, client *http.Client, kind string, c credentials, msg Message) error {
+func send(ctx context.Context, client *http.Client, kind string, c credentials, msg Message, claim *sendClaim) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	var started atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { started.Store(true) }})
 	request, err := buildRequest(ctx, kind, c, msg, time.Now())
 	if err != nil {
 		return &DeliveryFailure{Code: "notify.delivery_message_invalid"}
 	}
+	if kind == kindWebhook {
+		request.Header.Set("Idempotency-Key", claim.key)
+		// A receiver may ignore the key. Keep one wire request per recorded
+		// attempt instead of letting Transport silently replay this POST.
+		request.GetBody = nil
+	}
 	response, err := client.Do(request)
 	if err != nil {
+		if started.Load() {
+			return &DeliveryFailure{Code: "notify.delivery_unknown"}
+		}
 		return &DeliveryFailure{Code: "notify.delivery_unreachable"}
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode > 299 {
+	claim.httpStatus = response.StatusCode
+	// A generic webhook acknowledges with its status alone. Only bot
+	// endpoints require an application code from the response body.
+	if kind == kindWebhook || response.StatusCode < 200 || response.StatusCode > 299 {
 		return judge(kind, response.StatusCode, nil)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseSize))

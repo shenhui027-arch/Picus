@@ -378,7 +378,8 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 			// limited separately to the original thread of each recipient.
 			rows, err = tx.Query(ctx, `SELECT d.channel_id, max(CASE WHEN d.status = 'failed' THEN d.created_at ELSE COALESCE(d.sent_at, d.created_at) END)
 				FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
-				WHERE d.cycle_id = $1 AND d.status <> 'skipped' GROUP BY d.channel_id
+				WHERE d.cycle_id = $1 AND (d.status <> 'skipped' OR d.error_info->>'code' = 'notify.delivery_unknown')
+				GROUP BY d.channel_id
 				HAVING bool_or(d.status = 'sent' AND d.event IN `+firingEvents+` AND (c.kind = $2 OR d.target_revision = c.target_revision))
 				AND NOT bool_or(d.status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID, kindEmail)
 			if err != nil {

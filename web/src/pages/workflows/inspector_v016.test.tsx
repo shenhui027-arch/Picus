@@ -9,6 +9,7 @@ import en from '../../locales/en/workflows.json';
 import { TooltipProvider } from '../../ui';
 import type { Catalog, Definition, Step, StepOf, Trigger } from './api';
 import { CanvasToolbar } from './CanvasToolbar';
+import { SaveEnabledDialog } from './confirm';
 import { CopilotDialog } from './CopilotDialog';
 import { useRefGroups, type CachedStepTest, type RefGroup } from './fields';
 import { Inspector } from './Inspector';
@@ -37,11 +38,11 @@ vi.mock('../../ui', async importOriginal => {
   };
 });
 
-async function renderMarkup(element: ReactNode) {
+async function renderMarkup(element: ReactNode, role = 'admin') {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { workflows: en } } });
   const client = new QueryClient();
-  client.setQueryData(['me'], { role: 'admin', timezone: 'Asia/Shanghai' });
+  client.setQueryData(['me'], { role, timezone: 'Asia/Shanghai' });
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
@@ -54,6 +55,37 @@ async function renderMarkup(element: ReactNode) {
 }
 
 describe('v0.1.6 Inspector, Cron, Reliability, Live Schema & Copilot UI', () => {
+  it('shows MCP settings without device controls and restricts review details by role, even in read-only versions', async () => {
+    const step: StepOf<'propose'> = {
+      id: 'p', name: 'File ticket', type: 'propose', position: { x: 0, y: 0 },
+      config: { action: 'mcp.call', mcp_tool: 'mcp_tickets_create', reason: 'reason-marker', mcp_arguments: { title: 'argument-marker' } },
+    };
+    const inspector = (
+      <Inspector
+        node={{ id: step.id, type: 'step', position: step.position, data: { step } }} catalog={undefined} issues={[]} readOnly limitsValue={{}}
+        onLimits={vi.fn()} onStep={vi.fn()} onTrigger={vi.fn()} onDelete={vi.fn()} onClose={vi.fn()}
+      />
+    );
+    const viewer = await renderMarkup(inspector, 'viewer');
+    expect(viewer).toContain('mcp_tickets_create');
+    expect(viewer).toContain(en.propose.mcpHidden);
+    expect(viewer).not.toContain('argument-marker');
+    expect(viewer).not.toContain('reason-marker');
+    const review = await renderMarkup(
+      <SaveEnabledDialog
+        open before={undefined} after={{ trigger: { type: 'manual', position: step.position }, steps: [step], edges: [] }}
+        catalog={undefined} nextVersion={2} pending={false} onClose={vi.fn()} onChoose={vi.fn()}
+      />,
+    );
+    for (const html of [await renderMarkup(inspector, 'operator'), review]) {
+      expect(html).toContain('mcp_tickets_create');
+      expect(html).toContain('argument-marker');
+      expect(html).toContain('reason-marker');
+      expect(html).not.toContain(en.propose.pickDevice);
+      expect(html).not.toContain('#undefined');
+    }
+  });
+
   it('renders Cron schedule editor with presets, expression input, timezone, and preview section', async () => {
     const trigger: Trigger = { type: 'schedule', cron: '30 8 * * *', timezone: 'Asia/Shanghai', position: { x: 0, y: 0 } };
     const html = await renderMarkup(

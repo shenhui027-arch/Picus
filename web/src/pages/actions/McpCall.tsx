@@ -3,7 +3,7 @@ import { SectionTitle } from './parts';
 import type { McpCall } from './api';
 
 /** The arguments as they will be sent, formatted, never folded or cut; only the service's own credentials are hidden, and marked as such. */
-export function McpArguments({ call, className = '' }: { call: McpCall; className?: string }) {
+export function McpArguments({ call, className = '' }: { call: Pick<McpCall, 'arguments'>; className?: string }) {
   const { t } = useTranslation('actions', { keyPrefix: 'mcp' });
   if (call.arguments === null || call.arguments === undefined) {
     return <p className="m-0 rounded-lg border border-dashed border-line px-3 py-2 text-[13px] text-dim">{t('argsHidden')}</p>;

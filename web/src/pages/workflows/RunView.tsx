@@ -1,5 +1,5 @@
 import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/react';
-import { ArrowLeft, ArrowUpRight, BarChart3, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BarChart3, CircleStop, Eye, History, Pencil, Sparkles, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -8,13 +8,14 @@ import { formatClock } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, gridRow, IconButton, Page, Panel, Spinner, Swap, TimelineWaterfallChart, toast, Tooltip, useKept, type Tone, type WaterfallRow } from '../../ui';
 import { cx } from '../../ui/cx';
+import { isMcp } from '../actions/parts';
 import { PageArtifactCard } from '../assistant/PageCard';
 import type { PageReceipt } from '../assistant/types';
 import { DeliveryBadge, DeliveryError } from '../notify/DeliveryStatus';
 import { runActive, stepDeliveries, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
-import { RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useFormatDurationMs, useReason } from './parts';
+import { McpProposal, RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useFormatDurationMs, useReason } from './parts';
 import { RunsDrawer, TriggerTag } from './runs';
 
 /** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
@@ -87,11 +88,19 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
   const reason = useReason();
   const elapsed = useElapsed();
   const formatMs = useFormatDurationMs();
+  const canOperate = useCanOperate();
   const isTrigger = node.type === 'trigger';
   const type = isTrigger ? 'trigger' : node.data.step.type;
   const name = isTrigger ? t(`trigger.type.${node.data.trigger.type}`) : step?.name || node.data.step.name;
   const status = isTrigger ? null : step?.status ?? (run.status === 'skipped' ? 'skipped' : 'pending');
   const output = step?.output as Record<string, unknown> | null | undefined;
+  const hiddenMcp = !canOperate && !isTrigger && node.data.step.type === 'propose' && isMcp(node.data.step.config)
+    ? node.data.step.config : null;
+  // JsonBlock also supplies the clipboard. Show only the approval receipt to viewers.
+  const visibleOutput = hiddenMcp && output ? {
+    request_id: output.request_id, existing: output.existing, status: output.status, mcp_tool: output.mcp_tool,
+    decided_by: output.decided_by, decision_note: output.decision_note, exit_code: output.exit_code,
+  } : type === 'ai' && output && typeof output.text === 'string' ? output.text : step?.output;
   const requestID = type === 'propose' && output && typeof output.request_id === 'number' ? output.request_id : null;
   const pageReceipt = !isTrigger ? extractPageReceipt(step) : null;
   const deliveries = stepDeliveries(step);
@@ -197,9 +206,11 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
               </Link>
             )}
             {type === 'ai' && Array.isArray(output?.skill_gaps) && <SkillGaps gaps={output.skill_gaps as SkillGap[]} />}
-            <JsonBlock title={t('detail.input')} value={step?.input} />
+            {hiddenMcp && step?.input != null
+              ? <McpProposal config={hiddenMcp} />
+              : <JsonBlock title={t('detail.input')} value={step?.input} />}
             <JsonBlock
-              title={t('detail.output')} value={type === 'ai' && output && typeof output.text === 'string' ? output.text : step?.output}
+              title={t('detail.output')} value={visibleOutput}
               aside={
                 <>
                   {type === 'ai' && step?.output != null && <Badge tone="accent"><span className="inline-flex items-center gap-1"><Sparkles size={11} aria-hidden />{t('ai.candidate')}</span></Badge>}
@@ -429,7 +440,10 @@ export function RunPage() {
             </Button>
           )}
           <Button onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
-          <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
+          <Button onClick={() => navigate(`/workflows/${workflowID}`)}>
+            {canOperate ? <Pencil size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+            {t(canOperate ? 'run.edit' : 'templates.viewWorkflow')}
+          </Button>
         </span>
       </header>
       {stale && <RefreshWarning query={run} />}

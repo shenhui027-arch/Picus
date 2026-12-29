@@ -2,6 +2,7 @@ package imbot
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
@@ -256,19 +257,25 @@ func deliveryError(err error) error {
 	if err == nil {
 		return nil
 	}
+	result := &notify.DeliveryFailure{Code: "notify.delivery_failed", Unconfirmed: true}
 	var platformErr *platformError
-	if !errors.As(err, &platformErr) || platformErr == nil {
-		return &notify.DeliveryFailure{Code: "notify.delivery_failed"}
+	if errors.As(err, &platformErr) && platformErr != nil {
+		result.Code = "notify.delivery_im_failed"
+		result.Params = map[string]any{"reason": platformErr.Code}
+		if platformErr.Detail != "" {
+			result.Params["detail"] = platformErr.Detail
+		}
+		result.Unconfirmed = platformErr.Code == reasonUnreachable || platformErr.Code == reasonProtocol
 	}
-	params := map[string]any{"reason": platformErr.Code}
-	if platformErr.Detail != "" {
-		params["detail"] = platformErr.Detail
+	var stage sendStageError
+	if errors.As(err, &stage) {
+		result.Unconfirmed = stage.partial
 	}
-	return &notify.DeliveryFailure{Code: "notify.delivery_im_failed", Params: params}
+	return result
 }
 
 // Deliver implements notify.Bot. Each incident delivery is tied to the cycle that queued it.
-func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, body string) error {
+func (m *Module) Deliver(ctx context.Context, deliveryID int64, deliveryKey, platform, chat string, incidentID int64, title, body string) error {
 	conn, cfg, enabled := m.connectorOf(platform)
 	if !enabled {
 		return &notify.DeliveryFailure{Code: "notify.delivery_im_disabled"}
@@ -313,13 +320,20 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 				return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
 			}
 		}
+		// Each personal binding needs a separate key. It must survive a
+		// process restart without exposing the user's upstream identifier.
+		key := deliveryKey
+		if bindingID != 0 {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", deliveryKey, bindingID)))
+			key = fmt.Sprintf("%x", sum[:16])
+		}
 		if incidentID != 0 {
-			return deliveryError(m.deliverIncidentLocked(ctx, conn, platform, to, incidentID, cycleID, c, state, final))
+			return deliveryError(m.deliverIncidentLocked(ctx, conn, platform, to, incidentID, cycleID, c, state, final, key))
 		}
 		if chat == "@bound" && m.textSentTo(deliveryID, to.User, false) {
 			return nil
 		}
-		err := m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body))
+		err := m.sendDeliveryText(ctx, platform, to, plain(title)+"\n\n"+plain(body), key)
 		if err == nil && chat == "@bound" {
 			m.textSentTo(deliveryID, to.User, true)
 		}
@@ -338,13 +352,24 @@ func (m *Module) Deliver(ctx context.Context, deliveryID int64, platform, chat s
 		return &notify.DeliveryFailure{Code: "notify.delivery_im_bindings_unavailable"}
 	}
 	var lastErr error
-	for _, id := range ids {
+	var failures int
+	for index, id := range ids {
 		if err := send(id); err != nil {
-			lastErr = err
+			failures++
+			if lastErr == nil || notify.IsUnconfirmed(err) {
+				lastErr = err
+			}
 			if ctx.Err() != nil {
-				return err
+				if index+1 > failures+removed {
+					return &notify.DeliveryFailure{Code: "notify.delivery_unknown"}
+				}
+				return lastErr
 			}
 		}
+	}
+	if failures > 0 && len(ids) > failures+removed {
+		// A partial fan-out may repeat already accepted messages after a restart.
+		return &notify.DeliveryFailure{Code: "notify.delivery_unknown"}
 	}
 	if lastErr == nil && incidentID == 0 {
 		m.mu.Lock()
@@ -371,14 +396,22 @@ func (m *Module) DeliverToBoundUser(ctx context.Context, deliveryID int64, platf
 	if title != "" {
 		msg = title + "\n\n" + body
 	}
-	if conn, _, enabled := m.connectorOf(platform); enabled {
-		if feishuConn, ok := conn.(*feishu); ok {
-			ctx, cancel := context.WithTimeout(ctx, callTimeout)
-			defer cancel()
-			return deliveryError(feishuConn.sendTextOnce(ctx, target{User: imUserID}, plain(msg), fmt.Sprintf("picus-page-%d", deliveryID)))
-		}
+	return deliveryError(m.sendDeliveryText(ctx, platform, target{User: imUserID}, msg, fmt.Sprintf("picus-page-%d", deliveryID)))
+}
+
+func (m *Module) sendDeliveryText(ctx context.Context, platform string, to target, msg, key string) error {
+	conn, _, enabled := m.connectorOf(platform)
+	if !enabled {
+		return failure(reasonIncomplete, "")
 	}
-	return deliveryError(m.sendText(ctx, platform, target{User: imUserID}, msg))
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	if keyed, ok := conn.(interface {
+		sendTextOnce(context.Context, target, string, string) error
+	}); ok {
+		return keyed.sendTextOnce(ctx, to, plain(msg), key)
+	}
+	return conn.sendText(ctx, to, plain(msg))
 }
 
 // textSentTo reports whether the plain text of a delivery already reached key; with mark, it
@@ -398,19 +431,19 @@ func (m *Module) textSentTo(deliveryID int64, key string, mark bool) bool {
 	return m.textSent[deliveryID][key]
 }
 
-func (m *Module) deliverIncidentLocked(ctx context.Context, conn connector, platform string, to target, id, cycleID int64, c card, state string, final bool) error {
+func (m *Module) deliverIncidentLocked(ctx context.Context, conn connector, platform string, to target, id, cycleID int64, c card, state string, final bool, key string) error {
 	var sent bool
 	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM imbot_cards
 		WHERE cycle_id = $1 AND platform = $2 AND chat_id = $3 AND im_user_id = $4)`,
 		cycleID, platform, to.Chat, to.User).Scan(&sent)
 	if err != nil {
 		m.logUnexpected("find existing incident cycle card", err)
-		return errors.New("读取 IM 卡片失败")
+		return sendStageError{error: errors.New("读取 IM 卡片失败")}
 	}
 	if sent {
 		return nil
 	}
-	ref, aux, err := m.sendCard(ctx, conn, to, c, "")
+	ref, aux, err := m.sendCard(ctx, conn, to, c, key)
 	if err != nil {
 		return err
 	}

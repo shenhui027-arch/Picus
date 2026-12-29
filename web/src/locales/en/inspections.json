@@ -48,6 +48,14 @@
     "running": "Running",
     "failed": "Run failed"
   },
+  "progress": {
+    "requested": "Devices requested",
+    "completed": "Completed",
+    "covered": "Covered",
+    "skipped": "Skipped",
+    "failed": "Execution failed",
+    "coverageHint": "A device is covered if it returns at least one valid reading, even if the reading crosses a threshold."
+  },
   "counts": {
     "fail": "{{count}} failed",
     "warn_one": "{{count}} warning",
@@ -137,7 +145,7 @@
   "summary": {
     "running": "Inspecting…",
     "failed": "This run did not finish",
-    "empty": "There were no devices to inspect",
+    "empty": "No check results were returned",
     "allOk_one": "1 check passed",
     "allOk_other": "All {{count}} checks passed",
     "join": ", ",
@@ -165,6 +173,7 @@
     "schedule": "Scheduled"
   },
   "drawer": {
+    "archived": "Archived",
     "views": "Views",
     "report": "Report",
     "history": "History",
@@ -192,10 +201,13 @@
     },
     "devices": "Devices",
     "someDevices": "Selected devices",
+    "findDevice": "Search by device name or ID",
+    "selected": "Selected {{total}}",
+    "offPage": "Selected devices outside this page ({{total}})",
+    "noMatches": "No matching devices",
     "noDevices": "No devices are connected yet",
     "pickDevice": "Pick at least one device",
     "offline": "Offline",
-    "removed": "Removed",
     "tooManyTargets": "At most {{max}} targets",
     "invalidUnit": "Invalid service unit name, e.g. nginx.service",
     "invalidEndpoint": "Use host:port, e.g. example.com:443",
@@ -204,12 +216,12 @@
     "create": "Create",
     "save": "Save",
     "cancel": "Cancel",
-    "delete": "Delete",
-    "deleteTitle": "Delete “{{name}}”?",
-    "deleteText": "The task and all of its past reports are deleted for good. Incidents opened from it stay.",
+    "archive": "Archive",
+    "archiveTitle": "Archive “{{name}}”?",
+    "archiveText": "Archiving stops the schedule. You can no longer edit, enable or run the task. Queued and running inspections will continue. Existing links still open past reports. Reports are normally removed 90 days after a run finishes. Protected references extend retention.",
     "created": "Created “{{name}}”",
     "saved": "Saved “{{name}}”",
-    "deleted": "Deleted “{{name}}”",
+    "archived": "Archived “{{name}}”",
     "certScope": "Each machine connects only to the addresses it allows (the Edge's --inspect-cert-targets; its own loopback always), and shows the rest as not allowed."
   },
   "errors": {

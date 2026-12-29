@@ -79,7 +79,37 @@ var sampleMessage = Message{Event: "created", Title: "【P1 告警】磁盘将�
 
 func sendTo(t *testing.T, r *receiver, kind string, c credentials) error {
 	t.Helper()
-	return send(context.Background(), r.Client(), kind, c, sampleMessage)
+	return send(context.Background(), r.Client(), kind, c, sampleMessage, &sendClaim{key: "test-key"})
+}
+
+func TestWebhookAcknowledgementNeedsOnlyStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Length", "1024")
+		if r.URL.Path == "/reject" {
+			w.WriteHeader(http.StatusBadRequest)
+		} else {
+			w.WriteHeader(http.StatusAccepted)
+		}
+		_, _ = io.WriteString(w, "{")
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		kind, path      string
+		status          int
+		failed, unknown bool
+	}{
+		{kindWebhook, "/", http.StatusAccepted, false, false},
+		{kindDingTalk, "/", http.StatusAccepted, true, true},
+		{kindWebhook, "/reject", http.StatusBadRequest, true, false},
+		{kindDingTalk, "/reject", http.StatusBadRequest, true, false},
+	} {
+		claim := sendClaim{key: "test-key"}
+		err := send(t.Context(), server.Client(), tc.kind, credentials{URL: server.URL + tc.path}, sampleMessage, &claim)
+		if (err != nil) != tc.failed || claim.httpStatus != tc.status || IsUnconfirmed(err) != tc.unknown {
+			t.Fatalf("%s %s: status %d, error %v, unknown %v", tc.kind, tc.path, claim.httpStatus, err, IsUnconfirmed(err))
+		}
+	}
 }
 
 func decodeBody(t *testing.T, c call) map[string]any {
@@ -184,7 +214,7 @@ func TestWebhookRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := r.received()[0]
-	if got.Header.Get("Authorization") != "Bearer SEC-webhook" || got.Header.Get("Content-Type") != "application/json" {
+	if got.Header.Get("Authorization") != "Bearer SEC-webhook" || got.Header.Get("Content-Type") != "application/json" || got.Header.Get("Idempotency-Key") != "test-key" {
 		t.Fatalf("headers = %v", got.Header)
 	}
 	body := decodeBody(t, got)
@@ -246,9 +276,12 @@ func TestSendErrorsNeverContainTheAddress(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for name, ctx := range map[string]context.Context{"refused": context.Background(), "cancelled": cancelled} {
-		err := send(ctx, http.DefaultClient, kindDingTalk, credentials{URL: address, Secret: "SUPER-SECRET-SEC"}, sampleMessage)
+		err := send(ctx, http.DefaultClient, kindDingTalk, credentials{URL: address, Secret: "SUPER-SECRET-SEC"}, sampleMessage, &sendClaim{})
 		if err == nil {
 			t.Fatalf("%s: send to a dead address succeeded", name)
+		}
+		if IsUnconfirmed(err) {
+			t.Errorf("%s: the request never left the client: %v", name, err)
 		}
 		for _, leak := range []string{"SUPER-SECRET", "robot/send", "access_token"} {
 			if strings.Contains(err.Error(), leak) {

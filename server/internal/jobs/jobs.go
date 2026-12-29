@@ -113,7 +113,7 @@ type Queue struct {
 	cancelJobs context.CancelFunc // cancels the attempts in flight
 	loops      sync.WaitGroup     // the dispatcher and the tickers
 	attempts   sync.WaitGroup     // attempts in flight
-	wake       chan struct{}      // coalesces notifications that a worker slot is free
+	wake       chan struct{}      // coalesces notifications of free slots or new work
 
 	takeMu         sync.Mutex // serializes local claims, never held by finishing workers
 	served         uint64
@@ -308,6 +308,12 @@ func (q *Queue) trackDone(kind string) {
 		q.inFlightByKind[kind] = n - 1
 	}
 	q.inFlightMu.Unlock()
+	q.Wake()
+}
+
+// Wake asks the local dispatcher to check for work after an asynchronous
+// producer commits. Other processes still discover the work by polling.
+func (q *Queue) Wake() {
 	select {
 	case q.wake <- struct{}{}:
 	default:

@@ -48,12 +48,12 @@ vi.mock('./api', async importOriginal => {
   };
 });
 
-async function render(path: string) {
+async function render(path: string, role = 'operator') {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { workflows: en, notify } } });
   const client = new QueryClient();
   const definition: Definition = { trigger: { type: 'manual', position: { x: 0, y: 0 } }, steps: [], edges: [] };
-  client.setQueryData(['me'], { role: 'operator' });
+  client.setQueryData(['me'], { role });
   client.setQueryData(['workflows', 'one', 5], { id: 5, name: 'Daily check', version: 3, definition, updated_at: '' });
   client.setQueryData(['workflows', 'version', 5, 2], { version: 2, definition, created_at: '2026-12-01T09:00:00Z' });
   vi.mocked(Button).mockClear();
@@ -129,6 +129,33 @@ it('allows cancellation only after a successful read and offers retry on a faile
   vi.mocked(StaleStrip).mock.calls.at(-1)?.[0].onRetry?.();
   expect(refetch).toHaveBeenCalledOnce();
   expect(cancel).not.toHaveBeenCalled();
+});
+
+it('keeps the approval link but hides the MCP request and private tool output from viewers', async () => {
+  const now = new Date().toISOString();
+  const input = { action: 'mcp.call', mcp_tool: 'mcp_tickets_create', reason: 'reason-marker', mcp_arguments: { title: 'argument-marker' } };
+  state.run = {
+    id: 8, workflow_id: 5, workflow_name: 'Daily check', version: 2, trigger_kind: 'manual', trigger: null, triggered_by: 'ops',
+    status: 'failed', reason_code: '', reason_params: null, created_at: now, started_at: now, finished_at: now,
+    definition: {
+      trigger: { type: 'manual', position: { x: 0, y: 0 } }, edges: [],
+      steps: [{ id: 'p', type: 'propose', name: 'File ticket', position: { x: 200, y: 0 }, config: input }],
+    },
+    steps: [{
+      step_id: 'p', type: 'propose', name: 'File ticket', status: 'failed', reason_code: 'action_failed', reason_params: null,
+      input, output: { request_id: 42, status: 'failed', error_text: 'error-marker', result: { detail: 'result-marker' } },
+      output_truncated: false, started_at: now, finished_at: now,
+    }],
+  };
+  const viewer = await render('/workflows/5/runs/8', 'viewer');
+  expect(viewer.html).toContain('mcp_tickets_create');
+  expect(viewer.html).toContain('/approvals?scope=all&amp;id=42');
+  expect(viewer.button(en.run.edit)).toBeUndefined();
+  const operator = await render('/workflows/5/runs/8');
+  for (const marker of ['argument-marker', 'reason-marker', 'error-marker', 'result-marker']) {
+    expect(viewer.html).not.toContain(marker);
+    expect(operator.html).toContain(marker);
+  }
 });
 
 it('separates canceled deliveries from sent and unconfirmed ones, then stops polling on a late receipt', async () => {

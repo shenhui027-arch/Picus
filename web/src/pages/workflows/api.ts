@@ -39,8 +39,16 @@ export interface PageBinding { ref: string; pick?: string }
 export interface PageConfig { template_key: string; bindings: Record<string, PageBinding> }
 /** `channel_id` 0 is every enabled channel. */
 export interface NotifyConfig { channel_id: number; title: string; text: string }
-/** `device_id` is a device, or a string holding one reference that resolves to one. */
-export interface ProposeConfig { action: string; device_id: number | string; params: Record<string, string>; reason: string }
+/** Catalog actions target a device or a reference to one. MCP proposals target a write tool. */
+export interface ProposeConfig {
+  action: string;
+  device_id?: number | string;
+  params?: Record<string, string>;
+  mcp_tool?: string;
+  /** Omitted for viewers, whose reason is also empty. */
+  mcp_arguments?: Record<string, unknown>;
+  reason: string;
+}
 export interface WaitConfig { seconds: number }
 
 export interface RetryPolicy {

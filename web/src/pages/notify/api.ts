@@ -16,6 +16,11 @@ export interface DeliveryResult {
   error_params?: Record<string, unknown> | null;
 }
 
+/** The wire status is shared with true skips, which never started sending. */
+export function isUnconfirmedDelivery(delivery: DeliveryResult) {
+  return delivery.status === 'skipped' && delivery.error_code === 'notify.delivery_unknown';
+}
+
 export interface DeliveryState extends DeliveryResult {
   id: number;
   channel: string;
@@ -62,6 +67,16 @@ export interface Delivery extends DeliveryResult {
   incident_id: number | null;
   title: string;
   attempts: number;
+  delivery_key?: string;
+  duplicate_risk?: boolean;
+  attempt_history?: {
+    number: number;
+    started_at: string;
+    finished_at?: string;
+    outcome: 'sending' | 'sent' | 'failed' | 'unknown';
+    error_code?: string;
+    http_status?: number;
+  }[];
   retry_blocked?: boolean;
   retry_blocked_reason?: string;
   created_at: string;
@@ -119,6 +134,8 @@ export interface DeliveryDailyPoint {
   digested: number;
   muted: number;
   skipped: number;
+  /** Older summaries include unconfirmed deliveries in skipped. */
+  unknown?: number;
   avg_latency_ms: number | null;
 }
 
@@ -129,6 +146,7 @@ export interface ChannelDeliverySummary {
   total: number;
   sent: number;
   failed: number;
+  unknown?: number;
   success_rate: number | null;
 }
 
@@ -162,8 +180,8 @@ function useNotifyMutation<Input, Output>(request: (input: Input) => Promise<Out
     mutationFn: request,
     onSuccess: () => client.invalidateQueries({ queryKey: ['notify'] }),
     onError: error => {
-      // A stale retry can be the first request to discover a revoked target.
-      if (error instanceof ApiError && error.code === 'notify.retry_forbidden') {
+      // A stale retry can discover a revoked target, a late receipt or another attempt.
+      if (error instanceof ApiError && (error.code === 'notify.retry_forbidden' || error.code === 'notify.not_failed' || error.code === 'notify.retry_confirmation_required')) {
         return client.invalidateQueries({ queryKey: ['notify'] });
       }
     },
@@ -183,4 +201,4 @@ export const useTestChannel = (id: number) =>
   useNotifyMutation(() => api<Delivery>(`/notify/channels/${id}/test`, { method: 'POST', body: {} }));
 
 export const useRetryDelivery = (id: number) =>
-  useNotifyMutation(() => api<Delivery>(`/notify/deliveries/${id}/retry`, { method: 'POST', body: {} }));
+  useNotifyMutation((body: { confirmed_attempts?: number }) => api<Delivery>(`/notify/deliveries/${id}/retry`, { method: 'POST', body }));

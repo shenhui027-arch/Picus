@@ -247,6 +247,8 @@
   },
   "propose": {
     "action": "動作",
+    "mcpTool": "MCP 寫工具",
+    "mcpHidden": "唯讀帳號不能檢視呼叫參數和提案理由。",
     "pickAction": "選擇動作",
     "device": "裝置",
     "pickDevice": "選擇裝置",

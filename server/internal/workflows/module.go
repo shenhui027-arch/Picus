@@ -246,12 +246,13 @@ type Module struct {
 	log   *slog.Logger
 
 	// Runs are driven under ctx, outside the job that started them; Stop cancels it and waits.
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	slots   chan struct{}        // one token per run being driven, at most maxDriving
-	mu      sync.Mutex           // serializes admission with Stop and WaitGroup.Wait
-	drivers map[int64]*runDriver // protected by mu; one driver per claimed run
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	slots      chan struct{}        // one token per run being driven, at most maxDriving
+	mu         sync.Mutex           // serializes admission with Stop and WaitGroup.Wait
+	drivers    map[int64]*runDriver // protected by mu; one driver per claimed run
+	nextRepair time.Time            // protected by mu; the first tick checks for lost work
 	// Proposals open their own transactions. Do not hold a pool connection while waiting for
 	// one; this lock serializes filing with cancellation, deletion and interruption instead.
 	proposalMu    sync.RWMutex

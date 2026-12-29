@@ -188,7 +188,7 @@ func TestDisabledChannelDoesNotResumeOldJobsOrTests(t *testing.T) {
 			t.Fatalf("old delivery was not stopped: %+v", got)
 		}
 	}
-	if err := testService.retry(ctx, failed, "admin"); err != errRetryForbidden {
+	if err := testService.retry(ctx, failed, "admin", nil); err != errRetryForbidden {
 		t.Fatalf("retry after re-enable: %v", err)
 	}
 	if len(receiver.received()) != 0 {
@@ -268,7 +268,7 @@ func TestManualRetryRefusesExpiredWorkflowStepBeforeSettlement(t *testing.T) {
 		err := tx.QueryRow(ctx, `SELECT statement_timestamp() - interval '1 second'`).Scan(&deadline)
 		return &deadline, err
 	})
-	if err := svc.retry(ctx, id, "admin"); err != errRetryForbidden {
+	if err := svc.retry(ctx, id, "admin", nil); err != errRetryForbidden {
 		t.Fatalf("expired retry: %v", err)
 	}
 	got := deliveryByID(t, id)

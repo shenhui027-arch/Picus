@@ -104,23 +104,37 @@ type LastDelivery struct {
 	ErrorParams map[string]any `json:"error_params,omitempty"`
 }
 
+// DeliveryAttempt keeps receipt metadata only. Never put the address, payload,
+// upstream response body or credentials into this durable history.
+type DeliveryAttempt struct {
+	Number     int        `json:"number"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Outcome    string     `json:"outcome"`
+	ErrorCode  string     `json:"error_code,omitempty"`
+	HTTPStatus int        `json:"http_status,omitempty"`
+}
+
 type Delivery struct {
-	ID                 int64          `json:"id"`
-	ChannelID          int64          `json:"channel_id"`
-	ChannelName        string         `json:"channel_name"`
-	Recipient          string         `json:"recipient"`
-	Event              string         `json:"event"`
-	IncidentID         *int64         `json:"incident_id"` // null for a test message
-	Title              string         `json:"title"`
-	Status             string         `json:"status"`
-	Attempts           int            `json:"attempts"`
-	RetryBlocked       bool           `json:"retry_blocked,omitempty"`
-	RetryBlockedReason string         `json:"retry_blocked_reason,omitempty"`
-	Error              string         `json:"error"`
-	CreatedAt          time.Time      `json:"created_at"`
-	SentAt             *time.Time     `json:"sent_at"`
-	ErrorCode          string         `json:"error_code,omitempty"`
-	ErrorParams        map[string]any `json:"error_params,omitempty"`
+	ID                 int64             `json:"id"`
+	ChannelID          int64             `json:"channel_id"`
+	ChannelName        string            `json:"channel_name"`
+	Recipient          string            `json:"recipient"`
+	Event              string            `json:"event"`
+	IncidentID         *int64            `json:"incident_id"` // null for a test message
+	Title              string            `json:"title"`
+	Status             string            `json:"status"`
+	Attempts           int               `json:"attempts"`
+	RetryBlocked       bool              `json:"retry_blocked,omitempty"`
+	RetryBlockedReason string            `json:"retry_blocked_reason,omitempty"`
+	Error              string            `json:"error"`
+	CreatedAt          time.Time         `json:"created_at"`
+	SentAt             *time.Time        `json:"sent_at"`
+	ErrorCode          string            `json:"error_code,omitempty"`
+	ErrorParams        map[string]any    `json:"error_params,omitempty"`
+	DeliveryKey        string            `json:"delivery_key,omitempty"`
+	DuplicateRisk      bool              `json:"duplicate_risk"`
+	AttemptHistory     []DeliveryAttempt `json:"attempt_history"`
 }
 
 // channelInput is a create or update request. On update an empty URL keeps the stored address.
@@ -305,8 +319,14 @@ func (s *Service) deliveries(ctx context.Context, id int64, limit, offset int) (
 		return nil, 0, fmt.Errorf("count deliveries: %w", err)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT d.id, d.channel_id, c.name, d.recipient, d.event, d.incident_id, d.title, d.status, d.attempts, d.retry_blocked_reason <> '', d.retry_blocked_reason, d.error, d.created_at, d.sent_at,
-		        COALESCE(d.error_info->>'code', ''), d.error_info->'params'
+		`SELECT d.id, d.channel_id, c.name, d.recipient, d.event, d.incident_id, d.title, d.status, d.attempts,
+		        d.retry_blocked_reason <> '' OR (d.status = 'skipped' AND d.claimed_at IS NOT NULL),
+		        d.retry_blocked_reason, d.error, d.created_at, d.sent_at,
+		        COALESCE(d.error_info->>'code', ''), d.error_info->'params', COALESCE(d.delivery_key::text, ''),
+		        COALESCE(d.error_info->>'code' = 'notify.delivery_unknown', false) OR
+		            EXISTS (SELECT 1 FROM notify_delivery_attempts a WHERE a.delivery_id = d.id AND a.outcome = 'unknown'),
+		        COALESCE((SELECT jsonb_agg(to_jsonb(a) - 'delivery_id' ORDER BY a.number)
+		                FROM notify_delivery_attempts a WHERE a.delivery_id = d.id), '[]'::jsonb)
 		   FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
 		  WHERE $1 = 0 OR d.id = $1
 		  ORDER BY d.id DESC LIMIT $2 OFFSET $3`, id, limit, offset)

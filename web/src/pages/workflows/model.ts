@@ -212,9 +212,9 @@ function cleanStep(step: Step): Step {
     );
     return { ...out, type: 'page', config: { template_key: step.config.template_key, bindings } };
   }
-  if (step.type === 'propose') {
+  if (step.type === 'propose' && step.config.action !== 'mcp.call') {
     // The server takes only filled-in parameters: an empty value is refused, not ignored.
-    const params = Object.fromEntries(Object.entries(step.config.params).filter(([, value]) => value.trim() !== ''));
+    const params = Object.fromEntries(Object.entries(step.config.params ?? {}).filter(([, value]) => value.trim() !== ''));
     return { ...out, type: 'propose', config: { ...step.config, params } } as Step;
   }
   if (step.type === 'query') {
@@ -410,10 +410,14 @@ export function localIssues(def: Definition, catalog: Catalog | undefined, templ
         break;
       case 'propose': {
         required(step.config.action, 'action');
-        if (step.config.device_id === 0 || blank(step.config.device_id)) add(step.id, 'required', 'device_id');
         required(step.config.reason, 'reason');
+        if (step.config.action === 'mcp.call') {
+          required(step.config.mcp_tool, 'mcp_tool');
+          break;
+        }
+        if (step.config.device_id === 0 || blank(step.config.device_id)) add(step.id, 'required', 'device_id');
         const action = catalog?.actions.find(item => item.id === step.config.action);
-        for (const param of action?.params ?? []) if (param.required) required(step.config.params[param.name], `params.${param.name}`);
+        for (const param of action?.params ?? []) if (param.required) required(step.config.params?.[param.name], `params.${param.name}`);
         break;
       }
       case 'wait':
