@@ -458,6 +458,32 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 	}
 }
 
+func TestFusionBalancesDocumentCoverageAndPassageStrength(t *testing.T) {
+	keyword := []docHit{
+		{documentID: 1, score: 5}, {documentID: 2, score: 4}, {documentID: 3, score: 3},
+		{documentID: 4, score: 2}, {documentID: 5, score: 1}, {documentID: 6, score: 1},
+	}
+	vectors := []vectorHit{
+		{documentID: 6}, {documentID: 1}, {documentID: 2},
+		{documentID: 5}, {documentID: 3}, {documentID: 4},
+	}
+	check := func(want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, hit := range fuse(keyword, vectors, 0) {
+			got = append(got, hit.documentID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("fused documents = %v, want %v", got, want)
+		}
+	}
+	// Strong semantic evidence can lift a document past several keyword hits.
+	check(1, 2, 6, 3, 5, 4)
+	// Same route ranks, but document 4 now has the strongest matching passage.
+	keyword[3].score = 10
+	check(1, 2, 6, 3, 4, 5)
+}
+
 // Results say which path found them and how much of the knowledge base the vectors cover; nothing
 // falls back to keywords silently.
 func TestHybridSearchIsHonest(t *testing.T) {

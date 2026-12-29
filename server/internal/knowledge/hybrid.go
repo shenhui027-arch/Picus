@@ -435,33 +435,44 @@ type fusedHit struct {
 	score                   float64
 }
 
+// reciprocalScore keeps one vote per route. For a document found by both,
+// the lexical vote balances SQL's keyword coverage order with its strongest
+// passage. Only count preceding passages at least as strong: ties retain the
+// SQL order, and fetching a longer prefix cannot change this rank.
+func (h fusedHit) reciprocalScore(keyword []docHit) float64 {
+	rrf := func(rank int) float64 { return 1 / (60 + float64(rank)) }
+	if h.keywordRank == 0 {
+		return rrf(h.vectorRank)
+	}
+	if h.vectorRank == 0 {
+		return rrf(h.keywordRank)
+	}
+	match := keyword[h.keywordRank-1]
+	passageRank := 1
+	for _, prior := range keyword[:h.keywordRank-1] {
+		if prior.score >= match.score {
+			passageRank++
+		}
+	}
+	return (rrf(h.keywordRank)+rrf(passageRank))/2 + rrf(h.vectorRank)
+}
+
 func fuse(keyword []docHit, vectors []vectorHit, minSimilarity float32) []fusedHit {
 	hits := make(map[int64]*fusedHit, len(keyword)+len(vectors))
-	add := func(id int64, docType string, rank int, vector bool) {
-		h := hits[id]
-		if h == nil {
-			h = &fusedHit{documentID: id, docType: docType}
-			hits[id] = h
-		}
-		h.score += 1 / (60 + float64(rank))
-		if vector {
-			h.vectorRank = rank
-		} else {
-			h.keywordRank = rank
-		}
-	}
 	for i, h := range keyword {
-		add(h.documentID, h.docType, i+1, false)
+		hits[h.documentID] = &fusedHit{documentID: h.documentID, docType: h.docType, keywordRank: i + 1}
 	}
-	for i, h := range vectors {
-		// RRF ranks are relative. Only the cosine score can rule out an unrelated
-		// nearest neighbor that had no keyword match.
-		if _, matched := hits[h.documentID]; matched || minSimilarity == 0 || h.similarity >= minSimilarity {
-			add(h.documentID, h.docType, i+1, true)
+	for i, v := range vectors {
+		if h := hits[v.documentID]; h != nil {
+			h.vectorRank = i + 1
+		} else if minSimilarity == 0 || v.similarity >= minSimilarity {
+			// Only the cosine score can rule out an unrelated vector-only neighbor.
+			hits[v.documentID] = &fusedHit{documentID: v.documentID, docType: v.docType, vectorRank: i + 1}
 		}
 	}
 	out := make([]fusedHit, 0, len(hits))
 	for _, h := range hits {
+		h.score = h.reciprocalScore(keyword)
 		out = append(out, *h)
 	}
 	// A missing rank sorts after every rank from that route.
