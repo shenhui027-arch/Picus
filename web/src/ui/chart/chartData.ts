@@ -48,6 +48,7 @@ export interface ChartSeries {
   label_params?: Record<string, string>;
   labels?: Record<string, string>;
   points: [number, number | null][];
+  original_points?: [number, number | null][];
   unit?: string;
   original_unit?: string;
   axis?: 0 | 1;
@@ -66,6 +67,8 @@ export interface ChartCategory {
   series?: string;
   at?: number;
   value: number;
+  original_value?: number;
+  original_unit?: string;
   unit?: string;
   semantic?: 'error' | 'warn' | 'info' | string;
 }
@@ -80,6 +83,8 @@ export interface ChartSlice {
   label?: string;
   key?: string;
   value: number;
+  original_value?: number;
+  original_unit?: string;
   unit?: string;
 }
 

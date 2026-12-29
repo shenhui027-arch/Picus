@@ -223,8 +223,10 @@ func TestObservedJudgmentAttachesAndRegroupRestoresTheInvestigation(t *testing.T
 		Name: "query_logql_both", Description: "查连接日志", Schema: json.RawMessage(`{"type":"object"}`),
 		MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			at := time.Now()
 			return agent.ToolResult{
 				Content: host + " connect to " + billing + " refused",
+				Span:    &agent.Span{Start: at.Add(-time.Minute), End: at},
 				Targets: []agent.Target{{Labels: map[string]string{"host": host, "service": billing}}},
 			}, nil
 		},
@@ -523,11 +525,12 @@ func TestOutsideAlertsAreAccountedFor(t *testing.T) {
 // what it left out is saved as not assessed.
 func TestReportRejectedForItsJudgmentsKeepsItsConclusion(t *testing.T) {
 	now := time.Now().Add(-2 * time.Minute)
+	draft := submitAt(now, conclusionRootCause, "api 内存耗尽被 OOMKilled", "E2", "E3", "E3")
 	model := llmtest.NewFunc(func(n int, req llm.Request) llmtest.Step {
 		if n == 0 {
 			return llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil))
 		}
-		return submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E2", "E3", "E3")
+		return draft
 	})
 	setup(t, model)
 	endEarlierIncidents(t)
@@ -600,7 +603,7 @@ func TestRelatedRejectedThreeTimesKeepsSuggestOnlyAndGap(t *testing.T) {
 	if !run.isSuggestOnly() {
 		t.Fatal("attempt 4: expected suggestOnly = true after 3 rejections")
 	}
-	out, _, _, suggestOnly := settleRun(agent.Result{Status: agent.StatusCompleted, Final: incomplete}, nil, run)
+	out, _, _, suggestOnly := (Setup{Concurrent: run}).settleRun(agent.Result{Status: agent.StatusCompleted, Final: incomplete}, nil)
 	if !suggestOnly || !slices.ContainsFunc(out.systemGaps, func(g Gap) bool { return g.Code == "related_incomplete" }) {
 		t.Fatalf("settleRun = suggestOnly:%v gaps:%+v, want suggestOnly=true with related_incomplete", suggestOnly, out.systemGaps)
 	}

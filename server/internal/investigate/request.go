@@ -74,9 +74,7 @@ func NewRequest(b Setup) agent.Request {
 		prefetch = append(prefetch, agent.Prefetch{Name: concurrentTool, Arguments: json.RawMessage(`{}`)})
 	}
 	final := submitTool()
-	final.Check = func(args json.RawMessage, steps []agent.Step) error {
-		return checkWithWaiver(args, steps, b.Limits)
-	}
+	final.Check = b.checkWithWaiver
 	var proposing string
 	if b.ProposeActions {
 		proposing = promptProposals
@@ -141,8 +139,8 @@ func Settle(res agent.Result, steps []agent.Step) Report {
 }
 
 // Settle also replays the related judgments and returns the result and steps used for scoring.
-func (run *concurrentRun) Settle(res agent.Result, steps []agent.Step) (Report, agent.Result, []agent.Step) {
-	out, res, steps, _ := settleRun(res, steps, run)
+func (b Setup) Settle(res agent.Result, steps []agent.Step) (Report, agent.Result, []agent.Step) {
+	out, res, steps, _ := b.settleRun(res, steps)
 	return reportFromOutcome(res, out), res, steps
 }
 

@@ -156,9 +156,9 @@ func latestReport(t *testing.T, id int64) Report {
 // A report keeps the object of the first candidate it was compared with, so it still names the
 // algorithm's pick once the process is purged; rca_agreement takes only the values it knows.
 func TestReportKeepsTheComparedCandidate(t *testing.T) {
-	setup(t, llmtest.NewScripted(call("query_promql", map[string]any{"query": `cpu{service="order-api"}`}), call(submitName, map[string]any{
+	setup(t, llmtest.NewScripted(call("query_promql", map[string]any{"query": `connections{service=~"order-api|mysql-orders"}`}), call(submitName, map[string]any{
 		"conclusion": conclusionRootCause, "root_cause": "mysql-orders 连接数打满", "candidate": "C2",
-		"refutation": "查过 order-api 的指标", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 的 CPU 一直正常 [E2]"}},
+		"refutation": "查过 order-api 的指标", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 的连接数一直正常 [E2]"}},
 		"evidence": []map[string]string{{"ref": "E2", "finding": "连接数打满"}}, "gaps": []string{}, "actions": []map[string]string{},
 	})))
 	ranked := agent.Static{{Name: candidatesTool, Description: "根因候选", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
@@ -169,7 +169,7 @@ func TestReportKeepsTheComparedCandidate(t *testing.T) {
 	runMetrics := tools[0].Run
 	tools[0].Run = func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
 		res, err := runMetrics(ctx, user, args)
-		res.Targets = serviceTargetsForTest("order-api")
+		res.Targets = append(serviceTargetsForTest("order-api"), serviceTargetsForTest("mysql-orders")...)
 		return res, err
 	}
 	testModule.toolbox = agent.Toolbox{tools, ranked}

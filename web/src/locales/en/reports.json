@@ -1074,6 +1074,16 @@
     "heatmapAria": "Heatmap chart",
     "scatterAria": "Scatter plot",
     "snapshot": "Saved snapshot",
+    "provenance": {
+      "model": "AI example · Unverified",
+      "scenario": "Scenario · Unverified",
+      "source": "Verified tool data",
+      "derived": "Verified derived data",
+      "query": "Verified query snapshot",
+      "unit": "Unit unverified",
+      "unknown": "Source verification unknown",
+      "shown": "Shown {{shown}}/{{total}}"
+    },
     "showChart": "Show chart",
     "showTable": "View data table",
     "openInGrafana": "Open in Grafana",

@@ -400,15 +400,19 @@ func reportLineGroup(lines []chartLine, ref, unit string, threshold ResolvedFiel
 	axisUnit := reportUnit(unit, magnitude)
 	for _, line := range lines {
 		view := line.view
-		from := str(view["unit"])
-		if _, ok := convertUnit(line.rollup.magnitude, str(view["original_unit"]), axisUnit); ok && from != axisUnit {
+		original := str(view["original_unit"])
+		if _, ok := convertUnit(line.rollup.magnitude, original, axisUnit); ok && str(view["unit"]) != axisUnit {
 			points, _ := view["points"].([][2]any)
-			if view["original_points"] == nil {
-				view["original_points"] = slices.Clone(points)
+			// The block may already have requested a different display unit.
+			// Convert from the same frozen samples used by the metric rollup.
+			raw, _ := view["original_points"].([][2]any)
+			if raw == nil {
+				raw = slices.Clone(points)
+				view["original_points"] = raw
 			}
-			for i, p := range points {
+			for i, p := range raw {
 				if value, ok := numberValue(p[1]); ok {
-					points[i][1], _ = convertUnit(value, from, axisUnit)
+					points[i][1], _ = convertUnit(value, original, axisUnit)
 				}
 			}
 			view["unit"] = axisUnit
@@ -417,7 +421,6 @@ func reportLineGroup(lines []chartLine, ref, unit string, threshold ResolvedFiel
 			continue
 		}
 		r := line.rollup
-		original := str(view["original_unit"])
 		display := str(view["unit"])
 		if original == "" {
 			original = display

@@ -326,9 +326,10 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 			}
 		}
 	}
-	req := investigate.NewRequest(investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts, TCPPrefetch: tcpPrefetch,
+	setup := investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Alerts: s.Alerts, TCPPrefetch: tcpPrefetch,
 		Tools: withSkills(env.tools, skillTools), Notes: skillNotes, SkillRoute: skillRoute, Language: language,
-		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent})
+		Started: now(), Location: loc, Limits: limits, SiteNotes: sitenotes.Section(o.SiteNotes), Concurrent: env.concurrent}
+	req := investigate.NewRequest(setup)
 	req.Model, req.ModelName, req.ContextWindow, req.Reasoning = model, o.ModelName, o.ContextWindow, o.Effort
 	r.PromptHash = req.PromptHash
 	began := time.Now()
@@ -349,7 +350,7 @@ func RunOne(ctx context.Context, s Scenario, o Options) (r Result) {
 		}
 	}
 	engine.Forget(res.RunID)
-	report, res, steps := env.concurrent.Settle(res, steps)
+	report, res, steps := setup.Settle(res, steps)
 	if o.onSteps != nil {
 		o.onSteps(res, steps)
 	}

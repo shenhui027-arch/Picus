@@ -85,15 +85,19 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			continue
 		}
 		metric := cmp.Or(str(data["metric"]), metricOf(s, data, labels, "series"))
-		unit := cmp.Or(str(row["unit"]), str(data["unit"]), unitOf(s, metric, "series"), identity.unit)
+		// A custom series may declare its only unit on the block. Its samples
+		// and rollup are in that unit before report axes are scaled.
+		unit := cmp.Or(str(row["unit"]), str(data["unit"]), unitOf(s, metric, "series"), identity.unit, b.Unit)
+		display := cmp.Or(b.Unit, unit)
 		pointValues := make([][2]any, 0, len(sampled))
 		var originals [][2]any
 		for _, p := range sampled {
-			value := any(nil)
+			var raw, value any
 			if p.value != nil {
 				v := *p.value
-				if b.Unit != "" && unit != "" {
-					converted, ok := convertUnit(v, unit, b.Unit)
+				raw = v
+				if display != unit {
+					converted, ok := convertUnit(v, unit, display)
 					if !ok {
 						return nil, false, Issue{Code: "pick_incompatible", Hint: "series units are not compatible"}
 					}
@@ -102,11 +106,11 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 				value = v
 			}
 			pointValues = append(pointValues, [2]any{p.at, value})
-			if b.Unit != "" && unit != "" && b.Unit != unit {
-				originals = append(originals, [2]any{p.at, p.value})
+			if display != unit {
+				originals = append(originals, [2]any{p.at, raw})
 			}
 		}
-		resolved := map[string]any{"label": label.text, "labels": labels, "original_unit": unit, "unit": cmp.Or(b.Unit, unit)}
+		resolved := map[string]any{"label": label.text, "labels": labels, "original_unit": unit, "unit": display}
 		role := str(row["role"])
 		if !oneOf(role, SeriesActual, SeriesPrevious, SeriesBaseline, SeriesForecast) {
 			role = SeriesActual

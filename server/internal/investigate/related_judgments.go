@@ -49,22 +49,23 @@ type Judgment struct {
 // incidents' objects (only other's, when investigated names none). A target with a conflicting known
 // scope cannot corroborate that incident. With no corroboration the judgment stays a suggestion.
 func observedEvidence(refs []string, byRef map[string]agent.Step, other, investigated incidents.Incident) *incidents.Reason {
-	otherNames := incidents.ExactObjectNames(other.Labels, other.Object)
-	if len(otherNames) == 0 {
+	peer, main := incidentScope(other), incidentScope(investigated)
+	if len(peer.names) == 0 {
 		return nil
 	}
-	investigatedNames := incidents.ExactObjectNames(investigated.Labels, investigated.Object)
 	for _, ref := range refs {
 		step, ok := byRef[ref]
 		if !ok {
 			continue
 		}
 		source, ok := origin(step, byRef)
-		if !ok || !observes(source) {
+		if !ok || !observes(source) || !peer.overlaps(source.Span) || !main.overlaps(source.Span) {
 			continue
 		}
-		if observedInScope(source, other.Labels, otherNames) &&
-			(len(investigatedNames) == 0 || observedInScope(source, investigated.Labels, investigatedNames)) {
+		if source.Span == nil && (!peer.start.IsZero() || !main.start.IsZero()) {
+			continue
+		}
+		if peer.matches(source.Targets) && (len(main.names) == 0 || main.matches(source.Targets)) {
 			return &incidents.Reason{Code: incidents.EvidenceObserved, Params: map[string]any{"ref": ref, "tool": source.Name}}
 		}
 	}
@@ -72,19 +73,7 @@ func observedEvidence(refs []string, byRef map[string]agent.Step, other, investi
 }
 
 func observedInScope(source agent.Step, labels map[string]string, names []string) bool {
-	source.Targets = slices.DeleteFunc(slices.Clone(source.Targets), func(target agent.Target) bool {
-		for label, value := range target.Labels {
-			if !incidents.IsScopeLabel(label) {
-				continue
-			}
-			observed, expected := strings.TrimSpace(value), strings.TrimSpace(labels[label])
-			if observed != "" && expected != "" && observed != expected {
-				return true
-			}
-		}
-		return false
-	})
-	return slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) })
+	return (EvidenceScope{names: names, labels: labels}).matches(source.Targets)
 }
 
 // pendingJudgments holds only decisions made from the run. Membership, any competing
@@ -175,11 +164,34 @@ func prepareRelated(final json.RawMessage, steps []agent.Step, run *concurrentRu
 // investigation itself. For recovered drafts only the submitted judgments count as seen.
 func (m *Module) saveRelated(ctx context.Context, tx pgx.Tx, reportID int64, p pendingJudgments, attach incidents.InvestigationAttach) ([]int64, error) {
 	var investigated incidents.Incident
+	episodes := map[int64]time.Time{}
 	if attach != nil {
 		var err error
 		investigated, err = m.incidents.IncidentIn(ctx, tx, p.investigated)
 		if err != nil && !errors.Is(err, incidents.ErrNotFound) {
 			return nil, err
+		}
+		if len(p.attachable) > 0 {
+			// Reopenings keep the incident ID. Check both current episodes under
+			// the groups' lock, including a recurrence since the prefetch.
+			ids := []int64{p.investigated}
+			for id := range p.attachable {
+				ids = append(ids, id)
+			}
+			rows, err := tx.Query(ctx, `SELECT incident_id, max(started_at) FROM incident_episodes
+				WHERE incident_id = ANY($1) GROUP BY incident_id`, ids)
+			if err != nil {
+				return nil, fmt.Errorf("read related episodes: %w", err)
+			}
+			var id int64
+			var at time.Time
+			if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error {
+				episodes[id] = at
+				return nil
+			}); err != nil {
+				return nil, fmt.Errorf("read related episodes: %w", err)
+			}
+			investigated.StartedAt = cmp.Or(episodes[p.investigated], investigated.StartedAt)
 		}
 	}
 	var written []int64
@@ -218,6 +230,13 @@ func (m *Module) saveRelated(ctx context.Context, tx pgx.Tx, reportID int64, p p
 		if attach == nil || !p.attachable[id] || investigated.GroupID != p.groupID || inc.ID == 0 || inc.Status == incidents.StatusClosed {
 			continue
 		}
+		inc.StartedAt = cmp.Or(episodes[id], inc.StartedAt)
+		observed := observedEvidence(e.Refs, p.byRef, inc, investigated)
+		if len(e.Refs) > 0 && observed == nil {
+			// An uncorroborated citation stays a suggestion even if fusion
+			// could otherwise attach the pair using topology alone.
+			continue
+		}
 		// Serialize with claim: one active report per incident. Never move a running
 		// automatic investigation or skip a manual one.
 		var status string
@@ -229,7 +248,6 @@ func (m *Module) saveRelated(ctx context.Context, tx pgx.Tx, reportID int64, p p
 		if status == StatusInvestigating {
 			continue
 		}
-		observed := observedEvidence(e.Refs, p.byRef, inc, investigated)
 		fromGroup, evidence, err := attach(tx, id, p.groupID, reportID, e.Relation, observed)
 		if err != nil {
 			return nil, fmt.Errorf("attach incident judged related: %w", err)

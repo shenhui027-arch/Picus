@@ -32,6 +32,7 @@ import { RcaScope } from '../../investigate/RcaEvidence';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { evidenceBreakdown, formatAbsDateTime, referenceTopologyLabel } from '../format';
 import { useEvidenceToolLabel, usePageLabels } from '../labels';
+import { frozenSourceNote } from '../reportSources';
 import type { PanelExportFormat } from '../exportPanel';
 import {
   ActionListBlock,
@@ -613,7 +614,13 @@ export function PageBlockCard({
     );
   }
   const folded = Boolean(block.fold) && !staticMode;
-  const frozen = (block.type === 'chart' || figure) && block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const display = block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const frozen = (block.type === 'chart' || figure) && display;
+  const provenance = display && (
+    <p className="m-0 mb-2 text-xs leading-5 text-muted tabular-nums [overflow-wrap:anywhere]">
+      {frozenSourceNote(display.meta, (key, params) => t(key, params ?? {}))}
+    </p>
+  );
   const showChartToggle = block.type === 'chart' && !frozen && !folded && !preview && !staticMode;
   const replay = frozen && block.data != null && !preview && !staticMode && (
     <span data-export-hide="" className="inline-flex shrink-0 items-center gap-1 text-xs text-muted print:hidden">
@@ -690,6 +697,7 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
+              {provenance}
               {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
                 <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               {(replay || coverageHint || exploreUrl || chartEvidence) && (
@@ -781,6 +789,7 @@ export function PageBlockCard({
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
+              {provenance}
               {isEditing && editContext && editDraft ? (
                 <div className="mb-2.5 flex flex-col gap-1">
                   <input

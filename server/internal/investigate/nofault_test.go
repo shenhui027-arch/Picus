@@ -312,6 +312,7 @@ func TestSettleNoFault(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache")})
 	steps[1].Arguments = []byte(`{"query":"latency{service=\"db-a\"}"}`)
 	steps[1].Targets = serviceTargetsForTest("db-a")
+	steps[1].Targets = append(steps[1].Targets, serviceTargetsForTest("api")...)
 	raw := args(noFault(map[string]any{"root_cause": "api 故障", "object": "api", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "延迟正常 [E1]"}}}))
 	if err := check(raw, steps); err != nil {
 		t.Fatal(err)

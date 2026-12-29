@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
+	"picus/internal/incidents"
 	"picus/internal/investigate"
 )
 
@@ -161,6 +163,101 @@ func TestEvidenceSupports(t *testing.T) {
 	steps = append(steps, tool("E5", "similar_incidents", "历史案例：mysql-orders"))
 	if sc := score(s, report, steps, nil); sc.Points != 0 || !sc.EvidenceValid || sc.EvidenceSupports {
 		t.Fatalf("historical evidence counted as current: %+v", sc)
+	}
+}
+
+// The scripted model repeats its draft after rejection. An E number and a
+// matching candidate must not bypass the live check or recovery at the limit.
+func TestEvidenceScopeRecordedRun(t *testing.T) {
+	current := &agent.Span{Start: replayAt.Add(-10 * time.Minute), End: replayAt}
+	previous := &agent.Span{Start: replayAt.Add(-time.Hour), End: replayAt.Add(-30 * time.Minute)}
+	for _, tc := range []struct {
+		name, service, instance string
+		span                    *agent.Span
+		want                    bool
+	}{
+		{"wrong_object", "db-shadow", "node-1:3306", current, false},
+		{"wrong_window", "db-main", "node-1:3306", previous, false},
+		{"stale_instance", "db-main", "node-10:3306", current, false},
+		{"valid_control", "db-main", "node-1:3306", current, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := recorded()
+			const object = "db-main@node-1:3306"
+			s.Truth.Objects = []string{object}
+			s.Calls[1].Content = strings.Replace(s.Calls[1].Content, "db-main", object, 1)
+			s.Calls[3].Span = tc.span
+			s.Calls[3].Targets = []agent.Target{{Labels: map[string]string{"service": tc.service, "instance": tc.instance}}}
+			r := RunOne(t.Context(), s, Options{Model: investigator(), ModelName: "scripted"})
+			if r.Error != "" || r.Report == nil {
+				t.Fatalf("recorded run failed: %s", r.Error)
+			}
+			if tc.want {
+				if r.Score.Verdict != VerdictHit || r.Score.EvidenceInScope == nil || !*r.Score.EvidenceInScope {
+					t.Fatalf("valid observation lost: %+v", r.Score)
+				}
+			} else if r.Report.Status != investigate.StatusInconclusive || r.Report.ReasonCode != agent.StopFinalRejected ||
+				r.Report.RootCause != "" || r.Report.NoFault != "" || r.Score.Points != 0 {
+				t.Fatalf("unsupported draft survived rejection: %+v", r.Report)
+			}
+		})
+	}
+}
+
+func TestEvidenceSupportRateReplay(t *testing.T) {
+	start := replayAt.Add(-10 * time.Minute)
+	observation := func(service, at string, span *agent.Span) agent.Step {
+		return agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Ref: "E1", Name: "query_promql", Span: span,
+			Targets: []agent.Target{{Labels: map[string]string{"service": service, "instance": at}}},
+			Result:  `{"series":[{"latest":0}],"note":"api@node-1:8080"}`}
+	}
+	current := &agent.Span{Start: start, End: replayAt}
+	old := &agent.Span{Start: start.Add(-time.Hour), End: replayAt.Add(-time.Hour)}
+	valid := observation("api", "node-1:8080", current)
+	inc := incidents.Incident{Service: "api", Object: "api", StartedAt: start, Labels: valid.Targets[0].Labels}
+	var results []Result
+	for _, tc := range []struct {
+		name string
+		step agent.Step
+		want bool
+	}{
+		{"wrong_object", observation("api-copy", "node-1:8080", current), false},
+		{"wrong_window", observation("api", "node-1:8080", old), false},
+		{"stale_instance", observation("api", "node-9:8080", current), false},
+		{"valid_control", valid, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, expect := range []string{ExpectRootCause, ExpectNone} {
+				s := Scenario{Incident: inc, Now: replayAt, Truth: Truth{Expect: expect, Objects: []string{"api@node-1:8080"}}}
+				r := pending("api@node-1:8080", "连接耗尽")
+				if expect == ExpectNone {
+					r.Object, r.RootCause, r.NoFault = "", "", "阈值抖动"
+				}
+				r.Evidence = []investigate.Evidence{{Ref: "E2", Finding: "api@node-1:8080"}}
+				reuse := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: tc.step.Name, Ref: "E2", Origin: "E1"}
+				sc := score(s, r, []agent.Step{tc.step, reuse}, nil)
+				if !sc.EvidenceValid || sc.EvidenceInScope == nil || *sc.EvidenceInScope != tc.want ||
+					(sc.Points == 1) != tc.want || !tc.want && (sc.Verdict != VerdictMiss || sc.EvidenceSupports) {
+					t.Fatalf("scored %s: %+v", expect, sc)
+				}
+				results = append(results, Result{Name: tc.name + expect, Truth: s.Truth, Score: sc, Report: &r})
+			}
+		})
+	}
+	// Merging archived scores must not turn unmeasured support into success or failure.
+	results = append(results, Result{Name: "legacy", Score: Score{Scored: true, Conclusion: "root_cause", EvidenceSupports: true}})
+	summary := Summarize(results)
+	if summary.EvidenceChecked != 8 || summary.EvidenceSupported != 2 || summary.EvidenceUncheckable != 1 ||
+		summary.EvidenceSupportRate == nil || *summary.EvidenceSupportRate != 0.25 {
+		t.Fatalf("support denominator: %+v", summary)
+	}
+	out := Outcome{Results: results}
+	if md := Markdown(out); !strings.Contains(md, "证据支持率") || !strings.Contains(md, "25%（2/8") {
+		t.Fatalf("missing evidence support in summary: %s", md)
+	}
+	again := Rescore(out)
+	if again.Summary.EvidenceSupportRate != nil || again.Summary.EvidenceUncheckable != len(results) || again.Results[0].Score.Points != 0 {
+		t.Fatalf("rescore credited an unsupported answer or claimed fresh verification: %+v", again.Summary)
 	}
 }
 

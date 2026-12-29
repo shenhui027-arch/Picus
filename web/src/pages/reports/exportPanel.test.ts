@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { escapeXml } from '../../lib/format';
 import { exportPanel } from './exportPanel';
+import { REPORT_PALETTE } from './layoutTokens';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 
@@ -58,11 +60,18 @@ it.each([
   { title: '報告圖表'.repeat(12), glyphWidth: 20, truncated: true },
   { title: 'Max Rate'.repeat(6), glyphWidth: 12, truncated: false },
 ])('fits the 48-character chart title $title within the exported SVG', async ({ title, glyphWidth, truncated }) => {
-  const measureText = (text: string) => {
-    const width = Array.from(text).length * glyphWidth;
-    return { width, actualBoundingBoxRight: width };
+  // The mock shares one context across canvases. Capture the font when each
+  // string is measured, before the next line changes it.
+  const measured = new Map<string, { font: string; width: number }>();
+  const ctx = {
+    font: '',
+    measureText(text: string) {
+      const width = Array.from(text).length * (this.font.startsWith('11px ') ? 6 : glyphWidth);
+      measured.set(text, { font: this.font, width });
+      return { width, actualBoundingBoxRight: width };
+    },
   };
-  const ctx = { font: '', measureText };
+  const sourceSummary = 'AI example · Unverified · Shown 8/10';
   const link = { click: vi.fn(), remove: vi.fn() };
   vi.stubGlobal('document', {
     createElement: (tag: string) => tag === 'canvas' ? { getContext: () => ctx } : link,
@@ -75,7 +84,7 @@ it.each([
     await exportPanel({
       key: 'title', type: 'chart', width: 'full', state: 'ok',
       data: { kind: 'bar', categories: [{ label: 'Test', value: 1 }] },
-    }, null, 'svg', { timezone: 'UTC' }, {
+    }, null, 'svg', { timezone: 'UTC', sourceSummary }, {
       title,
       resolveSliceLabel: (key, fallback) => fallback ?? key ?? '',
       legendLabels: { series: 'Series', last: 'Last', peak: 'Peak', avg: 'Average' },
@@ -87,8 +96,17 @@ it.each([
     const heading = svg.match(/<text x="(\d+)" y="54"[^>]* font-size="(\d+)" font-weight="(\d+)" font-family="([^"]+)">([^<]+)<\/text>/);
     expect(heading).not.toBeNull();
     const [, left, size, weight, family, rendered] = heading!;
-    expect(ctx.font).toBe(`${weight} ${size}px ${family}`);
-    expect(measureText(rendered).width).toBeLessThanOrEqual(960 - Number(left) * 2);
+    expect(family).toBe(escapeXml(REPORT_PALETTE.fontSans));
+    const titleFont = `${weight} ${size}px ${REPORT_PALETTE.fontSans}`;
+    expect(measured.get(title)?.font).toBe(titleFont);
+    expect(measured.get(rendered)?.font).toBe(titleFont);
+    expect(measured.get(rendered)?.width).toBeLessThanOrEqual(960 - Number(left) * 2);
+    const source = svg.match(/<text x="\d+" y="526" text-anchor="end"[^>]* font-size="(\d+)" font-family="([^"]+)">([^<]+)<\/text>/);
+    expect(source).not.toBeNull();
+    const [, sourceSize, sourceFamily, footer] = source!;
+    expect(footer).toContain(sourceSummary);
+    expect(sourceFamily).toBe(family);
+    expect(measured.get(footer)?.font).toBe(`${sourceSize}px ${REPORT_PALETTE.fontSans}`);
     if (truncated) {
       expect(rendered.endsWith('…')).toBe(true);
       expect(title.startsWith(rendered.slice(0, -1))).toBe(true);

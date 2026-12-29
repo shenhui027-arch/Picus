@@ -3,12 +3,16 @@ import { strFromU8, unzipSync } from 'fflate';
 import i18next from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import common from '../../locales/en/common.json';
 import investigate from '../../locales/en/investigate.json';
 import reports from '../../locales/en/reports.json';
+import simplified from '../../locales/zh-CN/reports.json';
+import traditional from '../../locales/zh-TW/reports.json';
 import { TooltipProvider } from '../../ui';
 import * as pageApi from './api';
+import { PageView } from './blocks/PageView';
 import * as documentI18n from './documentI18n';
 import { buildOfflineHtml } from './exportHtml';
 import { exportPanel } from './exportPanel';
@@ -16,6 +20,7 @@ import { loadVersionPanel } from './exportPanelSource';
 import { exportPlan, sameProjection } from './exportPlan';
 import { ReportExportDocument } from './ReportExportDocument';
 import { buildVersionExportDoc } from './reportDoc';
+import { buildPptx } from './reportPptx';
 import { buildReportDocx } from './reportWord';
 import type { VersionExport } from './types';
 
@@ -67,28 +72,78 @@ function version(): VersionExport {
   };
 }
 
-function translator() {
+function translator(language = 'en') {
   const inst = i18next.createInstance();
   void inst.use(initReactI18next).init({
-    lng: 'en', resources: { en: { reports, common, investigate } }, defaultNS: 'reports',
+    lng: language, fallbackLng: 'en', defaultNS: 'reports',
+    resources: { en: { reports, common, investigate }, 'zh-CN': { reports: simplified }, 'zh-TW': { reports: traditional } },
     interpolation: { escapeValue: false }, initAsync: false,
   });
   return inst;
 }
 
-function render(data: VersionExport, layout: 'document' | 'slides') {
-  const inst = translator();
+function render(data: VersionExport, layout: 'document' | 'slides' | 'reader', format: 'html' | 'pdf' = 'html') {
+  const inst = translator(data.language);
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={inst}>
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <ReportExportDocument data={data} layout={layout} format="html" />
+          {layout === 'reader' ? <MemoryRouter><PageView snapshot={data.snapshot} reading /></MemoryRouter>
+            : <ReportExportDocument data={data} layout={layout} format={format} />}
         </TooltipProvider>
       </QueryClientProvider>
     </I18nextProvider>,
   );
-  return buildOfflineHtml('Checkout latency', data.version, data.language, html, '');
+  return layout === 'reader' ? html.replace(/<[^>]+>/g, '') : buildOfflineHtml('Checkout latency', data.version, data.language, html, '');
 }
+
+it.each([['en', reports], ['zh-CN', simplified], ['zh-TW', traditional]] as const)(
+  'keeps frozen ranking provenance and visible rows in print and Office files (%s)', async (language, locale) => {
+    const data = version();
+    data.language = language;
+    data.partial = false;
+    const categories = Array.from({ length: 10 }, (_, i) => ({ label: `api-${i}`, value: 10 - i }));
+    data.snapshot.blocks = ['example', 'bound'].map((key, i) => ({
+      key, type: 'chart', width: 'full', state: 'ok', refs: ['display:' + key], title: key, truncated: i === 0,
+      data: { kind: 'bar', orientation: 'horizontal', categories: categories.slice(0, i === 0 ? 8 : 10) },
+    }));
+    data.snapshot.sources = [
+      { ref: 'display:example', kind: 'show_ui', min_role: 'viewer', meta: {
+        title: 'm42:E8', provenance: { origin: 'model', verification: 'unverified', original_count: 10, displayed_count: 8 },
+      } },
+      { ref: 'display:bound', kind: 'show_ui', min_role: 'viewer', meta: {
+        datasource: 'log_stats', provenance: { origin: 'source', verification: 'verified', evidence_ref: 'm42:E4',
+          original_count: 10, displayed_count: 10 },
+      } },
+    ];
+    const labels = locale.chart.provenance;
+    const doc = buildVersionExportDoc(data, language, undefined, 'UTC', 'docx');
+    expect(doc.summary.points[0].text).toContain(labels.model);
+    expect(doc.summary.points[0].text).toContain('8/10');
+    const sources = doc.sections.flatMap(section => section.figures.map(figure => figure.source));
+    expect(sources[0]).toContain(labels.model);
+    expect(sources[0]).toContain('8/10');
+    expect(sources[0]).not.toContain(labels.source);
+    expect(sources[1]).toContain(labels.source);
+    expect(sources[1]).toContain('[m42:E4]');
+    expect(sources[1]).toContain('10/10');
+    const word = await buildReportDocx(doc, { language, timezone: 'UTC', renderFigure: async () => null });
+    const document = unzipSync(new Uint8Array(await word.arrayBuffer()));
+    const deck = await buildPptx(null, data, 'UTC', language);
+    expect(deck.unavailable).toBe(0);
+    const ppt = unzipSync(new Uint8Array(await deck.blob.arrayBuffer()));
+    const slides = Object.entries(ppt).filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+      .map(([, xml]) => strFromU8(xml)).join('');
+    for (const content of [render(data, 'reader'), render(data, 'document', 'pdf'), strFromU8(document['word/document.xml']), slides]) {
+      for (const expected of [labels.model, '8/10', labels.source, '[m42:E4]', '10/10']) expect(content).toContain(expected);
+      expect(content).not.toMatch(/m42:E8|display:example|display:bound/);
+    }
+    const workbooks = Object.entries(ppt).filter(([name]) => name.endsWith('.xlsx'))
+      .map(([, bytes]) => Object.values(unzipSync(bytes)).map(xml => strFromU8(xml)).join(''));
+    expect(workbooks.some(xml => xml.includes('api-7') && !xml.includes('api-8'))).toBe(true);
+    expect(workbooks.some(xml => xml.includes('api-9'))).toBe(true);
+  },
+);
 
 it('rebuilds both frozen log views from the authorized version and refuses stale or hidden panels', async () => {
   const data = version();

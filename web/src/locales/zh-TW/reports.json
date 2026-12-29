@@ -1059,6 +1059,16 @@
     "heatmapAria": "熱力圖",
     "scatterAria": "散點分佈圖",
     "snapshot": "對話快照",
+    "provenance": {
+      "model": "AI 示意 · 未核驗",
+      "scenario": "假設推演 · 未核驗",
+      "source": "工具資料已核驗",
+      "derived": "派生資料已核驗",
+      "query": "查詢快照已核驗",
+      "unit": "單位未核驗",
+      "unknown": "來源核驗狀態未知",
+      "shown": "展示 {{shown}}/{{total}} 項"
+    },
     "showChart": "切回圖表",
     "showTable": "檢視資料表",
     "openInGrafana": "在 Grafana 中開啟",

@@ -91,6 +91,12 @@ type Summary struct {
 	SupportRefs int                  `json:"support_refs"` // reports for a question with a root cause whose evidence supports it
 	SupportBase int                  `json:"support_base"`
 
+	// Only determinate reports with checkable evidence enter the rate.
+	EvidenceSupported   int      `json:"evidence_supported"`
+	EvidenceChecked     int      `json:"evidence_checked"`
+	EvidenceUncheckable int      `json:"evidence_uncheckable"`
+	EvidenceSupportRate *float64 `json:"evidence_support_rate"`
+
 	CausalVerified int `json:"causal_evidence_verified"`
 	CausalBase     int `json:"causal_evidence_required"`
 
@@ -285,6 +291,17 @@ func Summarize(results []Result) Summary {
 				s.ValidRefs++
 			}
 		}
+		if sc.Scored && (sc.Conclusion == "root_cause" || sc.Conclusion == "no_fault") {
+			switch {
+			case sc.EvidenceInScope == nil || sc.EvidenceUnknown:
+				s.EvidenceUncheckable++
+			default:
+				s.EvidenceChecked++
+				if *sc.EvidenceInScope {
+					s.EvidenceSupported++
+				}
+			}
+		}
 		if r.Truth.EvidenceTool != "" && sc.Scored {
 			s.CausalBase++
 			if sc.CausalEvidenceVerified != nil && *sc.CausalEvidenceVerified {
@@ -341,6 +358,9 @@ func Summarize(results []Result) Summary {
 	s.ScoreRate = ratio(points, s.ScoredQs)
 	s.FalsePosRate = ratio(float64(s.FalsePos), s.NoneQs)
 	s.AgreementRate = ratio(float64(s.Agree), s.WithTop)
+	if s.EvidenceChecked > 0 {
+		s.EvidenceSupportRate = new(ratio(float64(s.EvidenceSupported), s.EvidenceChecked))
+	}
 	for verdict, v := range s.ByVerdict {
 		v.Rate = ratio(float64(v.Agree), v.WithTop)
 		s.ByVerdict[verdict] = v
@@ -354,6 +374,17 @@ func Summarize(results []Result) Summary {
 		s.InputMedian = (input[(len(input)-1)/2] + input[len(input)/2]) / 2
 	}
 	return s
+}
+
+// EvidenceRateText keeps uncheckable reports outside the support denominator.
+func (s Summary) EvidenceRateText() string {
+	if s.EvidenceSupportRate == nil {
+		if s.EvidenceUncheckable == 0 {
+			return "不可评"
+		}
+		return fmt.Sprintf("不可评（%d 份缺少可核验的观测）", s.EvidenceUncheckable)
+	}
+	return fmt.Sprintf("%s（%d/%d 份，另有 %d 份不可评）", pct(*s.EvidenceSupportRate), s.EvidenceSupported, s.EvidenceChecked, s.EvidenceUncheckable)
 }
 
 func topThreeHit(r Result) bool {
@@ -526,6 +557,7 @@ func Markdown(o Outcome) string {
 		v := s.ByVerdict[verdict]
 		fmt.Fprintf(&b, "| 一致率（verdict=%s） | %s（%d/%d） |\n", verdict, pct(v.Rate), v.Agree, v.WithTop)
 	}
+	fmt.Fprintf(&b, "| 证据支持率（根因或无故障，观测对象和时间窗均符合） | %s |\n", s.EvidenceRateText())
 	if s.SupportUnknown > 0 && s.SupportBase == 0 {
 		fmt.Fprintf(&b, "| 引用结果提到根因链上的对象 | 重算时不可得（%d 份报告没有工具结果原文） |\n", s.SupportUnknown)
 	} else {
@@ -796,6 +828,7 @@ func Compare(a, b Outcome) string {
 	out.WriteString("| 全轮观察指标 | 基线 | 本次 |\n|---|---|---|\n")
 	fmt.Fprintf(&out, "| 综合得分率 | %.1f%% | %.1f%% |\n", sa.ScoreRate*100, sb.ScoreRate*100)
 	fmt.Fprintf(&out, "| 根因命中率 | %s | %s |\n", pct(sa.HitRate), pct(sb.HitRate))
+	fmt.Fprintf(&out, "| 证据支持率 | %s | %s |\n", sa.EvidenceRateText(), sb.EvidenceRateText())
 	if sa.GapQs > 0 || sb.GapQs > 0 {
 		fmt.Fprintf(&out, "| 证据不足判断正确 | %d/%d | %d/%d |\n", sa.CorrectGaps, sa.GapQs, sb.CorrectGaps, sb.GapQs)
 	}

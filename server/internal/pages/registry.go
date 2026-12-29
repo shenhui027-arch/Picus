@@ -392,7 +392,8 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
 			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}
 		}
-		return data, false, "ok", nil
+		clipped := s.Meta != nil && s.Meta.Provenance != nil && s.Meta.Provenance.DisplayedCount < s.Meta.Provenance.OriginalCount
+		return data, clipped, "ok", nil
 	}
 	switch b.Type {
 	case "scorecard":
@@ -578,6 +579,8 @@ var tableColumns = map[string][]string{
 	"platform":             {"id", "name", "label", "title", "object", "host", "service", "status", "value", "unit", "count", "kind", "metric", "mount", "usage", "growth", "days_remaining", "ready", "cpu", "memory", "restarts", "category", "at"},
 }
 
+const DefaultTableLimit = 20
+
 func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	for _, column := range b.Columns {
 		if !slices.Contains(tableColumns[s.Kind], column.Key) ||
@@ -665,7 +668,7 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 			return diff
 		})
 	}
-	length := min(len(items), cmp.Or(b.Limit, 20))
+	length := min(len(items), cmp.Or(b.Limit, DefaultTableLimit))
 	out := map[string]any{"columns": b.Columns, "total": total}
 	if view != nil {
 		if view.display != nil {

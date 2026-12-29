@@ -26,8 +26,25 @@ func freezeFigure(name string, props map[string]any) bool {
 func (p *uiPanel) prepareReport() {
 	p.evidence.ScopeConflicts = scopeConflicts(p.args.Components)
 	p.conflicts = p.evidence.Conflicts
+	groups := serviceRankings(p.args.Components)
 	if len(p.conflicts) == 0 {
-		p.conflicts = rankingConflicts(serviceRankings(p.args.Components), p.evidence)
+		p.conflicts = rankingConflicts(groups, p.evidence)
+	}
+	// Ignore a stale ranking attached to a reused component ID. Only the
+	// ranking and detail rows actually projected into this display may cite it.
+	if len(p.evidence.Rankings) > 0 {
+		matched := map[string]uiServiceRanking{}
+		for _, group := range groups {
+			id := stringField(group.bar["id"])
+			rank, ok := p.evidence.Rankings[id]
+			if !ok || rank.Ref == "" || rank.Seconds <= 0 || rank.End < int64(rank.Seconds) ||
+				len(rank.Rows) == 0 || rank.TableID != stringField(group.table["id"]) ||
+				!group.sameSource(p.evidence.uiBindings, p.evidence.Rankings) || !rank.matches(group) {
+				continue
+			}
+			matched[id] = rank
+		}
+		p.evidence.Rankings = matched
 	}
 	p.args.Components = p.reportFigures()
 }

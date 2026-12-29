@@ -56,7 +56,15 @@ export interface SnapshotSource {
   kind: string;
   min_role: string;
   meta?: {
-    kind?: 'historical' | 'reference';
+    kind?: 'historical' | 'reference' | 'show_ui';
+    provenance?: {
+      origin: 'model' | 'scenario' | 'query' | 'source' | 'derived' | 'operation' | 'ranking' | 'unknown';
+      verification: 'unverified' | 'verified' | 'unknown';
+      evidence_ref?: string;
+      original_count: number;
+      displayed_count: number;
+      unit_unverified?: boolean;
+    };
     captured_at?: string;
     title?: string;
     datasource?: string;
@@ -709,11 +717,15 @@ export interface HeaderDiff {
 
 export type BlockChangeKind = 'added' | 'removed' | 'moved' | 'changed';
 
+export interface DiffBlock extends ResolvedBlock {
+  provenance?: NonNullable<SnapshotSource['meta']>['provenance'];
+}
+
 export interface BlockChange {
   key: string;
   changes: BlockChangeKind[];
-  before?: ResolvedBlock;
-  after?: ResolvedBlock;
+  before?: DiffBlock;
+  after?: DiffBlock;
   before_index?: number;
   after_index?: number;
 }

@@ -411,6 +411,40 @@ func TestVersionExportEvidenceNumbersDoNotMergeDisplaySources(t *testing.T) {
 	}
 }
 
+func TestVersionExportFrozenProvenance(t *testing.T) {
+	s := Snapshot{}
+	for i, p := range []*FigureProvenance{
+		{Origin: "model", Verification: "unverified", OriginalCount: 10, DisplayedCount: 8},
+		{Origin: "source", Verification: "verified", OriginalCount: 10, DisplayedCount: 10, EvidenceRef: "m42:E4"},
+		{Origin: "source", Verification: "verified", EvidenceRef: "PRIVATE_BAD_REF"},
+		{Origin: "model", Verification: "verified", EvidenceRef: "E4"},
+		{Origin: "PRIVATE_ORIGIN", Verification: "PRIVATE_STATE"},
+		nil,
+	} {
+		ref := fmt.Sprintf("display:ui-%d", i)
+		s.Sources = append(s.Sources, Source{Ref: ref, Kind: "show_ui", Meta: &SourceMeta{
+			Provenance: p, Query: "PRIVATE_QUERY", Title: "PRIVATE_TITLE",
+		}})
+		s.Blocks = append(s.Blocks, ResolvedBlock{Type: "chart", State: "ok", Refs: []string{ref}, Truncated: i == 0, Data: map[string]any{
+			"kind": "bar", "categories": []map[string]any{{"label": "api", "value": 7}},
+			"binding": map[string]any{"ref": "E4", "row_keys": []string{"PRIVATE_HASH"}},
+		}})
+	}
+	view := makeVersionExport(pageDetail{Snapshot: s}, time.Now(), "UTC").Snapshot
+	if wire := exportWire(t, view); strings.Contains(wire, "PRIVATE_") || !view.Blocks[0].Truncated {
+		t.Fatalf("export changed scope or exposed private metadata: %s", wire)
+	}
+	for i, src := range view.Sources {
+		p := src.Meta.Provenance
+		if i < 2 && (p == nil || *p != *s.Sources[i].Meta.Provenance) || i >= 2 && p != nil {
+			t.Fatalf("incorrect verification for source %d: %+v", i, p)
+		}
+	}
+	if view.Sources[0].Meta.Title != "" || view.Sources[1].Meta.Title != "m42:E4" || view.Sources[2].Meta.Title != "" || view.Sources[5].Meta.Title != "E4" {
+		t.Fatal("confused old public references with verified evidence")
+	}
+}
+
 func TestVersionExportNeverRebucketsOrBridgesMissingSamples(t *testing.T) {
 	values := make([][]any, 1203)
 	for i := range values {

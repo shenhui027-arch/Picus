@@ -3,6 +3,7 @@ package agenttools
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/prometheus/model/labels"
@@ -39,39 +40,64 @@ func appendTarget(targets []agent.Target, labels map[string]string) []agent.Targ
 	return targets
 }
 
-// selectorTargets reads positive object names and exact scopes from one selector.
+// Equalities within a selector constrain the same target. Only separate
+// vector selectors and literal alternatives describe different targets.
 func selectorTargets(matchers []*labels.Matcher) []agent.Target {
-	scoped := make(map[string]string)
+	values := make(map[string][]string)
 	for _, matcher := range matchers {
-		if matcher.Type == labels.MatchEqual && incidents.IsScopeLabel(matcher.Name) {
-			scoped[matcher.Name] = matcher.Value
+		if !incidents.IsScopeLabel(matcher.Name) && !incidents.IsObjectLabel(matcher.Name) {
+			continue
 		}
+		if matcher.Type == labels.MatchEqual {
+			values[matcher.Name] = []string{matcher.Value}
+			continue
+		}
+		if matcher.Type != labels.MatchRegexp || values[matcher.Name] != nil {
+			continue
+		}
+		options := strings.Split(matcher.Value, "|")
+		for _, value := range options {
+			if value == "" || regexp.QuoteMeta(value) != value {
+				options = nil
+				break
+			}
+		}
+		if len(options) > 0 {
+			values[matcher.Name] = options
+		}
+	}
+	// Repeated matchers on a label are a conjunction, including exclusions.
+	for _, matcher := range matchers {
+		if options, ok := values[matcher.Name]; ok {
+			values[matcher.Name] = slices.DeleteFunc(options, func(v string) bool { return !matcher.Matches(v) })
+		}
+	}
+	// A large product of alternatives must not create a partial target that
+	// drops the constraints on a host or service. Leave it unverified instead.
+	const maxSelectorTargets = 256
+	count := 1
+	for _, options := range values {
+		if len(options) == 0 || len(options) > maxSelectorTargets/count {
+			return nil
+		}
+		count *= len(options)
 	}
 	var targets []agent.Target
-	for _, matcher := range matchers {
-		if !incidents.IsObjectLabel(matcher.Name) {
-			continue
-		}
-		values := []string{matcher.Value}
-		switch matcher.Type {
-		case labels.MatchEqual:
-		case labels.MatchRegexp:
-			values = strings.Split(matcher.Value, "|")
-			for _, value := range values {
-				if value == "" || regexp.QuoteMeta(value) != value {
-					values = nil
-					break
-				}
-			}
-		default:
-			continue
-		}
-		for _, value := range values {
-			scoped[matcher.Name] = value
+	keys := sortedKeys(values)
+	scoped := make(map[string]string, len(keys))
+	var expand func(int)
+	expand = func(i int) {
+		if i == len(keys) {
 			targets = appendTarget(targets, scoped)
+			return
 		}
-		delete(scoped, matcher.Name)
+		key := keys[i]
+		for _, value := range values[key] {
+			scoped[key] = value
+			expand(i + 1)
+		}
 	}
+	expand(0)
 	return targets
 }
 

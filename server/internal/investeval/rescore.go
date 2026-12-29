@@ -28,6 +28,7 @@ func Rescore(o Outcome) Outcome {
 		sc.RelatedCovered, sc.RelatedTotal = old.RelatedCovered, old.RelatedTotal
 		sc.Stop, sc.Timeline = old.Stop, old.Timeline
 		sc.EvidenceValid, sc.EvidenceSupports, sc.EvidenceUnknown = old.EvidenceValid, old.EvidenceSupports, true
+		sc.EvidenceInScope = old.EvidenceInScope // keep a recorded rejection, never infer a new match from the report text
 		sc.CausalEvidenceVerified = old.CausalEvidenceVerified
 		if old.Process != nil {
 			process := *old.Process

@@ -6,12 +6,12 @@ import { dayKey, formatClock } from '../../lib/format';
 import { Badge, Expand, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { localizeSnapshotBlocks, PageBlockCard } from './blocks/PageView';
-import { PageRenderContext } from './blocks/RichText';
+import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
 import { extractBlockMetricDeltas, isMovedOnlyChange, type MetricDelta, type MetricDeltaTone } from './diffMetrics';
 import { diffPointList } from './diffText';
 import { chartWindow } from './format';
 import { usePageLabels } from './labels';
-import type { BlockChange, BlockChangeKind, CalloutBlockData, ChartBlockData, ResolvedBlock, TableBlockData, TextBlockData } from './types';
+import type { BlockChange, BlockChangeKind, CalloutBlockData, ChartBlockData, DiffBlock, ResolvedBlock, TableBlockData, TextBlockData } from './types';
 import { type DiffViewMode, PointListDiffView, TextBodyDiffView } from './DiffTextViews';
 
 const changeBadgeTone: Record<BlockChangeKind, Tone> = {
@@ -115,6 +115,17 @@ export function DeltaPillStrip({ deltas }: { deltas: MetricDelta[] }) {
   );
 }
 
+// Both sides can use the same display ref with different evidence. Keep their
+// sources separate, including legacy displays whose verification is unknown.
+function DiffPanel({ block }: { block: DiffBlock }) {
+  const context = usePageRenderContext();
+  const card = <PageBlockCard block={block} staticMode compact spanCols={12} />;
+  const ref = block.refs?.find(id => id.startsWith('display:'));
+  if (!ref) return card;
+  const sources = new Map([[ref, { kind: 'show_ui', meta: { provenance: block.provenance } }]]);
+  return <PageRenderContext.Provider value={{ ...context, sources }}>{card}</PageRenderContext.Provider>;
+}
+
 function MovedOnlyBlockRow({
   change,
   heading,
@@ -166,7 +177,7 @@ function MovedOnlyBlockRow({
       {localizedBlock && (
         <Expand open={open} id={`moved-block-${change.key}`}>
           <div className="border-t border-line p-4">
-            <PageBlockCard block={localizedBlock} staticMode compact spanCols={12} />
+            <DiffPanel block={localizedBlock} />
           </div>
         </Expand>
       )}
@@ -414,7 +425,7 @@ export function BlockDiffCard({
                   )}
                 </div>
                 <div className="min-w-0">
-                  <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
+                  <DiffPanel block={localizedBefore} />
                 </div>
               </div>
 
@@ -426,7 +437,7 @@ export function BlockDiffCard({
                   )}
                 </div>
                 <div className="min-w-0">
-                  <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
+                  <DiffPanel block={localizedAfter} />
                 </div>
               </div>
             </div>
@@ -441,7 +452,7 @@ export function BlockDiffCard({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
+                    <DiffPanel block={localizedBefore} />
                   </div>
                 </div>
               )}
@@ -454,7 +465,7 @@ export function BlockDiffCard({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
+                    <DiffPanel block={localizedAfter} />
                   </div>
                 </div>
               )}
@@ -467,7 +478,7 @@ export function BlockDiffCard({
                 <span className="text-[12px] font-semibold leading-4 text-bad-text">
                   {`− ${beforeLabel}`}
                 </span>
-                <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
+                <DiffPanel block={localizedBefore} />
               </div>
             )}
             {localizedAfter && (
@@ -475,7 +486,7 @@ export function BlockDiffCard({
                 <span className="text-[12px] font-semibold leading-4 text-ok">
                   {`+ ${afterLabel}`}
                 </span>
-                <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
+                <DiffPanel block={localizedAfter} />
               </div>
             )}
           </div>

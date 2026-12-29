@@ -117,11 +117,13 @@ it('keeps saved assistant figures inspectable in reading mode without live drill
   for (const reading of [true, false]) {
     const html = render(<PageView snapshot={snapshot} reading={reading} />);
     expect(html).toContain('Saved snapshot');
+    expect(html).toContain('Source verification unknown');
     expect(html).toContain('aria-label="View data table"');
     expect(html).not.toContain('href="/grafana/explore"');
   }
   const paper = render(<PageView snapshot={snapshot} staticMode />);
   expect(paper).not.toContain('Saved snapshot');
+  expect(paper).toContain('Source verification unknown');
   expect(paper).not.toContain('aria-label="View data table"');
   const client = new QueryClient();
   const table = render(<ChartBlock data={data} frozen viewMode="table" hideToolbar />, client);

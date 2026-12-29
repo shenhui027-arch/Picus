@@ -164,6 +164,49 @@ func TestVersionDiffAndExportExcludeRestrictedBlocks(t *testing.T) {
 	}
 }
 
+func TestVersionDiffFrozenProvenance(t *testing.T) {
+	draft := FigureProvenance{Origin: "model", Verification: "unverified", OriginalCount: 10, DisplayedCount: 8}
+	bound := FigureProvenance{Origin: "source", Verification: "verified", OriginalCount: 10, DisplayedCount: 8, EvidenceRef: "m42:E4"}
+	version := func(n int, provenance *FigureProvenance, allowed ...string) pageDetail {
+		d := pageDetail{Version: n}
+		d.filterVersion(Snapshot{
+			Blocks: []ResolvedBlock{
+				{Key: "rank", Type: "chart", State: "ok", Refs: []string{"display:rank"}, Data: map[string]any{
+					"kind": "bar", "categories": []any{map[string]any{"label": "api", "value": 1}},
+					"binding": map[string]any{"ref": "E4", "row_keys": []string{"PRIVATE_ROW"}, "datasource_id": n},
+				}},
+				{Key: "private", Type: "table", State: "ok", Refs: []string{"display:private"}},
+			},
+			Sources: []Source{
+				{Ref: "display:rank", Kind: "show_ui", Meta: &SourceMeta{Provenance: provenance, Query: "PRIVATE_QUERY", Title: "PRIVATE_TITLE"}},
+				{Ref: "display:private", Kind: "show_ui", Meta: &SourceMeta{Provenance: &FigureProvenance{
+					Origin: "source", Verification: "verified", EvidenceRef: "m99:E9",
+				}}},
+			},
+		}, allowed)
+		return d
+	}
+	before := version(1, &draft, "display:rank", "display:private")
+	after := version(2, &bound, "display:rank")
+	original := exportWire(t, after)
+	diff := compareVersions(before, after)
+	wire := exportWire(t, diff)
+	if !diff.Partial || len(diff.Blocks) != 1 || !reflect.DeepEqual(diff.Blocks[0].Changes, []string{"changed"}) ||
+		!reflect.DeepEqual(diff.Blocks[0].Before.Provenance, &draft) || !reflect.DeepEqual(diff.Blocks[0].After.Provenance, &bound) ||
+		strings.Contains(wire, "PRIVATE_") || strings.Contains(wire, "m99:E9") || strings.Contains(wire, "display:private") ||
+		!strings.Contains(wire, "m42:E4") || exportWire(t, after) != original {
+		t.Fatalf("wrong public evidence for matching displays: %s", wire)
+	}
+	if same := compareVersions(after, version(3, &bound, "display:rank")); len(same.Blocks) != 0 {
+		t.Fatal("private binding metadata changed the public comparison")
+	}
+	invalid := bound
+	invalid.EvidenceRef = "PRIVATE_REF"
+	if legacy := compareVersions(version(4, nil, "display:rank"), version(5, &invalid, "display:rank")); len(legacy.Blocks) != 0 {
+		t.Fatal("a malformed reference was treated as verified evidence")
+	}
+}
+
 func TestVersionDiffAndDetailOnlyExposeDeclaredTableCells(t *testing.T) {
 	table := func(key, name, private string) ResolvedBlock {
 		return ResolvedBlock{Key: key, State: "ok", Type: "table", Interpolations: []Interpolation{{At: "rows[0].aux", Text: private}}, Data: map[string]any{

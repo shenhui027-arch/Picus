@@ -170,12 +170,9 @@ func refutes(text string, cmp comparison, byRef map[string]agent.Step) bool {
 	if object == "" {
 		return false
 	}
-	names := []string{object}
-	if service, _, ok := strings.Cut(object, "@"); ok && service != "" {
-		if at := instanceOf(object, service); strings.Contains(at, ":") {
-			names = append(names, service)
-		}
-	}
+	ns, bare := evidenceObject(object, "")
+	scope := EvidenceScope{names: []string{bare}, namespace: ns}
+	scope.setInstance(bare)
 	var topRef string
 	if step, ok := byRef[cmp.topCall.ref]; ok {
 		if source, traced := origin(step, byRef); traced {
@@ -206,12 +203,13 @@ func refutes(text string, cmp comparison, byRef map[string]agent.Step) bool {
 				continue
 			}
 		default:
-			if !observes(source) || !slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) }) {
+			if !observes(source) || !scope.matches(source.Targets) {
 				continue
 			}
 			if window := cmp.topCall.window; window != nil {
 				span := source.Span
-				if span == nil || span.Instant() || span.End.Before(span.Start) || span.Start.After(window[1]) || span.End.Before(window[0]) {
+				scope.start, scope.end = window[0], window[1]
+				if span == nil || span.Instant() || !scope.overlaps(span) {
 					continue
 				}
 			}

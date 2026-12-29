@@ -516,7 +516,8 @@ export function buildReportDoc(
       if (points.length >= 3) break;
       if (fig.block.state === 'missing') continue;
       const figRef = t.tr('doc.figure.prefix', { number: fig.number });
-      points.push({ text: fig.caption, refs: [figRef], figureNumber: fig.number });
+      const note = fig.block.refs?.map(ref => sourceRefToEntry.get(ref)?.frozenNote).find(Boolean);
+      points.push({ text: note ? [fig.caption, note].join(' · ') : fig.caption, refs: [figRef], figureNumber: fig.number });
     }
   }
 

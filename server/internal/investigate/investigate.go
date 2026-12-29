@@ -792,6 +792,28 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	modelFailureParams = res.ErrorReason.Params
 	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	steps, err := m.runner.Steps(stepsCtx, res.RunID)
+	if err == nil && algorithmReason == "" && (res.Final != nil || res.StopReason == agent.StopFinalRejected || res.StopReason == agent.StopBudget) {
+		// Steps omits archives. Recheck the same payload the validator saw,
+		// including any citations used only to judge concurrent incidents.
+		raw := res.Final
+		if raw == nil {
+			if _, ok, _, _, at := lastDraft(steps); ok {
+				raw = steps[at].Arguments
+			}
+		}
+		if draft, ok := decodeSubmission(raw); ok {
+			cited := outcome{refutationChecks: draft.RefutationChecks, ruledOut: draft.RuledOut}
+			for _, e := range draft.Evidence {
+				cited.evidence = append(cited.evidence, Evidence{Ref: strings.TrimSpace(e.Ref)})
+			}
+			for _, e := range decodeRelated(raw, run) {
+				for _, ref := range e.Refs {
+					cited.evidence = append(cited.evidence, Evidence{Ref: ref})
+				}
+			}
+			steps = m.completePageSteps(stepsCtx, steps, cited)
+		}
+	}
 	cancel()
 	if err != nil {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
@@ -802,7 +824,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.mode = "algorithm_only"
 			f.outcome = algorithmOutcome(res, steps, algorithmReason)
 		} else {
-			f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
+			f.outcome, res, steps, suggestOnly = setup.settleRun(res, steps)
 		}
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)

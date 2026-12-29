@@ -12,6 +12,7 @@ import { loadReportI18n } from './documentI18n';
 import { projectExportBlock, versionExportTimezone } from './exportPlan';
 import { visibleSnapshot } from './reportDoc';
 import { createTranslator, localizeBlocksPure } from './reportDocLocalization';
+import { frozenSourceNote } from './reportSources';
 import type { ResolvedBlock, TableBlockData } from './types';
 
 // The interactive snapshot can contain log lines, drill-down targets and
@@ -46,7 +47,7 @@ export async function loadVersionPanel(
   const meta = {
     reportId: id, version, timezone, object: headerVisible ? data.object : undefined,
     reportTitle: t.resolveLabel(snapshot.header.title_key, snapshot.header.title),
-    sourceSummary: [...new Set(sources.map(s => t.toolLabel(s.kind)))].join(' · '),
+    sourceSummary: [...new Set(sources.map(s => s.kind === 'show_ui' ? frozenSourceNote(s.meta, t.tr) : t.toolLabel(s.kind)))].join(' · '),
   };
   if (type === 'chart') {
     if (!block.data) return;

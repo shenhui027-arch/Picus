@@ -52,6 +52,76 @@ func TestWaivedChecks(t *testing.T) {
 	}
 }
 
+func TestEvidenceScopeGroupReplay(t *testing.T) {
+	setup(t, llmtest.NewScripted())
+	endEarlierIncidents(t)
+	testModule.SetGrouping(time.Hour, time.Hour)
+	host, service, instance := unique("web"), unique("billing"), unique("db")+":3306"
+	start := time.Now().Add(-3 * time.Minute)
+	other := alert(t, "ErrorRate", start, false, "service", service, "instance", instance, "severity", "critical")
+	main := alert(t, "HostDown", start, false, "host", host, "severity", "error")
+	group, _ := groupIDOf(t, main)
+	oldGroup, _ := groupIDOf(t, other)
+	report, peer := latest(t, main).Report, latest(t, other).Report
+	if group == oldGroup || report == nil || peer == nil || peer.Status != StatusQueued {
+		t.Fatal("expected two independently queued investigations")
+	}
+	run := &concurrentRun{}
+	run.add(concurrentView{GroupID: group, Investigated: main, InGroup: []alertView{{ID: main}}, Outside: []alertView{{ID: other}}}, true)
+	final, _ := json.Marshal(map[string]any{"related": []any{rel(other, RelationCause, "连接被拒绝", "E1")}})
+	for _, tc := range []struct {
+		name, service, instance string
+		at                      time.Time
+		attach                  bool
+	}{
+		{"wrong_object", service + "-copy", instance, start, false},
+		{"wrong_window", service, instance, start.Add(-time.Hour), false},
+		{"stale_instance", service, instance + "0", start, false},
+		{"valid_control", service, instance, start, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			step := agent.Step{Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E1", Result: "connection refused",
+				Span:    &agent.Span{Start: tc.at, End: tc.at.Add(time.Minute)},
+				Targets: []agent.Target{{Labels: map[string]string{"host": host}}, {Labels: map[string]string{"service": tc.service, "instance": tc.instance}}}}
+			pending, _ := prepareRelated(final, []agent.Step{step}, run, false)
+			attach := testIncidents.PrepareInvestigationAttach(ctx)
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if err := testIncidents.LockGroupsIn(ctx, tx); err != nil {
+				t.Fatal(err)
+			}
+			guard := func(tx pgx.Tx, id, group, report int64, relation string, observed *incidents.Reason) (int64, *incidents.Reason, error) {
+				if !tc.attach || observed == nil {
+					t.Fatal("an unsupported citation reached the topology attachment path")
+				}
+				return attach(tx, id, group, report, relation, observed)
+			}
+			if _, err := testModule.saveRelated(ctx, tx, report.ID, pending, guard); err != nil {
+				t.Fatal(err)
+			}
+			var effect, status string
+			var membership int64
+			if err := tx.QueryRow(ctx, `SELECT j.effect, gm.group_id, p.status FROM investigation_related j
+				JOIN fault_group_members gm ON gm.incident_id = j.incident_id
+				JOIN investigation_reports p ON p.id = $3 WHERE j.report_id = $1 AND j.incident_id = $2`, report.ID, other, peer.ID).
+				Scan(&effect, &membership, &status); err != nil {
+				t.Fatal(err)
+			}
+			if tc.attach {
+				if effect != "attached" || membership != group || status != StatusSkipped {
+					t.Fatalf("valid observation lost: %s, group %d, peer %s", effect, membership, status)
+				}
+			} else if effect != "suggest_attach" || membership != oldGroup || status != StatusQueued {
+				t.Fatalf("unsupported citation changed membership: %s, group %d, peer %s", effect, membership, status)
+			}
+		})
+	}
+}
+
 func TestRelatedPublicationIsAtomic(t *testing.T) {
 	setup(t, llmtest.NewScripted())
 	endEarlierIncidents(t)
@@ -83,6 +153,7 @@ func TestRelatedPublicationIsAtomic(t *testing.T) {
 	run.add(concurrentView{GroupID: group, Investigated: main, InGroup: []alertView{{ID: main}}, Outside: []alertView{{ID: other}}}, true)
 	final, _ := json.Marshal(map[string]any{"related": []any{rel(other, RelationCause, "连接被拒绝", "E1")}})
 	steps := []agent.Step{{Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E1", Result: "connection refused",
+		Span:    &agent.Span{Start: now, End: now.Add(time.Minute)},
 		Targets: []agent.Target{{Labels: map[string]string{"host": host, "service": service}}}}}
 	f := finished{outcome: outcome{status: StatusInconclusive, gaps: []string{"证据不足"}, reasonParams: map[string]any{paramSeen: []int64{main, other}}}}
 	f.related, _ = prepareRelated(final, steps, run, false)

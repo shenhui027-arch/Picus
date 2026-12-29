@@ -125,6 +125,7 @@ func TestCheckCandidates(t *testing.T) {
 	steps := append(slices.Clone(runSteps),
 		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache", "db-b", "queue")},
 		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: candidatesResult("api", "db-a", "web-gateway→member-svc")},
+		agent.Step{ID: 23, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E6", Result: "db-a on node-2", Targets: []agent.Target{{Labels: map[string]string{"service": "db-a", "host": "node-2"}}}},
 	)
 	// The last call says the baseline is too short: its candidates are clues only.
 	short := append(slices.Clone(steps), agent.Step{ID: 22, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E5",
@@ -162,6 +163,9 @@ func TestCheckCandidates(t *testing.T) {
 		if c.steps == nil {
 			c.steps = steps
 		}
+		if c.over["candidate"] == "C2" || c.over["object"] == "node-2" {
+			c.over["evidence"] = evidence(1, "E6", "db-a on node-2")
+		}
 		err := check(args(c.over), c.steps)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
@@ -177,6 +181,7 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_restarts", Status: agent.StepOK, Ref: "E4", Result: `{"items":[{"name":"mysql-orders","attrs":{"host":"node-3"}}]}`})
 	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
 	steps[1].Targets = serviceTargetsForTest("order-api")
+	steps[3].Targets, steps[3].Result = serviceTargetsForTest("checkout-web"), "checkout-web 返回错误"
 	// An instance this run never saw is a guess: sent back.
 	unseen := args(map[string]any{"candidate": "C2", "object": "mysql-orders@node-99:3306", "refutation": "查过调用链，没有推翻",
 		"ruled_out": []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}})
@@ -208,6 +213,11 @@ func TestObjectComesFromTheCandidate(t *testing.T) {
 	} {
 		c.over["refutation"] = "查过调用链，没有推翻"
 		c.over["ruled_out"] = []map[string]string{{"candidate": "C1", "reason": "错误率正常 [E1]"}}
+		if c.over["candidate"] == "C2" {
+			c.over["evidence"] = evidence(1, "E4", "mysql-orders 在 node-3 重启")
+		} else if c.object == "checkout-web" {
+			c.over["evidence"] = evidence(1, "E2", "checkout-web 的日志")
+		}
 		raw := args(c.over)
 		if err := check(raw, steps); err != nil {
 			t.Fatalf("%v: %v", c.over, err)
@@ -431,7 +441,7 @@ func TestRootCauseRequiresTargetObservation(t *testing.T) {
 }
 
 func TestCandidatesReuseRestoresOriginalWindow(t *testing.T) {
-	const ranking = `{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z"},"candidates":[{"id":"C1","object":"api"}],"elevated":[{"object":"db"}]}`
+	const ranking = `{"verdict":"candidates","window":{"start":"2026-11-13T02:00:00Z","end":"2026-11-13T02:30:00Z"},"candidates":[{"id":"C1","object":"api"}],"elevated":[{"object":"db"}]}`
 	steps := append(slices.Clone(runSteps),
 		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: ranking},
 		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: candidatesResult("cache")},
@@ -442,7 +452,7 @@ func TestCandidatesReuseRestoresOriginalWindow(t *testing.T) {
 	if err := check(raw, steps); err != nil {
 		t.Fatal(err)
 	}
-	if out := submitted(agent.Result{Final: raw}, steps); out.topObject != "api" || out.object != "api" || out.agreement != AgreementTop {
+	if out := settle(agent.Result{Final: raw}, steps); out.topObject != "api" || out.object != "api" || out.agreement != AgreementTop {
 		t.Fatalf("wrong candidate on reused window: %+v", out)
 	}
 	if cmp := compareWithCandidates(submission{Conclusion: conclusionRootCause, Candidate: "C1"}, steps); cmp.topCall.ref != "E3" || cmp.topCall.window == nil {
@@ -906,10 +916,12 @@ func TestAgreementWithTheCandidates(t *testing.T) {
 	steps[1].Arguments = json.RawMessage(`{"query":"error_rate{service=\"order-api\"}"}`)
 	steps[3].Arguments = json.RawMessage(`{"query":"{service=\"order-api\"}"}`)
 	steps[1].Targets, steps[3].Targets = serviceTargetsForTest("order-api"), serviceTargetsForTest("order-api")
+	steps = append(steps, agent.Step{ID: 22, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK,
+		Ref: "E5", Result: "mysql-orders and api", Targets: append(serviceTargetsForTest("mysql-orders"), serviceTargetsForTest("api")...)})
 	// Called again, the tool found nothing: the report is still compared with the earlier candidates.
 	again := append(slices.Clone(steps), agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4",
 		Result: strings.Replace(candidatesResult(), `"verdict":"candidates"`, `"verdict":"no_anomaly"`, 1)})
-	lower := args(map[string]any{"candidate": "C2", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 指标正常 [E1]"}}})
+	lower := args(map[string]any{"candidate": "C2", "refutation": "查过", "evidence": evidence(1, "E5", "mysql-orders 连接数升高"), "ruled_out": []map[string]string{{"candidate": "C1", "reason": "order-api 指标正常 [E1]"}}})
 	for _, c := range []struct {
 		name      string
 		raw       json.RawMessage
@@ -921,7 +933,7 @@ func TestAgreementWithTheCandidates(t *testing.T) {
 		{"the first candidate", args(map[string]any{"candidate": "C1", "refutation": "查过"}), steps, AgreementTop, "order-api"},
 		{"inconclusive", args(map[string]any{"conclusion": "inconclusive"}), steps, "", ""},
 		{"no candidates", args(map[string]any{}), runSteps, AgreementNoCandidates, ""},
-		{"none in the last call, some earlier", args(map[string]any{"refutation": "E2 的日志显示 order-api 正常"}), again, AgreementOutside, "order-api"},
+		{"none in the last call, some earlier", args(map[string]any{"refutation": "E2 的日志显示 order-api 正常", "evidence": evidence(1, "E5", "api 连接数升高")}), again, AgreementOutside, "order-api"},
 	} {
 		if err := check(c.raw, c.steps); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -955,8 +967,8 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 		agreement string
 	}{
 		// The root cause is on the earlier first candidate: it agrees, nothing to rule out.
-		{"the same object", map[string]any{"object": "payment-db"}, "", AgreementTop},
-		{"the same object, written in another case and spacing", map[string]any{"object": "  Payment-DB "}, "", AgreementTop},
+		{"the same object", map[string]any{"object": "payment-db", "evidence": evidence(1, "E2", "payment-db 记录错误")}, "", AgreementTop},
+		{"the same object, written in another case and spacing", map[string]any{"object": "  Payment-DB ", "evidence": evidence(1, "E2", "payment-db 记录错误")}, "", AgreementTop},
 		// Another object: outside, and the earlier first candidate is ruled out with evidence.
 		{"another object, no refutation", other(map[string]any{}), "更早的一次给出了，排第一的是 payment-db：如果根因不是它", ""},
 		{"another object, the way to agree named", other(map[string]any{}), "把 object 填成 payment-db", ""},

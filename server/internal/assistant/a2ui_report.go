@@ -160,11 +160,23 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 			if data == nil {
 				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "图表原始数据不完整或超出报告限制，请缩小范围后重试"}
 			}
+			provenance := frozenProvenance(c, data, snap, meta.Samples)
+			meta.Provenance = &provenance
 			if binding, ok := panel.evidence.Bindings[id]; ok {
 				if op, ok := figure["operation"].(genui.Operation); ok {
 					binding.Unit = op.Unit
 				}
 				link = reportBinding(binding, c, data)
+				// Current bindings have been replayed against the saved dataset.
+				// A legacy materialized value alone cannot establish verification.
+				switch {
+				case name == "OpsView":
+					provenance.Origin, provenance.Verification, provenance.EvidenceRef = "operation", "verified", binding.Ref
+				case (binding.Origin == "source" || binding.Origin == "derived") && binding.Start > 0 && link["row_keys"] != nil:
+					provenance.Origin, provenance.Verification, provenance.EvidenceRef = binding.Origin, "verified", binding.Ref
+				default:
+					provenance.Origin, provenance.Verification, provenance.EvidenceRef = "unknown", "unknown", binding.Ref
+				}
 				if block.Type == "chart" {
 					data["binding"] = link
 				}
@@ -187,6 +199,7 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 				}
 			}
 			if ranked {
+				provenance.Origin, provenance.Verification, provenance.EvidenceRef = "ranking", "verified", rank.Ref
 				meta.Datasource = "get_service_overview"
 				meta.WindowStart = stamp(rank.End - int64(rank.Seconds))
 				meta.WindowEnd = stamp(rank.End)
@@ -198,6 +211,9 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 				for _, s := range snap.Items {
 					meta.Samples += len(s.Points)
 				}
+			}
+			if panel.messageID > 0 && provenance.EvidenceRef != "" {
+				provenance.EvidenceRef = fmt.Sprintf("m%d:%s", panel.messageID, provenance.EvidenceRef)
 			}
 			raw, err := json.Marshal(data)
 			if err != nil {
@@ -214,6 +230,39 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 		}
 	}
 	return nil
+}
+
+// Count the items given to the display, after any explicit transform but before
+// its presentation limit. A time-series sample count is a separate measurement.
+func frozenProvenance(c, data map[string]any, snap uiSnapshot, samples int) pages.FigureProvenance {
+	p := pages.FigureProvenance{Origin: "model", Verification: "unverified", OriginalCount: samples}
+	if len(snap.Items) > 0 {
+		p.Origin, p.Verification = "query", "verified"
+		p.UnitUnverified = strings.TrimSpace(stringField(c["unit"])) != ""
+		p.OriginalCount = len(snap.Items)
+	} else if c["component"] == "Chart" || c["component"] == "BarList" || c["component"] == "Sparkline" {
+		p.OriginalCount = 1 // gauge or progress
+		for _, key := range []string{"items", "values", "points", "links"} {
+			if rows, ok := c[key].([]any); ok {
+				p.OriginalCount = len(rows)
+				break
+			}
+		}
+	}
+	p.DisplayedCount = p.OriginalCount
+	switch c["component"] {
+	case "BarList":
+		items, _ := data["categories"].([]figureValue)
+		p.DisplayedCount = len(items)
+	case "Table":
+		p.DisplayedCount = min(p.OriginalCount, pages.DefaultTableLimit)
+	case "VisualCanvas":
+		// Its fallback table describes title and caption fields, not plotted rows.
+		p.OriginalCount, p.DisplayedCount = 0, 0
+	case "WhatIf":
+		p.Origin = "scenario"
+	}
+	return p
 }
 
 // Check historical evidence against the same request and point bounds as readSnapshot.
