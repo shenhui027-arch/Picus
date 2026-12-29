@@ -16,7 +16,7 @@ import { editSelections, type FollowupRef, type FollowupSelection } from '../../
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
-import { changeSources, mergeTrends, restoreDraft, trendRefs, type ComposerDraft } from './draft';
+import { changeSources, mergeTrends, restoreDraft, sourceShortcut, trendRefs, type ComposerDraft } from './draft';
 import { MessageList, type ShownMessage } from './MessageList';
 import { PageAnalysis, usePageAnalysis } from './PageAnalysis';
 import { unusedSteers } from './activity';
@@ -797,18 +797,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     <div ref={workspace} className="flex h-full min-w-0">
       {/* A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's. */}
       <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={welcome || undefined}
-        onKeyDown={event => {
-          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey ||
-              !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
-              event.target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="dialog"], [role="menu"]')) return;
-          if (event.key === 'Escape' && (selections || trends)) {
-            event.preventDefault();
-            clearSources();
-          } else if (undo && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-            event.preventDefault();
-            undoSources();
-          }
-        }}>
+        onKeyDown={event => sourceShortcut(event, selections || trends ? clearSources : undefined, undo ? undoSources : undefined)}>
         {header({
           id: unavailable ? undefined : id,
           title,

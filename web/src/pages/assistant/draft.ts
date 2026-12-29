@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react';
 import { exceedsSelectionBudget, maxFollowups, type SelectionRef } from '../../genui/selection';
 import type { FollowupSelection } from '../../genui/followup';
 import type { TrendAttachment } from '../../lib/assistantDock';
@@ -16,6 +17,22 @@ export interface ComposerDraft {
 export function changeSources(current: ComposerDraft, selections?: FollowupSelection[], trends?: TrendAttachment[]): ComposerDraft {
   if (current.selections === selections && current.trends === trends) return current;
   return { ...current, selections, trends, overflow: false, undo: { selections: current.selections, trends: current.trends } };
+}
+
+export function sourceShortcut(event: KeyboardEvent<HTMLElement>, clear?: () => void, undo?: () => void) {
+  const { target, currentTarget } = event;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey ||
+      !(target instanceof Element) || !currentTarget.contains(target)) return;
+  // The drawer enclosing the chat is itself a dialog on narrow screens. Only yield to controls inside the chat.
+  const owner = target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="dialog"], [role="menu"]');
+  if (owner && currentTarget.contains(owner)) return;
+  if (event.key === 'Escape' && clear) {
+    event.preventDefault();
+    clear();
+  } else if (undo && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    undo();
+  }
 }
 
 export function trendRefs(trends: TrendAttachment[]) {
