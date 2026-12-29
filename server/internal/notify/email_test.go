@@ -270,6 +270,36 @@ func TestRetractedRecoveryIsRemovedFromQueuedDigests(t *testing.T) {
 	}
 }
 
+func TestRetractLegacyDigestRecovery(t *testing.T) {
+	channel := emailSetup(t, newFakeSMTP(t), 2)
+	ctx := t.Context()
+	// v0.1.6 stored neither digest_id on the original delivery nor a
+	// cycle ID on the recovery in the retrying digest.
+	const old = `{"event":"digest","digest":[
+		{"event":"resolved","title":"恢复","link":"/a"},
+		{"event":"resolved","title":"恢复","link":"/b"},
+		{"event":"created","title":"恢复","link":"/a"},
+		{"event":"resolved","title":"恢复","link":"/a","incident":{"activity":{"id":19}}}]}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+			(channel_id,event,cycle_id,title,message,status,recipient,attempts) VALUES
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','OPS@example.com',0),
+		($1,'digest',NULL,'合并',$2,'retrying','ops@example.com',1),
+		($1,'digest',NULL,'合并',$2,'retrying','dba@example.com',1)`, channel.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	var ok bool
+	if err := testPool.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(
+		status='retrying' AND attempts=1 AND CASE WHEN recipient='ops@example.com'
+			THEN jsonb_array_length(message->'digest')=3
+				AND message #>> '{digest,0,link}'='/b' AND message #>> '{digest,1,event}'='created'
+				AND message #>> '{digest,2,incident,activity,id}'='19'
+			ELSE message=$2::jsonb END)
+		FROM notify_deliveries WHERE channel_id=$1 AND event='digest'`, channel.ID, old).Scan(&ok); err != nil || !ok {
+		t.Fatalf("legacy digest retraction changed unrelated notices or retry state: %v", err)
+	}
+}
+
 func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
 	smtp := newFakeSMTP(t)
 	channel := emailSetup(t, smtp, 1)

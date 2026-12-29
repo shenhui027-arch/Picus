@@ -258,19 +258,33 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 // The source rows were locked when the digest was assembled. After stopping
 // held recoveries, this fresh snapshot also sees a concurrent flush's commit.
 func retractDigestRecovery(ctx context.Context, tx pgx.Tx, cycleID int64) error {
-	rows, err := tx.Query(ctx, `SELECT id, message FROM notify_deliveries
-		WHERE id IN (SELECT (message->>'digest_id')::bigint FROM notify_deliveries
-			WHERE cycle_id = $1 AND event = 'resolved' AND status = 'digested')
-		AND event = 'digest' AND retry_blocked_reason = ''
-		AND (status IN ('pending','retrying','failed') OR
-			(status = 'skipped' AND error_info->>'code' = 'notify.delivery_unknown'))
-		ORDER BY id FOR UPDATE`, cycleID)
+	// Older senders copied the title and link but neither ID. In that case
+	// only consider later digests of the same channel and recipient. Never
+	// infer the identity of a tagged entry from its displayed content.
+	rows, err := tx.Query(ctx, `WITH sources AS (
+		SELECT id, channel_id, recipient, title, message->>'link' AS link, (message->>'digest_id')::bigint AS digest_id
+		FROM notify_deliveries WHERE cycle_id = $1 AND event = 'resolved' AND status = 'digested'
+	), affected AS (
+		SELECT DISTINCT digest_id AS id, NULL::jsonb AS legacy FROM sources WHERE digest_id IS NOT NULL
+		UNION ALL
+		SELECT d.id, jsonb_agg(jsonb_build_object('title', s.title, 'link', s.link))
+		FROM sources s JOIN notify_deliveries d ON d.channel_id = s.channel_id AND d.id > s.id
+			AND lower(d.recipient) = lower(s.recipient)
+		WHERE s.digest_id IS NULL AND d.event = 'digest' AND d.status IN ('pending','retrying','failed','skipped')
+		GROUP BY d.id
+	)
+	SELECT d.id, d.message, a.legacy FROM affected a JOIN notify_deliveries d ON d.id = a.id
+		WHERE d.event = 'digest' AND d.retry_blocked_reason = ''
+		AND (d.status IN ('pending','retrying','failed') OR
+			(d.status = 'skipped' AND d.error_info->>'code' = 'notify.delivery_unknown'))
+		ORDER BY d.id FOR UPDATE OF d`, cycleID)
 	if err != nil {
 		return err
 	}
 	digests, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID  int64
-		Msg Message
+		ID     int64
+		Msg    Message
+		Legacy []Message
 	}])
 	if err != nil {
 		return err
@@ -278,8 +292,19 @@ func retractDigestRecovery(ctx context.Context, tx pgx.Tx, cycleID int64) error 
 	for _, d := range digests {
 		msg := d.Msg
 		msg.Digest = slices.DeleteFunc(msg.Digest, func(item Message) bool {
-			return item.Event == "resolved" && item.Incident != nil && item.Incident.Activity != nil && item.Incident.Activity.ID == cycleID
+			if item.Event != "resolved" {
+				return false
+			}
+			if item.Incident != nil && item.Incident.Activity != nil && item.Incident.Activity.ID != 0 {
+				return item.Incident.Activity.ID == cycleID
+			}
+			return slices.ContainsFunc(d.Legacy, func(source Message) bool {
+				return source.Title == item.Title && source.Link == item.Link
+			})
 		})
+		if len(msg.Digest) == len(d.Msg.Digest) {
+			continue
+		}
 		if len(msg.Digest) == 0 {
 			if err := stopDeliveries(ctx, tx, []int64{d.ID}, "recovery_retracted", "system"); err != nil {
 				return err
