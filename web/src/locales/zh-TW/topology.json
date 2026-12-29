@@ -549,7 +549,22 @@
     "retryLater": "下一輪重試",
     "sourceMetrics": "Prometheus 指標",
     "overdue": "已過期",
-    "overdueHint": "超過一輪沒有執行（每 {{minutes}} 分鐘一輪）"
+    "overdueHint": "超過一輪沒有執行（每 {{minutes}} 分鐘一輪）",
+    "deferred": "本輪未排程，{{age}}",
+    "partial": "採集不完整，{{age}}",
+    "coverage": {
+      "partial": "部分採集",
+      "unknown": "覆蓋未知",
+      "failed": "採集失敗"
+    },
+    "unverified": "未完整讀取 {{resources}}",
+    "lastComplete": "上次完整採集 {{age}}",
+    "backlog": "待採集 {{total}}",
+    "unscheduled": "未排程 {{total}}",
+    "timedOut": "超時 {{total}}",
+    "neverCollected": "從未成功 {{total}}",
+    "oldestPending": "最早待補採 {{age}}",
+    "oldestSample": "最舊樣本 {{age}}"
   },
   "runError": {
     "edge_outdated": "Edge 版本過舊，不支援拓撲採集",
@@ -559,7 +574,9 @@
     "upstream_unreachable": "連線資料來源異常",
     "no_responders": "沒有任何裝置應答 SNMP",
     "failed": "採集失敗",
-    "cluster_unreachable": "連線叢集異常"
+    "cluster_unreachable": "連線叢集異常",
+    "edge_timeout": "Edge 採集超時",
+    "edge_not_scheduled": "本輪未排程"
   },
   "kubeReason": {
     "unreachable": "API 地址沒有應答",

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/telemetry"
 )
 
 func TestChartDSLWhitelist(t *testing.T) {
@@ -93,6 +95,23 @@ func TestCoverPreservesComparisonRoles(t *testing.T) {
 	}
 }
 
+func TestCoverChecksLegacyStepBeforeThinning(t *testing.T) {
+	var points [][2]int
+	for i := 0; i <= 240; i++ {
+		points = append(points, [2]int{1000 + i*15000, i})
+	}
+	row := map[string]any{"points": points, "step_ms": 15000}
+	thumb, _, _ := thumbData(ResolvedBlock{Type: "chart", Data: map[string]any{"kind": "line", "series": []any{row}}})
+	var data struct{ Series []telemetry.RangeSeries }
+	if err := json.Unmarshal(thumb, &data); err != nil || len(data.Series) != 1 {
+		t.Fatalf("thumbnail: %s (%v)", thumb, err)
+	}
+	got := data.Series[0]
+	if len(got.Points) > 5 || got.StepMS != 15000 || got.Coverage == nil || got.Coverage.Gaps == nil || len(got.Coverage.Gaps) > 0 {
+		t.Fatalf("thumbnail sampling manufactured gaps: %s", thumb)
+	}
+}
+
 func TestReportChartCoverageStaysWithChart(t *testing.T) {
 	const conclusion = "The checkout metric stayed flat."
 	const annotation = "Checkout release"
@@ -119,9 +138,9 @@ func TestReportChartCoverageStaysWithChart(t *testing.T) {
 	}
 	series := chart["series"].([]map[string]any)
 	for i, observed := range [][2]float64{{start, end}, {middle, late}, {middle, late}} {
-		want := chartTimeCoverage{Queried: [2]float64{start, end}, Observed: observed, Partial: i > 0}
-		if series[i]["coverage"] != want {
-			t.Errorf("series %s coverage = %+v, want %+v", series[i]["label"], series[i]["coverage"], want)
+		got := series[i]["coverage"].(telemetry.SeriesCoverage)
+		if got.Queried != [2]float64{start, end} || got.Observed != observed || got.Partial != (i > 0) {
+			t.Errorf("series %s coverage = %+v, want bounds %v", series[i]["label"], got, observed)
 		}
 	}
 	if got := str(record(chart["highlight"])["text"]); got != annotation {
@@ -206,8 +225,8 @@ func TestReportChartKeepsPromQLGaps(t *testing.T) {
 			}
 			var chart struct {
 				Series []struct {
-					Points   [][2]*float64     `json:"points"`
-					Coverage chartTimeCoverage `json:"coverage"`
+					Points   [][2]*float64            `json:"points"`
+					Coverage telemetry.SeriesCoverage `json:"coverage"`
 				} `json:"series"`
 			}
 			if err := json.Unmarshal(wire, &chart); err != nil || len(chart.Series) != 2 {
@@ -239,6 +258,108 @@ func TestReportChartKeepsPromQLGaps(t *testing.T) {
 	}
 }
 
+func TestRangeCoverageThroughReportCoverAndExport(t *testing.T) {
+	const start, end = 1790000000000, 1790003600000
+	for _, tc := range []struct {
+		name        string
+		step, count int
+		sampling    string
+		wantGaps    [][2]float64
+	}{
+		{"sparse", 15, 2, "", [][2]float64{{start + 15000, end - 15000}}},
+		{"continuous before sampling", 15, 241, "", [][2]float64{}},
+		{"legacy unknown", 0, 2, "", nil},
+		{"irregular", 0, 2, "irregular", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := map[string]any{"points": tc.count, "samples": [][2]int64{{start, 0}, {end, 1}}}
+			// There is no expected evaluation in the final second. It must not
+			// turn into an artificial null at the end of a continuous series.
+			until := int64(end)
+			if tc.count == 241 {
+				until += 1000
+			}
+			data := map[string]any{"mode": "range", "series": []any{row}, "window": map[string]int64{"start": start, "end": until}}
+			if tc.sampling != "" {
+				row["sampling"] = tc.sampling
+			}
+			if tc.step > 0 {
+				data["step_seconds"] = tc.step
+			}
+			doc := Document{Header: Header{Title: "Report"}, Blocks: []Block{{Type: "chart", Key: "trend", Kind: "line", Ref: "E1", Pick: "series"}}}
+			src := testSource("query_promql", exportWire(t, data))
+			before := string(src.Result)
+			snap, err := Resolve(doc, "en", map[string]Source{"E1": src})
+			if err != nil || len(snap.Blocks) != 1 {
+				t.Fatalf("resolve: %v", err)
+			}
+			file := makeVersionExport(pageDetail{Snapshot: snap}, time.Now(), "")
+			thumb, _, _ := thumbData(snap.Blocks[0])
+			for view, raw := range map[string]any{"report": snap.Blocks[0].Data, "cover": thumb, "export": file.Snapshot.Blocks[0].Data} {
+				var result struct{ Series []telemetry.RangeSeries }
+				if json.Unmarshal([]byte(exportWire(t, raw)), &result) != nil || len(result.Series) != 1 {
+					t.Fatalf("missing %s series: %s", view, exportWire(t, raw))
+				}
+				got := result.Series[0]
+				var gaps [][2]float64
+				if got.Coverage != nil {
+					gaps = got.Coverage.Gaps
+				}
+				if got.StepMS != int64(tc.step)*1000 || got.Sampling != tc.sampling || len(got.Points) != 2 || got.Points[0][1] != 0.0 ||
+					(gaps == nil) != (tc.wantGaps == nil) || !slices.Equal(gaps, tc.wantGaps) {
+					t.Fatalf("wrong %s coverage: %s", view, exportWire(t, raw))
+				}
+				if view != "cover" && tc.step > 0 && (got.Coverage.Partial != (len(tc.wantGaps) > 0) || got.Coverage.Observed != [2]float64{start, end}) {
+					t.Fatalf("wrong %s extent: %+v", view, got.Coverage)
+				}
+			}
+			if before != string(src.Result) {
+				t.Fatal("report changed the source points")
+			}
+		})
+	}
+}
+
+func TestFrozenCoverageSurvivesSelectionAndWindowEdit(t *testing.T) {
+	from, to := int64(16000), int64(61000)
+	for _, gaps := range []string{"[]", "[[31000,46000],[76000,106000]]"} {
+		var data map[string]any
+		wire := `{"kind":"line","series":[{"step_ms":15000,"points":[[1000,0],[16000,1],[61000,2],[121000,3]],"coverage":{
+			"observed":[1000,121000],"queried":[1000,121000],"partial":` + exportWire(t, gaps != "[]") + `,"gaps":` + gaps + `}}]}`
+		if err := json.Unmarshal([]byte(wire), &data); err != nil {
+			t.Fatal(err)
+		}
+		before := exportWire(t, data)
+		block := ResolvedBlock{Key: "trend", Type: "chart", State: "ok", Data: data}
+		selection, ok := (BlockSlice{Field: "series", Rows: []int{0}, From: &from, To: &to}).project(block)
+		if !ok {
+			t.Fatal("selection rejected")
+		}
+		snap := Snapshot{Blocks: []ResolvedBlock{block}}
+		if err := ApplyBlockEdits(&snap, []BlockEdit{{Key: "trend", Window: &EditWindow{FromMS: &from, ToMS: &to}}}, "en"); err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range []any{selection, snap.Blocks[0].Data} {
+			var got struct{ Series []telemetry.RangeSeries }
+			if !exportDecode(view, &got) || len(got.Series) != 1 || got.Series[0].StepMS != 15000 || len(got.Series[0].Points) != 2 {
+				t.Fatalf("invalid clipped series: %+v", view)
+			}
+			c := got.Series[0].Coverage
+			want := [][2]float64{}
+			if gaps != "[]" {
+				want = append(want, [2]float64{31000, 46000})
+			}
+			if c == nil || c.Gaps == nil || !slices.Equal(c.Gaps, want) || c.Partial != (len(want) > 0) ||
+				c.Queried != [2]float64{16000, 61000} || c.Observed != c.Queried {
+				t.Fatalf("incorrect selection bounds or gaps: %+v", c)
+			}
+		}
+		if exportWire(t, data) != before {
+			t.Fatal("editing changed the original evidence")
+		}
+	}
+}
+
 func TestTemplateDraftUsesBoundSources(t *testing.T) {
 	d, issues := DecodeDraft(json.RawMessage(`{"template_key":"service-error-spike","bindings":{
 		"scope":"E1","error_rate":"m2:E17","qps":"E3","error_groups":"E4"}}`))
@@ -266,6 +387,44 @@ func TestTemplateDraftUsesBoundSources(t *testing.T) {
 			return b.Key == key && b.Type == "chart" && b.State == "ok" && slices.Contains(b.Refs, ref)
 		}) {
 			t.Errorf("bound chart %s from %s was not resolved: %+v", key, ref, snapshot.Blocks)
+		}
+	}
+}
+
+func TestLogStatsSamplingKeepsOnlyMissingBuckets(t *testing.T) {
+	const start, step = 1790000000000, 15000
+	for _, missing := range []bool{false, true} {
+		var buckets []any
+		for i := 1; i <= 10; i++ {
+			if missing && i == 5 {
+				continue
+			}
+			buckets = append(buckets, map[string]any{"time": start + i*step, "counts": map[string]int{"error": i}})
+		}
+		data := map[string]any{"window": map[string]int{"start": start, "end": start + 10*step},
+			"timeline": map[string]any{"step_seconds": 15, "points": buckets}}
+		doc := Document{Header: Header{Title: "Logs"}, Blocks: []Block{{Type: "chart", Kind: "line", Ref: "E1", Pick: "series", Limit: 4}}}
+		snap, err := Resolve(doc, "en", map[string]Source{"E1": testSource("log_stats", exportWire(t, data))})
+		if err != nil || len(snap.Blocks) != 1 {
+			t.Fatalf("log trend: %v", err)
+		}
+		exported := makeVersionExport(pageDetail{Snapshot: snap}, time.Now(), "")
+		for _, view := range []any{snap.Blocks[0].Data, exported.Snapshot.Blocks[0].Data} {
+			var chart struct{ Series []telemetry.RangeSeries }
+			if err := json.Unmarshal([]byte(exportWire(t, view)), &chart); err != nil || len(chart.Series) != 1 {
+				t.Fatalf("invalid log series: %v", err)
+			}
+			row := chart.Series[0]
+			c := row.Coverage
+			want := [][2]float64{}
+			if missing {
+				want = append(want, [2]float64{start + 5*step, start + 5*step})
+			}
+			if row.StepMS != step || len(row.Points) != 4 || row.Points[1][1] != 2.0 || row.Points[2][1] != 9.0 ||
+				c == nil || c.Gaps == nil || c.Partial != missing || !slices.Equal(c.Gaps, want) ||
+				c.Queried != [2]float64{start, start + 10*step} || c.Observed != [2]float64{start + step, start + 10*step} {
+				t.Fatalf("missing=%v: coverage=%+v points=%v", missing, c, row.Points)
+			}
 		}
 	}
 }

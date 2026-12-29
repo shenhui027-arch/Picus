@@ -75,6 +75,64 @@ func TestSnapshotUIFreezesOneWindowAndReusesQueries(t *testing.T) {
 	}
 }
 
+func TestSnapshotReplayAndFrozenChartKeepEvaluationGaps(t *testing.T) {
+	const start, end = int64(1790000000), int64(1790003600)
+	from, to := start*1000, end*1000
+	bounds := [2]float64{float64(from), float64(to)}
+	args := json.RawMessage(`{"components":[{"id":"root","component":"Chart","kind":"line","query":"up","range":"1h"}]}`)
+	for _, mode := range []string{"periodic", "legacy", "irregular"} {
+		item := telemetry.RangeSeries{Labels: map[string]string{}, Points: [][2]any{{from, 0.0}, {to, 1.0}}}
+		switch mode {
+		case "periodic":
+			item.StepMS = 15000
+			item.Coverage = &telemetry.SeriesCoverage{Queried: bounds, Observed: bounds, Partial: true,
+				Gaps: [][2]float64{{float64(from + 15000), float64(to - 15000)}}}
+		case "irregular":
+			item.Sampling = "irregular"
+		}
+		wire, _ := json.Marshal(uiPresentation{Version: 1, Snapshots: map[string]uiSnapshot{"root": {
+			Start: start, End: end, Source: "Prometheus", Query: "up", Items: []telemetry.RangeSeries{item},
+		}}})
+		before := string(wire)
+		step := agent.Step{ID: 7, Kind: agent.StepTool, Status: agent.StepOK, Name: showUITool, Arguments: args, Presentation: wire}
+		var replay struct{ Presentation uiPresentation }
+		if err := json.Unmarshal(publicStep(step).Arguments, &replay); err != nil || len(replay.Presentation.Snapshots["root"].Items) != 1 {
+			t.Fatalf("replay: %v", err)
+		}
+		panels := finalUIPanels([]agent.Step{step})
+		selection := uiSelection{MessageID: 1, StepID: 7, ComponentID: "root", Kind: "chart", FromMS: &from, ToMS: &to}
+		selected, err := selection.resolve(panels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		panels[0].prepareReport()
+		doc := pages.Document{Header: pages.Header{Title: "Report"}}
+		sources := map[string]pages.Source{}
+		if issue := (pageRefs{user: auth.User{Role: "viewer"}, panels: panels}).appendFigures(&doc, sources); issue != nil {
+			t.Fatal(issue)
+		}
+		resolved, err := pages.Resolve(doc, "en", sources)
+		if err != nil || len(resolved.Blocks) != 1 || len(resolved.Sources) != 1 || resolved.Sources[0].Meta.StepSeconds != int(item.StepMS/1000) {
+			t.Fatalf("frozen chart: %v %+v", err, resolved)
+		}
+		chart, _ := json.Marshal(resolved.Blocks[0].Data)
+		for _, raw := range []json.RawMessage{selected, chart} {
+			var data struct{ Series []telemetry.RangeSeries }
+			if err := json.Unmarshal(raw, &data); err != nil || len(data.Series) != 1 {
+				t.Fatalf("lost chart: %s (%v)", raw, err)
+			}
+			row := data.Series[0]
+			if row.Sampling != item.Sampling || row.StepMS != item.StepMS || !reflect.DeepEqual(row.Coverage, item.Coverage) ||
+				!reflect.DeepEqual(row.Points, replay.Presentation.Snapshots["root"].Items[0].Points) || len(row.Points) != 2 {
+				t.Fatalf("%s altered evidence: %s", mode, raw)
+			}
+		}
+		if string(step.Presentation) != before || !reflect.DeepEqual(replay.Presentation.Snapshots["root"].Items[0].Coverage, item.Coverage) {
+			t.Fatal("replay changed the frozen evidence")
+		}
+	}
+}
+
 func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 	const single = `{"components":[{"id":"root","component":"Chart","kind":"line","query":"up"}]}`
 	const mixed = `{"components":[{"id":"root","component":"Column","children":["line","one"]},

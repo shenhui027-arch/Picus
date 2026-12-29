@@ -64,14 +64,40 @@ type StepUsage struct {
 
 	// ContextParts is what the last request of the turn was made of, as the engine measured it
 	// before sending it. CacheReadTokens can be a subtotal if some attempts did not report it.
-	ContextParts *ContextParts `json:"context_parts"`
+	ContextParts  *ContextParts    `json:"context_parts"`
+	UsageCoverage *llm.UsageCounts `json:"usage_coverage,omitempty"`
 
 	cacheReadComplete bool
 }
 
 type usageTotal struct {
 	llm.Usage
+	coverage            llm.UsageCounts
 	cacheReadIncomplete bool
+}
+
+func (u usageTotal) budgetInput() int64 {
+	return int64(u.InputTokens) + u.coverage.EstimatedInputTokens
+}
+
+func (u *usageTotal) merge(other usageTotal) {
+	addUsage(u, other.Usage)
+	u.coverage = u.coverage.Plus(other.coverage)
+	u.cacheReadIncomplete = u.cacheReadIncomplete || other.cacheReadIncomplete
+}
+
+func attemptUsage(reported llm.Usage, estimate int) usageTotal {
+	u := usageTotal{Usage: reported}
+	if reported.HasTokenCounts() {
+		u.coverage.ReportedCalls = 1
+	} else {
+		u.coverage.MissingCalls = 1
+	}
+	if reported.InputTokens == 0 {
+		// Cache coverage applies only to reported input, never to budget estimates.
+		u.coverage.EstimatedInputTokens = int64(estimate)
+	}
+	return u
 }
 
 func (u usageTotal) cacheReadComplete() bool {
@@ -80,6 +106,9 @@ func (u usageTotal) cacheReadComplete() bool {
 
 // addUsage preserves reported subtotals and tracks whether the cache subtotal covers all inputs.
 func addUsage(dst *usageTotal, u llm.Usage) {
+	if u.InputTokens > 0 || u.OutputTokens > 0 {
+		dst.OutputMissing = u.OutputMissing && (dst.OutputMissing || (dst.InputTokens == 0 && dst.OutputTokens == 0))
+	}
 	dst.InputTokens += u.InputTokens
 	dst.OutputTokens += u.OutputTokens
 	dst.cacheReadIncomplete = dst.cacheReadIncomplete || (u.InputTokens > 0 && u.CacheRead == nil)
@@ -98,9 +127,7 @@ func addUsage(dst *usageTotal, u llm.Usage) {
 	dst.Thinking = add(dst.Thinking, u.Thinking)
 }
 
-// modelUsage records the usage spent across the turn and how its last response ended. Input and
-// output are known when the service counted either: no request has an empty input, so two zeros
-// mean it said nothing.
+// modelUsage preserves each reported subtotal separately. No request has an empty input.
 func modelUsage(resp llm.Response, spent llm.Usage, err error) *StepUsage {
 	u := &StepUsage{CacheReadTokens: copied(spent.CacheRead), CacheWriteTokens: copied(spent.CacheWrite), ThinkingTokens: copied(spent.Thinking)}
 	if err == nil {
@@ -114,9 +141,11 @@ func modelUsage(resp llm.Response, spent llm.Usage, err error) *StepUsage {
 			}
 		}
 	}
-	if spent.InputTokens > 0 || spent.OutputTokens > 0 {
-		in, out := spent.InputTokens, spent.OutputTokens
-		u.InputTokens, u.OutputTokens = &in, &out
+	if spent.InputTokens > 0 {
+		u.InputTokens = &spent.InputTokens
+	}
+	if spent.OutputTokens > 0 || spent.HasTokenCounts() {
+		u.OutputTokens = &spent.OutputTokens
 	}
 	return u
 }
@@ -133,7 +162,8 @@ func copied(n *int) *int {
 // have no proof. ContextParts consumers still read just the request breakdown.
 type storedUsageContext struct {
 	ContextParts
-	CacheReadComplete bool `json:"cache_read_complete,omitempty"`
+	CacheReadComplete bool             `json:"cache_read_complete,omitempty"`
+	UsageCoverage     *llm.UsageCounts `json:"usage_coverage,omitempty"`
 }
 
 // usageParams are the values of the usage columns of a step: all NULL when it has no usage.
@@ -143,7 +173,7 @@ func usageParams(u *StepUsage) []any {
 	}
 	var contextParts any
 	if u.ContextParts != nil {
-		raw, _ := json.Marshal(storedUsageContext{*u.ContextParts, u.cacheReadComplete})
+		raw, _ := json.Marshal(storedUsageContext{*u.ContextParts, u.cacheReadComplete, u.UsageCoverage})
 		contextParts = string(raw)
 	}
 	return []any{u.StopReason, u.StopReasonRaw, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ThinkingTokens, contextParts, u.ToolCalls}

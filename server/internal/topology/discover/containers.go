@@ -11,7 +11,7 @@ import (
 
 // Container collection states, in the host's AttrContainers.
 const (
-	ContainersCollected  = "collected"   // the runtime was read; the container nodes are the full list
+	ContainersCollected  = "collected"   // the runtime was read; dropped/incomplete qualify the list
 	ContainersNotEnabled = "not_enabled" // the machine's owner did not turn collection on
 	ContainersFailed     = "failed"      // collection is on but the runtime could not be read
 	ContainersUnknown    = "unknown"     // the Edge has not reported container collection
@@ -47,7 +47,12 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		self.Attrs[AttrContainers] = map[string]any{"state": state, "reason": reason, "detail": detail}
 		return traced
 	}
-	self.Attrs[AttrContainers] = map[string]any{"state": state, "count": len(seen.Containers), "dropped": seen.Truncated["containers"]}
+	inventory := map[string]any{"state": state, "count": len(seen.Containers), "dropped": seen.Truncated["containers"]}
+	// A second runtime may have failed even when the first returned a valid list.
+	if seen.Incomplete["containers"] != "" {
+		inventory["incomplete"] = true
+	}
+	self.Attrs[AttrContainers] = inventory
 
 	for _, c := range seen.Containers {
 		if c.ID == "" {

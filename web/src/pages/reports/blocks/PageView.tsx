@@ -39,6 +39,7 @@ import type {
   ActionListBlockData,
   CalloutBlockData,
   ChartBlockData,
+  ChartSeries,
   ChecklistBlockData,
   EvidenceBlockData,
   EvidenceRowData,
@@ -676,7 +677,7 @@ export function PageView({
   }, [blocks, exportMeta?.object, header.gap_count, header.refs, header.tone, header.verdict, headerPoints.length, headerSummary, investigation, preview, showHeader, staticMode, confirmed]);
 
   // Extract leading stats blocks into a unified top KPI strip when they stand as the KPI row.
-  const { prefaceBlocks, topStats, restBlocks, seriesColorMap, seriesPointsMap } = useMemo(() => {
+  const { prefaceBlocks, topStats, restBlocks, sparklines } = useMemo(() => {
     // Banners that open the page stay above the figures, so a conclusion never shares a row with a KPI card.
     let prefaceEnd = 0;
     while (prefaceEnd < bodyBlocks.length && bodyBlocks[prefaceEnd].type === 'callout' && !bodyBlocks[prefaceEnd].fold) {
@@ -700,24 +701,19 @@ export function PageView({
     const preface = useTopStrip ? bodyBlocks.slice(0, prefaceEnd) : [];
     const remainder = useTopStrip ? bodyBlocks.slice(prefaceEnd + leading.length) : bodyBlocks;
 
-    const colorMap = new Map<string, string>();
-    const pointsMap = new Map<string, [number, number | null][]>();
+    const sparklines = new Map<string, { color: string; series?: ChartSeries; timeX?: boolean }>();
     const firstChart = remainder.find(b => b.type === 'chart' || b.type === 'sparkline');
     if (firstChart?.data) {
       const chartData = firstChart.data as ChartBlockData;
       const visuals = resolveLineSeriesVisuals(chartData, staticMode ? readChartTheme(null) : reportSvgTheme());
       visuals.forEach((v, idx) => {
-        colorMap.set(v.name, v.color);
-        colorMap.set(`#${idx}`, v.color);
-        const rawSeries = chartData.series?.[idx];
-        if (rawSeries?.points) {
-          pointsMap.set(v.name, rawSeries.points);
-          pointsMap.set(`#${idx}`, rawSeries.points);
-        }
+        const sparkline = { color: v.color, series: chartData.series?.[idx], timeX: chartData.time_x };
+        sparklines.set(v.name, sparkline);
+        sparklines.set(`#${idx}`, sparkline);
       });
     }
 
-    return { prefaceBlocks: preface, topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
+    return { prefaceBlocks: preface, topStats: extracted, restBlocks: remainder, sparklines };
   }, [bodyBlocks, staticMode]);
 
   const { emptyBlockKeys, groupedEmptyItems } = useMemo(() => {
@@ -1277,9 +1273,8 @@ export function PageView({
                   const data = (block.data ?? {}) as StatsBlockData;
                   const items = data.items ?? [];
                   const title = resolvedTopTitles[idx];
-                  const accent = seriesColorMap.get(title) ?? seriesColorMap.get(`#${idx}`);
-                  const sparkPoints = seriesPointsMap.get(title) ?? seriesPointsMap.get(`#${idx}`);
                   if (isSeriesRollupItems(items)) {
+                    const sparkline = sparklines.get(title) ?? sparklines.get(`#${idx}`);
                     return (
                       <SeriesMetricCard
                         key={block.key}
@@ -1287,8 +1282,9 @@ export function PageView({
                         title={title}
                         items={items}
                         refs={block.refs}
-                        accentColor={accent}
-                        sparklinePoints={sparkPoints}
+                        accentColor={sparkline?.color}
+                        sparklineSeries={sparkline?.series}
+                        timeX={sparkline?.timeX}
                         subject={block.subject}
                         compact={preview}
                       />

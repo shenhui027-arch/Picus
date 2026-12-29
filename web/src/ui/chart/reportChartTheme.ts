@@ -1,4 +1,5 @@
 import { PRESENTATION_DARK_THEME, PRESENTATION_LIGHT_THEME } from './exportTheme';
+import type { seriesSampling } from './seriesSampling';
 
 /**
  * The report chart theme (docs/设计/报告体系重设计.md §3.3 palette, §3.6 ECharts parameters,
@@ -298,37 +299,27 @@ export function pickScale(values: number[], unit: string): ValueScale {
 /** How a series should be drawn: the four degraded cases replace the plain chart (§3.6). */
 export type SeriesShape = 'empty' | 'zero' | 'flat' | 'sparse' | 'normal';
 
-/**
- * Classifies a series over its query window: empty (no samples), zero (all 0), flat (within a small
- * relative band), sparse (too few samples for the window and step to draw a line — never join two
- * points across the window), normal.
- */
-export function classifySeries(points: [number, number | null][], windowMs: number, stepMs: number): SeriesShape {
+/** Only connected, regularly sampled runs can stand in for a whole window as zero or flat. */
+export function classifySeries({ plot, canSummarize }: ReturnType<typeof seriesSampling>): SeriesShape {
   const valid: [number, number][] = [];
-  for (const pt of points) {
+  let adjacent = false;
+  let previous = false;
+  for (const pt of plot) {
     const ts = pt?.[0];
     const v = pt?.[1];
     if (typeof ts === 'number' && Number.isFinite(ts) && typeof v === 'number' && Number.isFinite(v)) {
       valid.push([ts, v]);
+      if (previous) adjacent = true;
+      previous = true;
+    } else {
+      previous = false;
     }
   }
 
   if (valid.length === 0) return 'empty';
-  if (valid.length < 3) return 'sparse';
+  if (!adjacent) return 'sparse';
+  if (!canSummarize || valid.length < 3) return 'normal';
   if (valid.every(([, v]) => v === 0)) return 'zero';
-
-  valid.sort((a, b) => a[0] - b[0]);
-
-  if (stepMs > 0 && windowMs > stepMs * 4) {
-    let hasAdjacent = false;
-    for (let i = 1; i < valid.length; i += 1) {
-      if (valid[i][0] - valid[i - 1][0] <= stepMs * 1.5) {
-        hasAdjacent = true;
-        break;
-      }
-    }
-    if (!hasAdjacent) return 'sparse';
-  }
 
   let min = Infinity;
   let max = -Infinity;

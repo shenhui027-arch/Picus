@@ -343,27 +343,23 @@ func TestIndependentReadersDoNotWaitForSets(t *testing.T) {
 	e := newEngine(t)
 	e.SetToolConcurrency(4)
 	var g gauge
-	var mu sync.Mutex
-	var loadEnded, useStarted time.Time
+	var loadComplete atomic.Bool
 	const used = "技能已调用"
 	load := reader("load", &g, 200*time.Millisecond, "已加载")
 	load.TurnState = TurnStateSets
 	runLoad := load.Run
 	load.Run = func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error) {
 		result, err := runLoad(ctx, user, args)
-		mu.Lock()
-		loadEnded = time.Now()
-		mu.Unlock()
+		loadComplete.Store(true)
 		return result, err
 	}
 	useSkill := Tool{
 		Name: "use", Description: "use loaded state", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer",
 		ReadOnly: true, TurnState: TurnStateNeeds,
 		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
-			started := time.Now()
-			mu.Lock()
-			useStarted = started
-			mu.Unlock()
+			if !loadComplete.Load() {
+				t.Error("use ran before load completed")
+			}
 			return ToolResult{Content: used}, nil
 		},
 	}
@@ -376,11 +372,6 @@ func TestIndependentReadersDoNotWaitForSets(t *testing.T) {
 	}
 	if most := g.most.Load(); most < 3 {
 		t.Fatalf("%d calls at once, want load and both readers", most)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if loadEnded.IsZero() || !loadEnded.Before(useStarted) {
-		t.Fatalf("load ended at %v, use started at %v", loadEnded, useStarted)
 	}
 	replies := toolMessages(model.request(t, 1))
 	if len(replies) != 4 || replies[3].IsError || !strings.Contains(replies[3].Text, used) {

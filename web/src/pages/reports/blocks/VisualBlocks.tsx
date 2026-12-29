@@ -8,6 +8,7 @@ import { useTimezone } from '../../../lib/session';
 import { Badge, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useChartPick } from '../../../ui/chart/useChartPick';
+import { chartSampling } from '../../../ui/chart/seriesSampling';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
 import { evidenceRows } from '../../investigate/rcaMessages';
 import { hasMixedEvidence, RcaScope, ScopeNotice } from '../../investigate/RcaEvidence';
@@ -31,7 +32,6 @@ import { hasPhaseTimeline } from './phaseModel';
 import { BlockFold, RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
-  ChartSeries,
   LogExcerptBlockData,
   RankingBlockData,
   RcaCandidateItem,
@@ -857,8 +857,8 @@ export function LogExcerptBlock({
   );
 }
 
-function buildLinePaths(
-  series: ChartSeries[],
+export function buildLinePaths(
+  series: ReturnType<typeof chartSampling>['series'],
   minT: number,
   maxT: number,
   minV: number,
@@ -884,7 +884,7 @@ function buildLinePaths(
       const lineCmds = current
         .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`)
         .join(' ');
-      segments.push(lineCmds);
+      segments.push(current.length === 1 ? lineCmds + ' l0 0' : lineCmds);
       if (current.length > 1) {
         const first = current[0];
         const last = current[current.length - 1];
@@ -893,8 +893,8 @@ function buildLinePaths(
       }
       current = [];
     };
-    for (const [t, val] of s.points) {
-      if (val === null || Number.isNaN(val)) {
+    for (const [t, val] of s.plot) {
+      if (val === null || !Number.isFinite(val)) {
         flush();
       } else {
         current.push([xOf(t), yOf(val)]);
@@ -948,7 +948,8 @@ function LineOrAreaChart({
   const h = compact ? 116 : 148;
   const padX = 8;
   const padY = 12;
-  const paths = buildLinePaths(series, minT, maxT, minV, maxV, w, h, padX, padY);
+  const sampling = chartSampling(data);
+  const paths = buildLinePaths(sampling.series, minT, maxT, minV, maxV, w, h, padX, padY);
   const unit = data.unit || series[0]?.unit;
 
   const hlStart = data.highlight?.start;
@@ -1122,6 +1123,7 @@ function LineOrAreaChart({
         </span>
         <span>{formatDateTime(maxT, timezone, timeFmt)}</span>
       </div>
+      {sampling.notice && <p className="m-0 text-xs text-muted">{t(`chart.coverage.${sampling.notice}`)}</p>}
     </div>
   );
 }

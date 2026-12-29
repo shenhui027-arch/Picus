@@ -98,6 +98,15 @@ func (b Setup) recoverSubmission(res agent.Result, steps []agent.Step) (agent.Re
 		return res, steps, false
 	}
 	before := steps[:at]
+	// Estimates can end a run but cannot turn an otherwise rejected draft
+	// into a conclusion. Earlier runs may have reduced the engine's limit too.
+	if res.ExhaustedInputBudget > 0 {
+		limits := b.Limits
+		limits.MaxInputTokens = max(limits.MaxInputTokens, res.ExhaustedInputBudget)
+		if res.Usage.InputTokens < limits.MaxInputTokens && !waiverDue(args, before, limits) {
+			return res, steps, false
+		}
+	}
 	problems := b.draftProblems(args, before)
 	if len(problems) == 0 || slices.ContainsFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] }) || checkPageFields(args, before) != nil {
 		return res, steps, false

@@ -105,7 +105,7 @@ func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string
 	}
 }
 
-func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, req Request, onText func(string)) (Response, error) {
+func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, req Request, onText func(string)) (resp Response, err error) {
 	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
 	defer stream.Close()
 
@@ -115,13 +115,14 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		calls                     []*pendingCall
 		position                  = map[int64]int{} // the index the service gave a call -> its place in calls
 		finish                    string
-		resp                      Response
+		spent                     streamUsage
 		responseBytes             int
 	)
+	defer spent.finish(&resp)
 	for stream.Next() {
 		chunk := stream.Current()
-		if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
-			resp.Usage = c.usage(chunk.RawJSON(), int(chunk.Usage.PromptTokens), int(chunk.Usage.CompletionTokens))
+		if chunk.JSON.Usage.Valid() {
+			c.readUsage(&spent, chunk)
 		}
 		if len(chunk.Choices) == 0 {
 			continue
@@ -226,16 +227,24 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	return resp, nil
 }
 
-// usage reads the usage of the last chunk: the counts every service sends, and the cache and
-// thinking counts where the profile says the service puts them (absent: nil).
-func (c *openAIClient) usage(chunk string, input, output int) Usage {
-	u := Usage{InputTokens: input, OutputTokens: output}
-	if obj := usageObject(chunk, "usage"); obj != nil {
-		u.CacheRead = intAt(obj, c.profile.Cache.HitField)
-		u.CacheWrite = intAt(obj, c.profile.Cache.WriteField)
-		u.Thinking = intAt(obj, c.profile.Cache.ThinkingField)
+// Counts are cumulative. Compatible services may split them across chunks.
+func (c *openAIClient) readUsage(u *streamUsage, chunk openai.ChatCompletionChunk) {
+	if chunk.Usage.PromptTokens > 0 {
+		u.InputTokens = int(chunk.Usage.PromptTokens)
 	}
-	return u
+	if chunk.Usage.JSON.CompletionTokens.Valid() {
+		u.OutputTokens, u.outputReported = int(chunk.Usage.CompletionTokens), true
+	}
+	obj := usageObject(chunk.RawJSON(), "usage")
+	if v := intAt(obj, c.profile.Cache.HitField); v != nil {
+		u.CacheRead = v
+	}
+	if v := intAt(obj, c.profile.Cache.WriteField); v != nil {
+		u.CacheWrite = v
+	}
+	if v := intAt(obj, c.profile.Cache.ThinkingField); v != nil {
+		u.Thinking = v
+	}
 }
 
 var (

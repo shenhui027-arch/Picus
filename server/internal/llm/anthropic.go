@@ -138,7 +138,7 @@ func thinkingBudget(maxTokens, budget int) int {
 	return budget
 }
 
-func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNewParams, req Request, onText func(string)) (Response, error) {
+func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNewParams, req Request, onText func(string)) (resp Response, err error) {
 	onReasoning := req.OnReasoning
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
@@ -150,19 +150,22 @@ func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNe
 		order         []int64
 		thoughts      = map[int64]*thought{}
 		thoughtOrder  []int64
-		resp          Response
+		spent         streamUsage
 		stopReason    string
 		stopped       bool
 		responseBytes int
 	)
+	defer spent.finish(&resp)
 	for stream.Next() {
 		event := stream.Current()
 		switch event.Type {
 		case "message_start":
 			u := event.Message.Usage
-			resp.Usage.InputTokens = int(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens)
-			resp.Usage.OutputTokens = int(u.OutputTokens)
-			anthropicUsage(&resp.Usage, usageObject(event.RawJSON(), "message", "usage"))
+			spent.InputTokens = int(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens)
+			spent.OutputTokens = int(u.OutputTokens)
+			obj := usageObject(event.RawJSON(), "message", "usage")
+			spent.outputReported = intAt(obj, "output_tokens") != nil
+			anthropicUsage(&spent.Usage, obj)
 		case "content_block_start":
 			switch event.ContentBlock.Type {
 			case "tool_use":
@@ -255,12 +258,14 @@ func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNe
 			stopReason = string(event.Delta.StopReason)
 			stopped = true
 			if event.Usage.OutputTokens > 0 {
-				resp.Usage.OutputTokens = int(event.Usage.OutputTokens)
+				spent.OutputTokens = int(event.Usage.OutputTokens)
 			}
 			if event.Usage.InputTokens > 0 {
-				resp.Usage.InputTokens = int(event.Usage.InputTokens + event.Usage.CacheCreationInputTokens + event.Usage.CacheReadInputTokens)
+				spent.InputTokens = int(event.Usage.InputTokens + event.Usage.CacheCreationInputTokens + event.Usage.CacheReadInputTokens)
 			}
-			anthropicUsage(&resp.Usage, usageObject(event.RawJSON(), "usage"))
+			obj := usageObject(event.RawJSON(), "usage")
+			spent.outputReported = spent.outputReported || intAt(obj, "output_tokens") != nil
+			anthropicUsage(&spent.Usage, obj)
 		}
 	}
 	if err := stream.Err(); err != nil {

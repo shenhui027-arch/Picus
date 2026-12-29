@@ -10,13 +10,22 @@ import (
 func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool) ([]chartLine, bool, error) {
 	series := []chartLine{}
 	raw := list(data["series"])
-	var window [2]float64
+	window := rangeWindow(data)
 	var identity chartIdentity
 	frozenProm := reportPromSource(s)
 	prom := s.Kind == "query_promql" || frozenProm
 	if prom {
 		identity = promChartIdentity(str(data["query"]))
-		window = rangeWindow(data)
+	}
+	sourceStep := cmp.Or(count(data["step_seconds"]), count(record(data["timeline"])["step_seconds"]))
+	if s.Meta != nil {
+		sourceStep = cmp.Or(sourceStep, float64(s.Meta.StepSeconds))
+		if window == [2]float64{} {
+			q := s.Meta.ReportChartQuery()
+			if !q.Start.IsZero() && q.Start.Before(q.End) {
+				window = [2]float64{float64(q.Start.UnixMilli()), float64(q.End.UnixMilli())}
+			}
+		}
 	}
 	if s.Kind == "log_stats" {
 		raw = logSeries(data)
@@ -64,6 +73,12 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 		if !prom {
 			points = samplesOf(list(row["points"]))
 		}
+		step := cmp.Or(count(row["step_ms"]), sourceStep*1000)
+		irregular := row["sampling"] == "irregular" || data["sampling"] == "irregular"
+		if irregular {
+			step = 0
+		}
+		rawCount := len(points)
 		maxPoints := 120
 		if frozenProm {
 			maxPoints = 241 // the telemetry default is at most 240 intervals plus the first point
@@ -76,7 +91,7 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			sampled = sampleExtrema(points, capPoints)
 		}
 		// A range result samples across the window and keeps both endpoints.
-		if window[0] == 0 {
+		if !prom || window == [2]float64{} {
 			clipped = clipped || len(sampled) < len(points) || count(row["points"]) > float64(len(points))
 		} else if frozenProm {
 			clipped = clipped || len(sampled) < len(points)
@@ -116,17 +131,27 @@ func chartSeries(b Block, s Source, data map[string]any, visible map[string]bool
 			role = SeriesActual
 		}
 		resolved["role"] = role
-		if step := cmp.Or(count(row["step_ms"]), count(data["step_seconds"])*1000, count(record(data["timeline"])["step_seconds"])*1000); step > 0 {
+		if irregular {
+			resolved["sampling"] = "irregular"
+		} else if step > 0 {
 			resolved["step_ms"] = int64(step)
 		}
-		if window[0] != 0 {
-			coverage := promSeriesCoverage(window, count(data["step_seconds"])*1000, row, points)
+		if !irregular && window != [2]float64{} && (prom || step > 0 && s.Kind == "platform") {
+			coverage := seriesCoverage(window, step, row, points, rawCount)
 			resolved["coverage"] = coverage
-			if coverage.Observed[0] < coverage.Observed[1] {
+			if prom && coverage.Partial && coverage.Observed[0] < coverage.Observed[1] {
 				// Use null endpoints for the query domain, leaving unobserved time blank.
 				pointValues = extendSeriesDomain(pointValues, window)
 				originals = extendSeriesDomain(originals, window)
 			}
+		} else if step > 0 && len(sampled) < rawCount {
+			// Log buckets may align to either edge of the query. Check the
+			// original, internal intervals before displaying a thinned series.
+			coverage := seriesCoverage([2]float64{}, step, row, points, rawCount)
+			if window != [2]float64{} {
+				coverage.Queried = window
+			}
+			resolved["coverage"] = coverage
 		}
 		resolved["points"] = pointValues
 		semantic := logSemantic(labels["level"])

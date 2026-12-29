@@ -205,16 +205,28 @@ func (m *Module) SetTokenBudget(n int) { m.limits.MaxInputTokens = n }
 // 1.4 to about 1.67 times the budget.
 const minBudgetShare = 3
 
-// remainingBudget is the budget of the next run of report reportID: the investigation budget less
-// what its earlier attempts spent (Report.InputTokens), at least 1/minBudgetShare of it.
-func (m *Module) remainingBudget(ctx context.Context, reportID int64) int {
+func (m *Module) budgetAfter(spent int64) int {
 	budget := m.limits.MaxInputTokens
-	report, err := getReport(ctx, m.pool, reportID)
+	if budget <= 0 {
+		return 0
+	}
+	// A positive allowance must not round down to the engine's unlimited zero.
+	return max(budget-int(spent), budget/minBudgetShare, 1)
+}
+
+// remainingBudget charges earlier runs as the engine did, including estimates for
+// missing input. Report.InputTokens and the evidence checks use reported input only.
+func (m *Module) remainingBudget(ctx context.Context, reportID int64) int {
+	var spent int64
+	err := m.pool.QueryRow(ctx, `SELECT COALESCE(sum(ar.input_tokens +
+		COALESCE((ar.context_parts #>> '{usage_coverage,estimated_input_tokens}')::bigint, 0)), 0)::bigint
+		FROM investigation_reports ir LEFT JOIN agent_runs ar ON ar.id = ANY(array_append(ir.earlier_runs, ir.run_id))
+		WHERE ir.id = $1 GROUP BY ir.id`, reportID).Scan(&spent)
 	if err != nil {
 		m.log.Warn("read investigation token usage", "report", reportID, "error", err)
-		return budget
+		return m.limits.MaxInputTokens
 	}
-	return max(budget-int(report.InputTokens), budget/minBudgetShare)
+	return m.budgetAfter(spent)
 }
 
 // SetLanguage sets the language reports are written in when no person asked for one.
@@ -725,7 +737,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var recorded bool
 	limits := m.limits
 	if limits.MaxInputTokens > 0 {
-		limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
+		limits.MaxInputTokens = m.budgetAfter(current.InputTokens)
 	}
 	rule, uniqueRule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
 	if uniqueRule {
@@ -742,6 +754,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		req = algorithmRequest(setup)
 	} else {
 		req = NewRequest(setup)
+		// The final tool captured the reported-only budget above. Estimates can
+		// shorten the run but must never lower its threshold for waiving evidence.
+		if limits.MaxInputTokens > 0 && (len(current.EarlierRuns) > 0 || current.RunID != nil) {
+			req.Limits.MaxInputTokens = min(limits.MaxInputTokens, m.remainingBudget(ctx, reportID))
+		}
 	}
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelID, req.ModelName, req.ContextWindow, req.Steering = client, model.ID, model.Name, model.ContextWindow, session.steering

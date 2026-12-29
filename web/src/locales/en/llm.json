@@ -336,8 +336,10 @@
     "failed": "Couldn't load usage statistics",
     "kpi": {
       "tokens": "Total tokens",
+      "reportedTokens": "Reported tokens",
+      "complete": "Attempts with full usage data",
       "cacheHit": "Cache hit rate",
-      "calls": "Model calls",
+      "calls": "Model steps",
       "errorsRetries": "Errors / Retries"
     }
   }

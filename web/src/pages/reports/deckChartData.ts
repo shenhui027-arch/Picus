@@ -1,4 +1,5 @@
 import { formatExportInstant } from './format';
+import { chartSampling } from '../../ui/chart/seriesSampling';
 import type { ChartBlockData, ResolvedBlock } from './types';
 
 type Tone = 'ok' | 'warn' | 'danger' | 'muted' | 'info';
@@ -132,6 +133,10 @@ export function editableChart(block: ResolvedBlock, zone: string, lookup?: Looku
   if ((kind !== 'line' && kind !== 'area') || d.time_x === false || !series.length || series.length > 8) return;
   const points = series[0].points;
   if (!points || points.length < 2 || points.length > 1000) return;
+  // Native Office lines connect every worksheet row. Never bridge a source
+  // gap or turn two legacy observations into a continuous interval.
+  const sampling = chartSampling(d);
+  if (sampling.notice === 'gaps' || sampling.series.some(s => s.breakAfter.size)) return;
   const step = points[1][0] - points[0][0];
   if (step < 1000 || !points.every(([at], i) => at === points[0][0] + step * i)) return;
   const labels = points.map(([at]) => formatExportInstant(at, zone));

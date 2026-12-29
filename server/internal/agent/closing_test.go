@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
 )
 
 // A read-only call the same as one over a window already past is answered from it; one over a
@@ -79,6 +80,98 @@ func TestClosingTurnNearTheBudget(t *testing.T) {
 	if res.Status != StatusCompleted || res.Final == nil || c.n() != 1 {
 		t.Fatalf("result %+v, the tool ran %d times", res, c.n())
 	}
+}
+
+func TestStreamUsageControlsNextClosingTurn(t *testing.T) {
+	// The first request alone is larger than the limit by byte estimate. A
+	// reported 400 must win over that estimate and leave one more evidence turn.
+	first := llm.Usage{InputTokens: 400, OutputTokens: 7}
+	last := llm.Usage{InputTokens: 20, OutputTokens: 3}
+	for _, tc := range []struct {
+		name    string
+		reports []llm.Usage
+	}{
+		{"complete", []llm.Usage{first, {InputTokens: 410, OutputTokens: 8}, last}},
+		{"intermittent", []llm.Usage{first, {}, last}},
+		{"absent", []llm.Usage{{}, {}}},
+		{"output only", []llm.Usage{{OutputTokens: 12}, last}},
+		{"input only", []llm.Usage{first, {InputTokens: 410, OutputMissing: true}, last}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewMemory(nil)
+			var reads counter
+			var stream []llmtest.Step
+			for i, report := range tc.reports {
+				answer := llmtest.Text("已", "汇总")
+				if i < len(tc.reports)-1 {
+					answer = llmtest.Tools(llmtest.Call("", "probe", map[string]int{"n": i}))
+					answer.Chunks = []string{"查看", "状态"}
+				}
+				answer.Response.Usage = report
+				stream = append(stream, answer)
+			}
+			model := llmtest.NewScripted(stream...)
+			res := mustRun(t, e, t.Context(), Request{Model: model, History: history(strings.Repeat("查", 1200)),
+				Limits: Limits{MaxInputTokens: 1000}, Tools: []Tool{tool("probe", "viewer", &reads, "ok")}})
+			if res.Status != StatusCompleted || res.Text != "已汇总" || model.Calls() != len(tc.reports) || reads.n() != len(tc.reports)-1 {
+				t.Fatalf("result %+v, calls=%d reads=%d", res, model.Calls(), reads.n())
+			}
+			var want llm.UsageCounts
+			var in, out int
+			recorded := steps(t, e, res.RunID)
+			for i, req := range model.Requests() {
+				if got := req.Messages[len(req.Messages)-1].MidTurn; got != (i == len(tc.reports)-1) {
+					t.Fatalf("turn %d closing=%t", i+1, got)
+				}
+				report := tc.reports[i]
+				in, out = in+report.InputTokens, out+report.OutputTokens
+				if report.InputTokens == 0 {
+					want.EstimatedInputTokens += int64(req.InputTokens)
+				}
+				if report.InputTokens == 0 || report.OutputMissing {
+					want.MissingCalls++
+				} else {
+					want.ReportedCalls++
+				}
+				u := recorded[2*i].Usage
+				if u == nil || (u.InputTokens == nil) != (report.InputTokens == 0) ||
+					(u.OutputTokens == nil) != (report.OutputMissing || report == (llm.Usage{})) {
+					t.Fatalf("turn %d: reported %+v, recorded %+v", i+1, report, u)
+				}
+			}
+			if res.Usage.InputTokens != in || res.Usage.OutputTokens != out || res.UsageCoverage != want {
+				t.Fatalf("usage %+v coverage %+v, want %d/%d %+v", res.Usage, res.UsageCoverage, in, out, want)
+			}
+		})
+	}
+	t.Run("retry inside a step", func(t *testing.T) {
+		e := NewMemory(nil)
+		noWait(e)
+		model := script(func(llm.Request) (llm.Response, error) { return llm.Response{}, nil }, say("已汇总"))
+		res := mustRun(t, e, t.Context(), Request{Model: model, History: history(strings.Repeat("查", 1200)),
+			Limits: Limits{MaxInputTokens: 1000}})
+		retry := model.request(t, 1)
+		want := llm.UsageCounts{ReportedCalls: 1, MissingCalls: 1, EstimatedInputTokens: int64(model.request(t, 0).InputTokens)}
+		u := steps(t, e, res.RunID)[0].Usage
+		if !retry.Messages[len(retry.Messages)-1].MidTurn || res.Usage.InputTokens != 10 || res.UsageCoverage != want ||
+			u == nil || u.UsageCoverage == nil || *u.UsageCoverage != want || u.InputTokens == nil || *u.InputTokens != 10 {
+			t.Fatalf("result %+v, step %+v", res, u)
+		}
+	})
+	t.Run("failed stream with reported usage", func(t *testing.T) {
+		e := NewMemory(nil)
+		noWait(e)
+		model := script(func(llm.Request) (llm.Response, error) {
+			return llm.Response{Usage: first}, &llm.Error{Status: 503}
+		}, say("已汇总"))
+		res := mustRun(t, e, t.Context(), Request{Model: model, History: history(strings.Repeat("查", 1200)),
+			Limits: Limits{MaxInputTokens: 1000}})
+		retry := model.request(t, 1)
+		if retry.Messages[len(retry.Messages)-1].MidTurn || res.Usage.InputTokens != 410 || res.Usage.OutputTokens != 12 ||
+			res.UsageCoverage != (llm.UsageCounts{ReportedCalls: 2}) {
+			t.Fatalf("result after interrupted stream %+v", res)
+		}
+	})
 }
 
 func TestTokenAndTurnClosingPromptsAreEachSentOnce(t *testing.T) {

@@ -179,7 +179,7 @@ func assignCapabilities(agents []agentRow) map[Capability]int64 {
 	for _, c := range clusterLayer {
 		supports := func(a agentRow) bool {
 			if c == CapabilityContainers {
-				return a.Facts.Containers != nil && a.Facts.Containers.Enabled
+				return a.collectsContainers()
 			}
 			return a.Facts.KubeAPI != ""
 		}
@@ -436,6 +436,27 @@ func (m *Module) agentFor(ctx context.Context, deviceID int64, method string, pa
 	return agentID, err
 }
 
+func (a agentRow) collectsContainers() bool {
+	return a.Facts.Containers != nil && a.Facts.Containers.Enabled
+}
+
+// containerPeer keeps both runtimes in the coverage decision even when the
+// fallback observer is the container owner. A disconnected, enabled peer must
+// produce an incomplete result, not a successful single-runtime snapshot.
+func containerPeer(agents []agentRow, live map[int64]bool, observer int64) int64 {
+	assigned := assignCapabilities(agents)
+	peer := assigned[CapabilityContainers]
+	if peer == observer {
+		peer = assigned[CapabilityHost]
+	}
+	for _, a := range agents {
+		if a.ID == peer && peer != observer && (live[peer] || a.collectsContainers()) {
+			return peer
+		}
+	}
+	return 0
+}
+
 // observe answers topology.observe for a device. When the device's containers are routed to
 // another agent than its host collection, both are asked and their containers sections are joined
 // (mergeContainers): the two Edges may watch different runtimes of the machine.
@@ -458,8 +479,8 @@ func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	containers := assignCapabilities(agents)[CapabilityContainers]
-	if containers == host || !live[containers] {
+	containers := containerPeer(agents, live, host)
+	if containers == 0 {
 		return m.hub.call(ctx, host, method, nil)
 	}
 
@@ -527,79 +548,72 @@ func (m *Module) observe(ctx context.Context, deviceID int64) (json.RawMessage, 
 // count when it collected them (no Missing reason). clusterErr is the cluster agent's call error.
 func mergeContainers(obs *edgeproto.HostObservation, cluster edgeproto.HostObservation, clusterErr error) {
 	const section = "containers"
-	_, hostMissing := obs.Missing[section]
-	var hostList []edgeproto.Container
-	hostCut, hostIncomplete := 0, ""
-	if !hostMissing {
-		hostList, hostCut, hostIncomplete = obs.Containers, obs.Truncated[section], obs.Incomplete[section]
+	// Only an explicit list (including []) proves that a runtime was read.
+	// Opting out removes that runtime from coverage; a failed read does not.
+	missing := func(read *edgeproto.HostObservation) string {
+		if why := read.Missing[section]; why != "" {
+			return why
+		}
+		if read.Containers == nil {
+			return edgeproto.MissingReadFailed
+		}
+		return ""
 	}
-	setMissing := func(why string) {
+	hostWhy, clusterWhy := missing(obs), missing(&cluster)
+	if clusterErr != nil {
+		clusterWhy = edgeproto.MissingReadFailed + ": " + clusterErr.Error()
+	}
+	if hostWhy != "" && clusterWhy != "" {
+		if clusterWhy == edgeproto.MissingNotEnabled {
+			clusterWhy = hostWhy
+		}
+		obs.Containers = nil
 		if obs.Missing == nil {
 			obs.Missing = make(map[string]string)
 		}
-		obs.Missing[section] = why
+		obs.Missing[section] = clusterWhy
+		delete(obs.Truncated, section)
+		delete(obs.Incomplete, section)
+		return
 	}
-	setIncomplete := func(why string) {
-		if why == "" {
-			delete(obs.Incomplete, section)
+
+	merged := make([]edgeproto.Container, 0, len(obs.Containers)+len(cluster.Containers))
+	seen := map[string]bool{}
+	dropped, incomplete := 0, ""
+	add := func(read *edgeproto.HostObservation, why string) {
+		if why != "" {
+			if why != edgeproto.MissingNotEnabled {
+				incomplete = cmp.Or(incomplete, why)
+			}
 			return
 		}
+		dropped += read.Truncated[section]
+		incomplete = cmp.Or(incomplete, read.Incomplete[section])
+		for _, c := range read.Containers {
+			if c.ID == "" || !seen[c.ID] {
+				merged = append(merged, c)
+				seen[c.ID] = true
+			}
+		}
+	}
+	add(&cluster, clusterWhy)
+	add(obs, hostWhy)
+	obs.Containers = merged
+	delete(obs.Missing, section)
+	delete(obs.Truncated, section)
+	if dropped > 0 {
+		if obs.Truncated == nil {
+			obs.Truncated = make(map[string]int)
+		}
+		obs.Truncated[section] = dropped
+	}
+	delete(obs.Incomplete, section)
+	if incomplete != "" {
 		if obs.Incomplete == nil {
 			obs.Incomplete = make(map[string]string)
 		}
-		obs.Incomplete[section] = why
+		obs.Incomplete[section] = incomplete
 	}
-	setTruncated := func(n int) {
-		delete(obs.Truncated, section)
-		if n > 0 {
-			if obs.Truncated == nil {
-				obs.Truncated = make(map[string]int)
-			}
-			obs.Truncated[section] = n
-		}
-	}
-	if clusterErr != nil {
-		why := edgeproto.MissingReadFailed + ": " + clusterErr.Error()
-		if hostMissing {
-			setMissing(why)
-		} else {
-			setIncomplete(why)
-		}
-		return
-	}
-	clusterWhy, clusterMissing := cluster.Missing[section]
-	if clusterMissing && hostMissing {
-		obs.Containers = nil
-		setMissing(clusterWhy)
-		setTruncated(0)
-		setIncomplete("")
-		return
-	}
-	delete(obs.Missing, section)
-	var merged []edgeproto.Container
-	seen := map[string]bool{}
-	if !clusterMissing {
-		merged = append(merged, cluster.Containers...)
-		for _, c := range cluster.Containers {
-			seen[c.ID] = true
-		}
-	}
-	for _, c := range hostList {
-		if c.ID == "" || !seen[c.ID] {
-			merged = append(merged, c)
-		}
-	}
-	if merged == nil {
-		merged = []edgeproto.Container{}
-	}
-	obs.Containers = merged
-	cut, incomplete := hostCut, hostIncomplete
-	if !clusterMissing {
-		cut += cluster.Truncated[section]
-		incomplete = cmp.Or(cluster.Incomplete[section], hostIncomplete)
-	}
-	setTruncated(cut)
-	setIncomplete(incomplete)
 }
 
 // containerNotFound reports whether err is an Edge saying a container named in a request is not
@@ -625,7 +639,7 @@ func (m *Module) otherContainerAgent(ctx context.Context, deviceID, tried int64)
 	live := m.hub.liveAgents(ids)
 	var best agentRow
 	for _, a := range agents {
-		if a.ID == tried || a.PendingReplacement || !live[a.ID] || a.Facts.Containers == nil || !a.Facts.Containers.Enabled {
+		if a.ID == tried || a.PendingReplacement || !live[a.ID] || !a.collectsContainers() {
 			continue
 		}
 		if best.ID == 0 || newerAgent(a, best) {

@@ -1,4 +1,5 @@
 import { RangePick } from '../../../ui/chart/RangePick';
+import { seriesSampling } from '../../../ui/chart/seriesSampling';
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Minus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
@@ -11,7 +12,9 @@ import { formatMetricValue, formatRelativePercent, formatChangeAmount, splitMetr
 import { usePageLabels } from '../labels';
 import { POSTMORTEM_KPI_PICKS, POSTMORTEM_TIMING_PICKS } from './postmortemTables';
 import { RefChips, usePageRenderContext, type RefSourceMeta } from './RichText';
+import { buildLinePaths } from './VisualBlocks';
 import type {
+  ChartSeries,
   ComparisonBlockData,
   ResolvedBlock,
   ResolvedComparison,
@@ -127,42 +130,42 @@ function formatKpiScopeLine(
   return '';
 }
 
-function KpiSparkline({ points, color, title, unit, zone }: { title?: string; unit?: string; zone?: string; points: [number, number | null][]; color: string }) {
-  const valid = points.filter(
+function KpiSparkline({ series, timeX, color, title, unit, zone }: {
+  title?: string; unit?: string; zone?: string; series: ChartSeries; timeX?: boolean; color: string;
+}) {
+  const { t } = useTranslation('reports');
+  const sampling = seriesSampling(series, timeX);
+  const notice = sampling.notice && <p className="m-0 text-xs text-muted">{t(`chart.coverage.${sampling.notice}`)}</p>;
+  const valid = series.points.filter(
     (p): p is [number, number] => typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[1]),
   );
-  if (valid.length < 2) return null;
-  const minT = valid[0][0];
-  const maxT = valid[valid.length - 1][0];
-  const spanT = Math.max(1, maxT - minT);
+  if (!valid.length) return notice ?? null;
+  const times = valid.map(p => p[0]);
+  const minT = Math.min(...times);
+  const maxT = Math.max(...times);
   const vals = valid.map(p => p[1]);
   const minV = Math.min(...vals);
   const maxV = Math.max(...vals);
-  const spanV = Math.max(1e-9, maxV - minV);
   const w = 140;
   const h = 24;
-  const padY = 3;
-  const d = valid
-    .map(([ts, v], i) => {
-      const x = ((ts - minT) / spanT) * w;
-      const y = padY + (1 - (v - minV) / spanV) * (h - padY * 2);
-      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const [{ d }] = buildLinePaths([sampling], minT, maxT, minV, maxV, w, h, 0, 3);
   return (
-    <div className="relative">
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-full overflow-visible" aria-hidden="true" preserveAspectRatio="none">
-      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-    {title && maxT > minT && <RangePick source={'kpi:' + title} title={title} timeZone={zone} start={minT} end={maxT}
-      style={{ inset: 0 }} unit={unit}
-      samples={(from, to) => valid.filter(([at]) => at >= from && at <= to).map(([at, value]) => ({ at, value, series: title }))}
-      summarize={(from, to) => {
-        const selected = valid.filter(([at]) => at >= from && at <= to).map(([, value]) => value);
-        if (!selected.length) return '';
-        return `n=${selected.length} · min=${formatMetricValue(Math.min(...selected), unit)} · max=${formatMetricValue(Math.max(...selected), unit)}`;
-      }} />}
-    </div>
+    <>
+      <div className="relative">
+        <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-full overflow-visible" aria-hidden="true" preserveAspectRatio="none">
+          <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {title && maxT > minT && <RangePick source={'kpi:' + title} title={title} timeZone={zone} start={minT} end={maxT}
+          style={{ inset: 0 }} unit={unit}
+          samples={(from, to) => valid.filter(([at]) => at >= from && at <= to).map(([at, value]) => ({ at, value, series: title }))}
+          summarize={(from, to) => {
+            const selected = valid.filter(([at]) => at >= from && at <= to).map(([, value]) => value);
+            if (!selected.length) return '';
+            return `n=${selected.length} · min=${formatMetricValue(Math.min(...selected), unit)} · max=${formatMetricValue(Math.max(...selected), unit)}`;
+          }} />}
+      </div>
+      {notice}
+    </>
   );
 }
 
@@ -173,7 +176,8 @@ export function SeriesMetricCard({
   items,
   refs,
   accentColor,
-  sparklinePoints,
+  sparklineSeries,
+  timeX,
   subject,
   compact = false,
 }: {
@@ -182,7 +186,8 @@ export function SeriesMetricCard({
   items: ResolvedField[];
   refs?: string[];
   accentColor?: string;
-  sparklinePoints?: [number, number | null][];
+  sparklineSeries?: ChartSeries;
+  timeX?: boolean;
   subject?: ResolvedBlock['subject'];
   compact?: boolean;
 }) {
@@ -216,7 +221,7 @@ export function SeriesMetricCard({
 
   const valueColorClass = kpiValueColorClass(last, lastMissing);
   const scopeLine = last ? formatKpiScopeLine(last, sources, period, subject, effectiveTz) : '';
-  const hasFooter = (sparklinePoints && sparklinePoints.length >= 2) || Boolean(scopeLine);
+  const hasSparkline = sparklineSeries && sparklineSeries.points.length >= 2;
 
   return (
     <article data-block-key={blockKey} tabIndex={blockKey ? -1 : undefined}
@@ -281,10 +286,11 @@ export function SeriesMetricCard({
         </div>
       ) : null}
 
-      {hasFooter && (
+      {(hasSparkline || scopeLine) && (
         <div className="mt-auto pt-0.5">
-          {sparklinePoints && sparklinePoints.length >= 2 ? (
-            <KpiSparkline title={staticMode || compact ? undefined : title} unit={last?.unit} zone={effectiveTz} points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
+          {hasSparkline ? (
+            <KpiSparkline title={staticMode || compact ? undefined : title} unit={last?.unit} zone={effectiveTz}
+              series={sparklineSeries} timeX={timeX} color={accentColor || 'var(--chart-cat-1)'} />
           ) : (
             <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">{scopeLine}</p>
           )}

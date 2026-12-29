@@ -6,9 +6,8 @@ import { formatMetricValue, formatScaledValue, pickScale } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
+import { chartSampling } from '../../../../ui/chart/seriesSampling';
 import {
-  inferStepMs,
-  insertGapNulls,
   isEpochMsValues,
   isPercentWaterlineChart,
   labelVisualLength,
@@ -95,8 +94,8 @@ export function PreviewChartSvg({
     const pointMaxT = Math.max(...timestamps);
     const [minT, maxT] = resolveQueryWindow(ext, pointMinT, pointMaxT);
     const spanT = Math.max(1, maxT - minT);
-    const steps = series.map(s => (s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points)));
-    const shapes = series.map((s, idx) => classifySeries(s.points, spanT, steps[idx]));
+    const sampling = chartSampling(data);
+    const shapes = sampling.series.map(classifySeries);
 
     const hasAxis0 = visuals.some(v => v.axis === 0);
     const hasAxis1 = Boolean(data.axis_units && visuals.some(v => v.axis === 1));
@@ -107,7 +106,7 @@ export function PreviewChartSvg({
         ? data.threshold.value
         : null;
 
-    if (isSinglePanel) {
+    if (isSinglePanel && !sampling.notice) {
       const totalSamples = validVals.length;
       const primaryName = series.length === 1 ? visuals[0]?.name : undefined;
       const primaryUnit = visuals[0]?.unit || data.unit || '';
@@ -291,14 +290,14 @@ export function PreviewChartSvg({
                     );
                   }
 
-                  const broken = insertGapNulls(s.points, steps[idx]);
+                  const broken = sampling.series[idx].plot;
                   const segments: string[] = [];
                   const areas: string[] = [];
                   let cur: [number, number][] = [];
                   const flush = () => {
                     if (cur.length === 0) return;
                     const cmd = cur.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-                    segments.push(cmd);
+                    segments.push(cur.length === 1 ? cmd + ' l0 0' : cmd);
                     if (filled && idx === 0 && cur.length > 1) {
                       const base = pTop + panelH;
                       areas.push(
@@ -357,8 +356,11 @@ export function PreviewChartSvg({
           })}
         </svg>
 
-        {allSparse && (
-          <p className="m-0 text-xs text-dim">{t('chart.onlySamples', { count: validVals.length })}</p>
+        {(allSparse || sampling.notice) && (
+          <p className="m-0 text-xs text-muted">
+            {[allSparse && t('chart.onlySamples', { count: validVals.length }),
+              sampling.notice && t(`chart.coverage.${sampling.notice}`)].filter(Boolean).join(' · ')}
+          </p>
         )}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-panel-2/70 pt-2 text-[11px]">

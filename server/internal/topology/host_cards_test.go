@@ -109,6 +109,11 @@ func TestGraphHostCounts(t *testing.T) {
 	f.node(3, "host", "edge-only", 0)
 	f.snap.nodes[2].Attrs[discover.AttrDeviceID] = float64(30)
 	f.node(4, "workload", "workers", 0)
+	// Count the service through its actual cluster and a complete deployment
+	// inventory. An unrelated cluster's successful scan cannot prove placement.
+	f.snap.nodes[3].Sources[0].Source = "kube"
+	f.snap.nodes[3].Attrs[discover.AttrKubeClusterID] = float64(1)
+	f.snap.nodes[3].Attrs[discover.AttrSubtype] = "deployment"
 	f.snap.nodes[3].Attrs[discover.AttrWorkloadStatus] = "degraded"
 	f.node(5, "service", "api", 0)
 	f.node(6, "middleware", "redis", 2)
@@ -122,7 +127,7 @@ func TestGraphHostCounts(t *testing.T) {
 	f.snap.acks = map[string]*time.Time{nodeObject(7): &testNow}
 	f.snap.runs = []run{
 		{Source: "edge", FinishedAt: &testNow, OK: true},
-		{Source: "kube", FinishedAt: &testNow, OK: true},
+		{Source: "kube", Scope: "1", FinishedAt: &testNow, OK: true, Resources: kubeCoverage(completeInventory(testNow))},
 	}
 	f.edge(11, 4, 1, "runs_on", nil, 0)
 	f.edge(12, 5, 4, "runs_on", nil, 0)

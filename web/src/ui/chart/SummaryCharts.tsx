@@ -80,7 +80,7 @@ export interface HorizontalBarItem {
   key: string;
   label: string;
   value?: number;
-  values?: number[];
+  values?: (number | null)[];
   tone?: Tone;
   color?: string;
   detail?: string;

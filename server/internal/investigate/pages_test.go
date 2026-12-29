@@ -1072,6 +1072,7 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 				points[i] = [2]any{start.Unix() + int64(i)*15, fmt.Sprint(i)}
 			}
 			matrix = append(matrix, map[string]any{"metric": map[string]string{"service": "checkout"}, "values": points})
+			matrix = append(matrix, map[string]any{"metric": map[string]string{"service": "sparse"}, "values": [][2]any{points[0], points[len(points)-1]}})
 		} else {
 			matrix = []any{}
 		}
@@ -1145,6 +1146,17 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 	points := line["points"].([]any)
 	if len(points) != 204 || points[203].([]any)[1] != float64(203) {
 		t.Fatalf("frozen points = %d, want 204 with last value 203", len(points))
+	}
+	var chart struct{ Series []telemetry.RangeSeries }
+	raw, _ := json.Marshal(plotted[0].Data)
+	if err := json.Unmarshal(raw, &chart); err != nil || len(chart.Series) != 2 {
+		t.Fatalf("missing frozen series: %v", err)
+	}
+	full, sparse := chart.Series[0], chart.Series[1]
+	want := [2]float64{float64(start.UnixMilli() + 15000), float64(end.UnixMilli() - 15000)}
+	if full.Coverage == nil || full.Coverage.Gaps == nil || full.Coverage.Partial ||
+		sparse.StepMS != 15000 || sparse.Coverage == nil || !sparse.Coverage.Partial || !slices.Equal(sparse.Coverage.Gaps, [][2]float64{want}) {
+		t.Fatalf("replayed coverage: continuous=%+v, sparse=%+v", full.Coverage, sparse.Coverage)
 	}
 }
 

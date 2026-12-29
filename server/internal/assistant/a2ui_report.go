@@ -208,8 +208,15 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 			} else if query != "" {
 				meta.WindowStart = stamp(snap.Start)
 				meta.WindowEnd = stamp(snap.End)
+				step := snap.Items[0].StepMS
 				for _, s := range snap.Items {
 					meta.Samples += len(s.Points)
+					if s.StepMS != step || s.Sampling == "irregular" {
+						step = 0
+					}
+				}
+				if step > 0 && step%1000 == 0 {
+					meta.StepSeconds = int(step / 1000)
 				}
 			}
 			if panel.messageID > 0 && provenance.EvidenceRef != "" {
@@ -349,6 +356,14 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 		var series []map[string]any
 		for _, s := range snap.Items {
 			line := map[string]any{"label": displayLegend(legend, s.Labels), "unit": unit, "points": s.Points}
+			if s.Sampling == "irregular" {
+				line["sampling"] = "irregular"
+			} else if s.StepMS > 0 {
+				line["step_ms"] = s.StepMS
+			}
+			if s.Coverage != nil {
+				line["coverage"] = s.Coverage
+			}
 			if identity := reportSeriesIdentity(s.Labels); identity != "" {
 				line["labels"] = map[string]string{"picus_identity": identity}
 			}

@@ -1,6 +1,9 @@
 package pages
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // A display number is meaningful only inside the authorized frozen source.
 // Never infer a tool or time window from a caption or a client selection.
@@ -120,6 +123,14 @@ func (s BlockSlice) project(b ResolvedBlock) (map[string]any, bool) {
 				series[k] = v
 			}
 		}
+		if line["sampling"] == "irregular" {
+			series["sampling"] = "irregular"
+		} else if step := count(line["step_ms"]); step > 0 {
+			series["step_ms"] = step
+			if coverage := windowSeriesCoverage(line, values, *s.From, *s.To); coverage != nil {
+				series["coverage"] = coverage
+			}
+		}
 		selected = append(selected, series)
 	}
 	if key == "series" && (!start || !end || !observed) {
@@ -127,4 +138,44 @@ func (s BlockSlice) project(b ResolvedBlock) (map[string]any, bool) {
 	}
 	out[key] = selected
 	return out, true
+}
+
+// A frozen line may have been sampled for display. Clip the original gaps to
+// the selected evaluations instead of treating removed points as missing data.
+func windowSeriesCoverage(line map[string]any, points []any, from, to int64) map[string]any {
+	step, _ := editNumber(line["step_ms"])
+	source := list(record(line["coverage"])["gaps"])
+	if step <= 0 || source == nil {
+		return nil
+	}
+	first, last := math.Inf(1), math.Inf(-1)
+	for _, raw := range points {
+		p := list(raw)
+		if len(p) == 2 && p[1] != nil {
+			at, _ := editNumber(p[0])
+			first, last = min(first, at), max(last, at)
+		}
+	}
+	if first > last {
+		return nil
+	}
+	gaps := make([]any, 0, len(source))
+	for _, raw := range source {
+		pair := list(raw)
+		if len(pair) != 2 {
+			return nil
+		}
+		start, okStart := editNumber(pair[0])
+		end, okEnd := editNumber(pair[1])
+		if !okStart || !okEnd || end < start {
+			return nil
+		}
+		start += max(0, math.Ceil((float64(from)-start)/step)) * step
+		end -= max(0, math.Ceil((end-float64(to))/step)) * step
+		if start <= end {
+			gaps = append(gaps, []any{start, end})
+		}
+	}
+	return map[string]any{"queried": []any{float64(from), float64(to)}, "observed": []any{first, last},
+		"gaps": gaps, "partial": len(gaps) > 0}
 }

@@ -171,6 +171,19 @@ func (p *exportProjection) coverage(dst, src map[string]any) {
 				out[k] = p.pair(c[k], false)
 			}
 		}
+		if gaps := list(c["gaps"]); gaps != nil {
+			clean := make([]any, 0, len(gaps))
+			for _, raw := range gaps {
+				pair := p.pair(raw, false)
+				if pair == nil {
+					break
+				}
+				clean = append(clean, pair)
+			}
+			if len(clean) == len(gaps) {
+				out["gaps"] = clean
+			}
+		}
 		dst["coverage"] = out
 	}
 }
@@ -215,6 +228,11 @@ func (p *exportProjection) chart(src map[string]any) map[string]any {
 	case "", "line", "area":
 		p.strings(dst, src, "axis_units")
 		p.rows(dst, src, "series", "label label_key unit axis role semantic polarity", func(view, row map[string]any) {
+			if row["sampling"] == "irregular" {
+				view["sampling"] = "irregular"
+			} else if step, ok := editNumber(row["step_ms"]); ok && step > 0 {
+				view["step_ms"] = row["step_ms"]
+			}
 			if params := record(row["label_params"]); params != nil {
 				view["label_params"] = p.fields(params, exportMetricParams)
 			}

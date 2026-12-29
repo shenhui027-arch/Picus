@@ -276,12 +276,16 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 					if len(series) == 3 || len(list(obj["axis_units"])) == 2 && seenAxis[axis] {
 						continue
 					}
-					points := sampleExtrema(samplesOf(list(row["points"])), 5)
+					source := samplesOf(list(row["points"]))
+					points := sampleExtrema(source, 5)
 					pairs := make([][2]any, 0, len(points))
 					for _, p := range points {
 						pairs = append(pairs, [2]any{p.at, p.value})
 					}
-					entry := choose(row, "axis", "unit", "label_key", "label_params", "semantic", "polarity", "role")
+					entry := choose(row, "axis", "unit", "label_key", "label_params", "semantic", "polarity", "role", "step_ms", "sampling")
+					if gaps := thumbSeriesGaps(row, source, points); gaps != nil {
+						entry["coverage"] = map[string]any{"gaps": gaps}
+					}
 					entry["label"], entry["points"] = truncate(str(row["label"]), 32), pairs
 					seenAxis[axis] = true
 					series = append(series, entry)
@@ -309,6 +313,32 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 		return nil, kind, true
 	}
 	return raw, kind, truncated
+}
+
+// One break per retained segment is enough for a five-point thumbnail. For
+// older lines with only a step, check the points before thumbnail sampling.
+func thumbSeriesGaps(row map[string]any, source, sampled []sample) [][2]float64 {
+	var gaps [][2]float64
+	if saved := list(record(row["coverage"])["gaps"]); saved != nil {
+		if !exportDecode(saved, &gaps) {
+			return nil
+		}
+	} else if step := count(row["step_ms"]); step > 0 && len(source) > len(sampled) && row["sampling"] != "irregular" &&
+		slices.ContainsFunc(source, func(p sample) bool { return p.value != nil }) {
+		gaps = seriesCoverage([2]float64{}, step, nil, source, len(source)).Gaps
+	} else {
+		return nil
+	}
+	visible := make([][2]float64, 0)
+	for i := 1; i < len(sampled); i++ {
+		for _, gap := range gaps {
+			if gap[0] > sampled[i-1].at && gap[0] < sampled[i].at {
+				visible = append(visible, gap)
+				break
+			}
+		}
+	}
+	return visible
 }
 
 func thumbValue(value any, depth int) (any, bool) {

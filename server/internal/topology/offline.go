@@ -360,11 +360,11 @@ func (m *Module) confirmHandler(w http.ResponseWriter, r *http.Request, user aut
 			case !ok:
 				refused = append(refused, confirmRefusal{object, "not_found"})
 				continue
-			case o.state != presenceDisconnected && !(req.Action == "remove" && o.state == presenceKnownOffline):
-				refused = append(refused, confirmRefusal{object, "not_disconnected"})
-				continue
 			case req.Action == "remove" && o.managed:
 				refused = append(refused, confirmRefusal{object, "managed"})
+				continue
+			case o.state != presenceDisconnected && !(req.Action == "remove" && o.state == presenceKnownOffline):
+				refused = append(refused, confirmRefusal{object, "not_disconnected"})
 				continue
 			}
 			done = append(done, object)

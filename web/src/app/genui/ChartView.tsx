@@ -60,7 +60,7 @@ function heatPoints(named: { name: string; points: [number, number | null][] }[]
 export function chartData(props: ChartProps, series: Snapshot['items'] | null, window?: [number, number], reduce?: Snapshot['bucket_reduce']): ChartBlockData | null {
   const { kind } = props;
   const unit = reportUnit(props.unit, kind === 'gauge' || kind === 'progress');
-  const named = (series ?? []).map(s => ({ name: snapshotSeriesName(props.legend ?? '', s.labels), points: s.points }));
+  const named = (series ?? []).map(({ labels, ...samples }) => ({ name: snapshotSeriesName(props.legend ?? '', labels), ...samples }));
   if (kind === 'scatter') return props.points?.length ? { kind, unit, points: props.points } : null;
   if (kind === 'sankey') return props.links?.length ? { kind, unit, links: props.links } : null;
   if (kind === 'heatmap') {
@@ -70,7 +70,7 @@ export function chartData(props: ChartProps, series: Snapshot['items'] | null, w
   }
   if (kind === 'line' || kind === 'area') {
     if (named.length === 0) return null;
-    return { kind, unit, time_x: true, window, series: named.map(s => ({ label: s.name, points: s.points, unit })) };
+    return { kind, unit, time_x: true, window, series: named.map(({ name, ...samples }) => ({ label: name, ...samples, unit })) };
   }
   const items: ChartItem[] = props.items?.length
     ? props.items

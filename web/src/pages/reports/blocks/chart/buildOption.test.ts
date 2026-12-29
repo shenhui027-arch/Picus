@@ -3,7 +3,8 @@ import { readChartTheme } from '../../../../ui/chart/theme';
 import { chartReveal } from '../../../../ui/chart/echartsCore';
 import { formatMetricValue, formatRelativePercent, formatScaledValue, formatSignedDelta, pickScale } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
-import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from '../../../../ui/chart/buildOption';
+import { compileChartOption, type ChartBlockDataExt } from '../../../../ui/chart/buildOption';
+import { seriesSampling } from '../../../../ui/chart/seriesSampling';
 import { classifySeries, reportChartTheme } from '../../../../ui/chart/reportChartTheme';
 import { renderSingleChartSvg } from './ssrChart';
 
@@ -294,10 +295,11 @@ it('classifies and degrades empty, zero, flat, and sparse series without giant m
   const opts = { resolveSliceLabel: () => '' };
   const rt = reportChartTheme('screen-dark');
 
-  expect(classifySeries([], 1_800_000, 60_000)).toBe('empty');
-  expect(classifySeries([[at(0), 0], [at(1), 0], [at(2), 0]], 1_800_000, 60_000)).toBe('zero');
-  expect(classifySeries([[at(0), 507], [at(1), 508], [at(2), 509], [at(3), 508]], 1_800_000, 60_000)).toBe('flat');
-  expect(classifySeries([[at(0), 10], [at(30), 900]], 1_800_000, 60_000)).toBe('sparse');
+  const shape = (points: [number, number | null][]) => classifySeries(seriesSampling({ points, step_ms: 60_000 }));
+  expect(shape([])).toBe('empty');
+  expect(shape([[at(0), 0], [at(1), 0], [at(2), 0]])).toBe('zero');
+  expect(shape([[at(0), 507], [at(1), 508], [at(2), 509], [at(3), 508]])).toBe('flat');
+  expect(shape([[at(0), 10], [at(30), 900]])).toBe('sparse');
 
   // 1. empty
   const emptyData: ChartBlockDataExt = {
@@ -313,7 +315,7 @@ it('classifies and degrades empty, zero, flat, and sparse series without giant m
   const zeroData: ChartBlockData = {
     kind: 'line',
     unit: '%',
-    series: [{ label: 'Error rate', unit: '%', points: [[at(0), 0], [at(5), 0], [at(10), 0], [at(15), 0]] }],
+    series: [{ label: 'Error rate', unit: '%', step_ms: 300_000, points: [[at(0), 0], [at(5), 0], [at(10), 0], [at(15), 0]] }],
   };
   const zeroCompiled = compileChartOption(zeroData, rt, opts);
   expect(zeroCompiled?.degraded?.shape).toBe('zero');
@@ -325,7 +327,7 @@ it('classifies and degrades empty, zero, flat, and sparse series without giant m
   const flatData: ChartBlockData = {
     kind: 'line',
     unit: 'ms',
-    series: [{ label: 'P99', unit: 'ms', points: [[at(0), 507], [at(5), 508], [at(10), 509], [at(15), 508]] }],
+    series: [{ label: 'P99', unit: 'ms', step_ms: 300_000, points: [[at(0), 507], [at(5), 508], [at(10), 509], [at(15), 508]] }],
   };
   const flatCompiled = compileChartOption(flatData, rt, opts);
   expect(flatCompiled?.degraded?.shape).toBe('flat');
@@ -348,19 +350,57 @@ it('classifies and degrades empty, zero, flat, and sparse series without giant m
   });
 });
 
+it('keeps source gaps, unknown cadence, irregular observations and thinned continuous data distinct', async () => {
+  const start = Date.parse('2026-11-25T10:00:00Z');
+  const end = start + 3_600_000;
+  const window: [number, number] = [start, end];
+  const points: [number, number][] = [[start, 0], [end, 0]];
+  const data: ChartBlockData = { kind: 'area', window, series: [{ label: 'Errors', step_ms: 15_000, points }] };
+  const opts = { resolveSliceLabel: () => '' };
+  const compile = (chart: ChartBlockData) => compileChartOption(chart, reportChartTheme('screen-dark'), opts)!;
+  const gapped = compile(data);
+  expect(gapped.samplingNotice).toBe('gaps');
+  expect(gapped.option.series).toMatchObject([{ type: 'scatter', data: points }]);
+  const rendered = await renderSingleChartSvg(data, { ...opts, language: 'zh-CN', theme: 'light', width: 640 });
+  expect(rendered?.svg).toContain('部分时段缺测');
+  const series = data.series![0];
+  const legacy = compile({ ...data, series: [{ ...series, step_ms: undefined }] });
+  expect(legacy.samplingNotice).toBe('unknownStep');
+  expect(legacy.option.series).toMatchObject([{ type: 'scatter', data: points }]);
+
+  const coverage = { queried: window, observed: window, partial: false, gaps: [] };
+  for (const control of [
+    { ...series, step_ms: end - start },
+    { ...series, coverage },
+    { ...series, sampling: 'irregular' as const, step_ms: undefined },
+  ]) {
+    const compiled = compile({ ...data, series: [control] });
+    expect(compiled.samplingNotice).toBeUndefined();
+    expect(compiled.option.series).toMatchObject([{ type: 'line', data: points }]);
+  }
+  const thinned: [number, number][] = [[start, 0], [start + 600_000, 0], [end, 0]];
+  const interior = compile({ ...data, series: [{ ...series, points: thinned,
+    coverage: { ...coverage, partial: true, gaps: [[start + 900_000, start + 900_000]] } }] });
+  expect(interior.degraded).toBeUndefined();
+  expect(interior.option.series).toMatchObject([{ connectNulls: false,
+    data: [thinned[0], thinned[1], [start + 900_000, null], thinned[2]] }]);
+  expect(thinned).toHaveLength(3);
+  expect(compile({ ...data, series: [{ label: 'Legacy', points: thinned }] }).degraded).toBeUndefined();
+});
+
 it('breaks lines across sampling gaps, uses endLabel for <=4 series, and clusters event annotations', () => {
   const start = 1763956800000;
   const at = (m: number) => start + m * 60_000;
-  const broken = insertGapNulls(
-    [
+  const broken = seriesSampling({
+    points: [
       [at(0), 10],
       [at(1), 12],
       [at(10), 90],
       [at(11), 15],
     ],
-    60_000,
-  );
-  expect(broken.some(([, v]) => v === null)).toBe(true);
+    step_ms: 60_000,
+  });
+  expect(broken.plot.some(([, v]) => v === null)).toBe(true);
 
   const data: ChartBlockDataExt = {
     kind: 'line',

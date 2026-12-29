@@ -16,8 +16,8 @@ import (
 //
 // Clusters are read side by side through the same cached lists the console uses, each under
 // viewTimeout. A cluster that cannot be read (nodes or pods fail) comes back with Err set and no
-// nodes or workloads; a workload kind that alone cannot be listed (forbidden, resource_unsupported,
-// ...) is simply absent. Only a failure to read the cluster table is returned as an error.
+// nodes or workloads. Resources distinguishes a missing or truncated list from a successful empty
+// list. Only a failure to read the cluster table is returned as an error.
 func (m *Module) Inventories(ctx context.Context) ([]Inventory, error) {
 	rows, err := m.store.list(ctx)
 	if err != nil {
@@ -34,6 +34,10 @@ func (m *Module) Inventories(ctx context.Context) ([]Inventory, error) {
 	}
 	_ = g.Wait()
 	return out, nil
+}
+
+func inventoryResource[T any](r *result[T]) InventoryResource {
+	return InventoryResource{At: r.l.at, Truncated: r.l.truncated, Failed: r.err != nil}
 }
 
 func (m *Module) inventory(ctx context.Context, r row) Inventory {
@@ -58,6 +62,20 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 	cronJobs := fetch(&g, func() (listing[workloadItem], error) { return m.listCronJobs(ctx, c, "") })
 	_ = g.Wait()
 
+	inv.Resources = map[string]InventoryResource{
+		resNodes:        inventoryResource(nodes),
+		resPods:         inventoryResource(pods),
+		resServices:     inventoryResource(services),
+		resReplicaSets:  inventoryResource(rs),
+		resJobs:         inventoryResource(jobs),
+		resDeployments:  inventoryResource(deployments),
+		resStatefulSets: inventoryResource(statefulSets),
+		resDaemonSets:   inventoryResource(daemonSets),
+		resCronJobs:     inventoryResource(cronJobs),
+	}
+	for _, resource := range inv.Resources {
+		inv.Truncated = inv.Truncated || resource.Truncated
+	}
 	if nodes.err != nil {
 		inv.Err = reasonOf(nodes.err, resNodes)
 		return inv
@@ -66,8 +84,6 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 		inv.Err = reasonOf(pods.err, resPods)
 		return inv
 	}
-	inv.Truncated = nodes.l.truncated || pods.l.truncated
-
 	for i := range nodes.l.items {
 		n := &nodes.l.items[i]
 		inv.Nodes = append(inv.Nodes, InventoryNode{Name: n.view.Name, Hostname: n.view.Hostname, IPs: n.view.IPs,
@@ -101,30 +117,24 @@ func (m *Module) inventory(ctx context.Context, r row) Inventory {
 	// A Deployment's pods are only found through its replicasets, a CronJob's through its jobs; a
 	// kind whose link cannot be listed would show pod-less workloads, so it is left out.
 	if deployments.err == nil && rs.err == nil {
-		inv.Truncated = inv.Truncated || deployments.l.truncated
 		add(deployments.l.items, nil)
 	}
 	if statefulSets.err == nil {
-		inv.Truncated = inv.Truncated || statefulSets.l.truncated
 		add(statefulSets.l.items, nil)
 	}
 	if daemonSets.err == nil {
-		inv.Truncated = inv.Truncated || daemonSets.l.truncated
 		add(daemonSets.l.items, nil)
 	}
 	if jobs.err == nil {
-		inv.Truncated = inv.Truncated || jobs.l.truncated
 		add(jobs.l.items, func(j *workloadItem) bool {
 			_, owned := o.jobs[j.view.Namespace+"/"+j.view.Name]
 			return !owned
 		})
 		if cronJobs.err == nil {
-			inv.Truncated = inv.Truncated || cronJobs.l.truncated
 			add(cronJobs.l.items, nil)
 		}
 	}
 	if services.err == nil {
-		inv.Truncated = inv.Truncated || services.l.truncated
 		inv.ServiceEndpoints = addServiceAddresses(inv.Workloads, services.l.items, pods.l.items, o)
 	}
 	return inv

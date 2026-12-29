@@ -196,6 +196,8 @@ func (f usageFilter) buildCompactionWhere(args *[]any) string {
 }
 
 type dashboardTotals struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Runs               int64    `json:"runs"`
 	ModelRuns          int64    `json:"model_runs"`
 	Calls              int64    `json:"calls"`
@@ -235,6 +237,8 @@ type dashboardPricingCoverage struct {
 }
 
 type dashboardDailyPoint struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Date               string         `json:"date"`
 	Input              int64          `json:"input"`
 	CacheRead          int64          `json:"cache_read"`
@@ -257,6 +261,8 @@ type dashboardDailyPoint struct {
 }
 
 type dashboardByKind struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Kind            string         `json:"kind"`
 	Runs            int64          `json:"runs"`
 	Calls           int64          `json:"calls"`
@@ -279,6 +285,8 @@ type dashboardModelCost struct {
 }
 
 type dashboardByModel struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Model              string              `json:"model"`
 	ModelID            *int64              `json:"model_id"`
 	PricingStatus      string              `json:"pricing_status"` // priced | partial | unpriced | unmatched | ambiguous
@@ -306,6 +314,8 @@ type dashboardByModel struct {
 }
 
 type dashboardByUser struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Key             string         `json:"key"`
 	Username        string         `json:"username"`
 	ActorType       string         `json:"actor_type"`
@@ -477,6 +487,7 @@ func buildDashboardReport(f usageFilter, data dashboardData) dashboardReport {
 		row.TotalTokens = row.Input + row.CacheRead + row.CacheWrite + row.Output + row.Thinking
 		row.CacheHitRatio = cacheHitRatioPreferred(kd.compRead, kd.compIn, kd.repRead, kd.repIn)
 		row.CostsByCurrency = sortedCurrencyCosts(breakdown.byKind[row.Kind])
+		row.UsageCoverage = breakdown.kindCounts[row.Kind].coverage()
 		report.ByKind = append(report.ByKind, row)
 	}
 
@@ -486,6 +497,7 @@ func buildDashboardReport(f usageFilter, data dashboardData) dashboardReport {
 		row.CacheReportedRatio = ratioPtr(md.repIn, md.stepIn)
 		row.AvgTokensPerRun = avgPtr(row.TotalTokens-md.compactionTokens, row.Runs)
 		if mr := breakdown.byModel[row.Model]; mr != nil {
+			row.UsageCoverage = mr.counts.coverage()
 			row.PricingStatus = mr.status
 			if row.PricingStatus == "" {
 				row.PricingStatus = "unpriced"
@@ -504,7 +516,7 @@ func buildDashboardReport(f usageFilter, data dashboardData) dashboardReport {
 				row.CostsByCurrency = costs
 				// Separate days or model IDs may have contributed both priced and
 				// uncovered tokens to this display name. Retain the known subtotal.
-				if mr.status != "priced" {
+				if mr.status != "priced" || mr.counts.MissingCalls > 0 {
 					row.PricingStatus = "partial"
 				}
 			}
@@ -544,6 +556,7 @@ func buildDashboardReport(f usageFilter, data dashboardData) dashboardReport {
 		row.CacheHitRatio = cacheHitRatioPreferred(ud.compRead, ud.compIn, ud.repRead, ud.repIn)
 		row.AvgTokensPerRun = avgPtr(row.TotalTokens-ud.compactionTokens, row.Runs)
 		row.CostsByCurrency = sortedCurrencyCosts(breakdown.byUser[row.Key])
+		row.UsageCoverage = breakdown.userCounts[row.Key].coverage()
 		report.ByUser = append(report.ByUser, row)
 		if row.AvgTokensPerRun != nil && row.TotalTokens > 0 {
 			report.ScatterUsers = append(report.ScatterUsers, dashboardScatterUser{
@@ -563,9 +576,10 @@ func buildDashboardReport(f usageFilter, data dashboardData) dashboardReport {
 }
 
 type dashboardCosts struct {
-	byKind  map[string]map[string]*currencyCostBucket
-	byUser  map[string]map[string]*currencyCostBucket
-	byModel map[string]*modelCostRollup
+	byKind                 map[string]map[string]*currencyCostBucket
+	byUser                 map[string]map[string]*currencyCostBucket
+	byModel                map[string]*modelCostRollup
+	kindCounts, userCounts map[string]UsageCounts
 }
 
 // Derive all cost breakdowns and token flows from the same per-day model slices.
@@ -577,6 +591,8 @@ func (data dashboardData) applyCosts(report *dashboardReport) dashboardCosts {
 	totalCostAcc := map[string]*currencyCostBucket{}
 	kindCostAcc := map[string]map[string]*currencyCostBucket{}
 	userCostAcc := map[string]map[string]*currencyCostBucket{}
+	kindCounts, userCounts := map[string]UsageCounts{}, map[string]UsageCounts{}
+	dailyCounts := make([]UsageCounts, len(report.Daily))
 
 	// Build Sankey kind->model and model->token flows from exact daily x model slices.
 	sankeyKindModel := map[string]int64{}
@@ -588,6 +604,10 @@ func (data dashboardData) applyCosts(report *dashboardReport) dashboardCosts {
 	var cov dashboardPricingCoverage
 
 	for _, cs := range data.costSlices {
+		// Missing usage contributes to coverage even for a slice with no billable tokens.
+		kindCounts[cs.kind] = kindCounts[cs.kind].Plus(cs.counts)
+		userCounts[cs.userKey] = userCounts[cs.userKey].Plus(cs.counts)
+		dailyCounts[cs.dayIdx] = dailyCounts[cs.dayIdx].Plus(cs.counts)
 		tokTotal := cs.uncachedIn + cs.cacheRead + cs.cacheWrite + cs.nonThinkOut + cs.thinking
 		if tokTotal > 0 {
 			sankeyKindModel[cs.kind+"\x00"+cs.modelName] += tokTotal
@@ -629,6 +649,7 @@ func (data dashboardData) applyCosts(report *dashboardReport) dashboardCosts {
 			// unresolved entry rules out a single tariff for this entire name.
 			mr.matched = nil
 		}
+		mr.counts = mr.counts.Plus(cs.counts)
 		if tokTotal == 0 {
 			continue
 		}
@@ -672,14 +693,16 @@ func (data dashboardData) applyCosts(report *dashboardReport) dashboardCosts {
 	report.PricingCoverage = cov
 	report.CostsByCurrency = sortedCurrencyCosts(totalCostAcc)
 	for i := range report.Daily {
+		report.Daily[i].UsageCoverage = dailyCounts[i].coverage()
 		report.Daily[i].CostsByCurrency = sortedCurrencyCosts(dailyCostAcc[i])
 	}
 
 	report.Sankey = buildDashboardSankey(sankeyKindModel, sankeyModelTok)
-	return dashboardCosts{byKind: kindCostAcc, byUser: userCostAcc, byModel: modelCostAcc}
+	return dashboardCosts{byKind: kindCostAcc, byUser: userCostAcc, byModel: modelCostAcc, kindCounts: kindCounts, userCounts: userCounts}
 }
 
 type modelCostRollup struct {
+	counts  UsageCounts
 	status  string
 	matched *indexedModel
 	costs   map[string]*currencyCostBucket

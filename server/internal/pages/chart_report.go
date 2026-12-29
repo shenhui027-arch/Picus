@@ -131,12 +131,6 @@ type chartLine struct {
 	rollup chartRollup
 }
 
-type chartTimeCoverage struct {
-	Queried  [2]float64 `json:"queried"`
-	Observed [2]float64 `json:"observed"`
-	Partial  bool       `json:"partial"`
-}
-
 type chartCoverageSummary struct {
 	Observed [2]float64 `json:"observed"`
 	Total    int        `json:"total"`
@@ -155,24 +149,57 @@ func (s *chartCoverageSummary) add(observed [2]float64, partial bool) {
 	}
 }
 
-func promSeriesCoverage(window [2]float64, step float64, row map[string]any, points []sample) chartTimeCoverage {
-	first := slices.IndexFunc(points, func(p sample) bool { return p.value != nil })
-	last := len(points) - 1
-	for points[last].value == nil {
-		last--
+// points still contains every available observation, before report sampling.
+// The PromQL tool may itself have sampled its result. In that case use its
+// explicit gaps and original count, never the spacing of the retained points.
+func seriesCoverage(window [2]float64, step float64, row map[string]any, points []sample, rawCount int) telemetry.SeriesCoverage {
+	if saved := record(row["coverage"]); saved != nil {
+		var c telemetry.SeriesCoverage
+		if exportDecode(saved, &c) && c.Gaps != nil && c.Queried == window {
+			return c
+		}
 	}
-	observed := [2]float64{points[first].at, points[last].at}
+	observed := make([]float64, 0, len(points))
+	for _, p := range points {
+		if p.value != nil {
+			observed = append(observed, p.at)
+		}
+	}
+	first, last := observed[0], observed[len(observed)-1]
+	if window == [2]float64{} {
+		// Without an evaluation grid anchored to the query, only the
+		// interval between actual observations can establish missing steps.
+		window = [2]float64{first, last}
+	}
+	c := telemetry.SeriesCoverage{Queried: window, Observed: [2]float64{first, last}}
+	total, nulls := count(row["points"]), count(row["null_points"])
+	if step > 0 && (total <= float64(rawCount) || total-nulls <= float64(len(observed))) {
+		return *telemetry.MeasureSeriesCoverage(window, step, observed)
+	}
 	lastExpected := window[1]
-	partial := count(row["null_points"]) > 0 || slices.ContainsFunc(points, func(p sample) bool { return p.value == nil })
 	if step > 0 {
 		steps := math.Floor((window[1] - window[0]) / step)
 		lastExpected = window[0] + steps*step
-		if total, ok := numberValue(row["points"]); ok && total < steps+1 {
-			partial = true
-		}
+		c.Partial = total < steps+1
 	}
-	return chartTimeCoverage{Queried: window, Observed: observed,
-		Partial: partial || observed[0] > window[0] || observed[1] < lastExpected}
+	c.Partial = c.Partial || nulls > 0 || count(row["omitted_data_gaps"]) > 0 || len(points) != len(observed) || first > window[0] || last < lastExpected
+	for _, raw := range list(row["data_gaps"]) {
+		gap := record(raw)
+		start, ok := timestamp(gap["start"])
+		if !ok {
+			continue
+		}
+		end, ok := timestamp(gap["end"])
+		if !ok {
+			end = start
+		}
+		c.Gaps = append(c.Gaps, [2]float64{start, end})
+		c.Partial = true
+	}
+	if !c.Partial && step > 0 {
+		c.Gaps = [][2]float64{}
+	}
+	return c
 }
 
 func reportText(language, simplified, traditional, english string) string {
@@ -194,8 +221,15 @@ func reportChartMetadata(block Block, resolved *ResolvedBlock, language string) 
 	series, _ := data["series"].([]map[string]any)
 	var summary chartCoverageSummary
 	for _, line := range series {
-		if coverage, ok := line["coverage"].(chartTimeCoverage); ok {
+		if coverage, ok := line["coverage"].(telemetry.SeriesCoverage); ok {
 			summary.add(coverage.Observed, coverage.Partial)
+		}
+	}
+	// show_ui charts are already materialized and decoded from frozen JSON.
+	for _, raw := range list(data["series"]) {
+		coverage := record(record(raw)["coverage"])
+		if observed := list(coverage["observed"]); len(observed) == 2 {
+			summary.add([2]float64{count(observed[0]), count(observed[1])}, trueValue(coverage["partial"]))
 		}
 	}
 	if summary.Total > 0 {

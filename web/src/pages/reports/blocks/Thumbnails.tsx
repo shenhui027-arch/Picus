@@ -26,7 +26,8 @@ import type {
   TopologyBlockData,
   VisualCanvasBlockData,
 } from '../types';
-import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { seriesSampling } from '../../../ui/chart/seriesSampling';
 import { GaugeBar } from './chart/GaugeBar';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import {
@@ -94,8 +95,7 @@ function CoverSpark({ data }: { data: ChartBlockDataExt }) {
       }
       segment = [];
     };
-    const step = s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points);
-    for (const [ts, v] of insertGapNulls(s.points, step)) {
+    for (const [ts, v] of seriesSampling(s, data.time_x).plot) {
       if (v === null || !Number.isFinite(v) || !Number.isFinite(ts)) {
         flush();
       } else {

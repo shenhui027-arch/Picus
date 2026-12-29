@@ -1073,6 +1073,10 @@
     "showTable": "檢視資料表",
     "openInGrafana": "在 Grafana 中開啟",
     "coverage": {
+      "gaps": "部分時段缺測",
+      "unknownStep": "取樣間隔未知，無法確認連續性",
+      "irregular": "非定期取樣",
+      "observedOnly": "實際取樣 {{window}}",
       "summaryFull": "樣本覆蓋 {{window}}，{{total}} 條序列全部覆蓋",
       "summaryPartial": "樣本覆蓋 {{window}}，{{total}} 條序列中 {{partial}} 條部分覆蓋",
       "details": "樣本覆蓋明細",

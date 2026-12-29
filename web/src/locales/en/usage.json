@@ -34,17 +34,29 @@
     "unpriced": "Unpriced",
     "configurePrice": "Configure model prices",
     "cacheSavings": "Cache saved {{value}}",
-    "coverage": "Coverage {{pct}}",
+    "coverage": "Price coverage {{pct}}",
     "cacheHit": "Cache hit rate",
     "cacheReported": "Reported {{pct}}",
     "noCacheReport": "No cache metrics reported",
-    "callsLatency": "Calls & latency",
+    "callsLatency": "Model steps & latency",
     "avgPerRun": "Avg tokens / run",
-    "reliability": "Model call errors",
+    "reliability": "Model step errors",
     "vsPrev": "vs prior {{days}}d",
     "rateLimitLegacy": "Rate limited —",
     "rateLimitCount": "Rate limited {{count}}",
-    "modelRuns": "{{count}} runs with model calls"
+    "modelRuns": "{{count}} runs with model steps"
+  },
+  "reporting": {
+    "summary": "{{pct}} of request attempts reported full usage (complete {{reported}}, missing or partial {{missing}})",
+    "method": "Coverage counts completed request attempts, including retries and context compactions. Older data includes only recorded attempts. Step counts and latency cover model steps only.",
+    "scope": "Tokens and costs include only reported usage.",
+    "budget": "The input estimate of {{tokens}} tokens is for budgeting only.",
+    "rate": "Full reports {{pct}}",
+    "previous": "Prior full reports {{pct}}",
+    "tokens": "Reported tokens",
+    "cost": "Cost of reported usage",
+    "missing": "Requests returned no usage data",
+    "missingCost": "Cost unavailable because requests returned no usage data"
   },
   "tokens": {
     "uncached_input": "Uncached input",
@@ -57,7 +69,7 @@
   },
   "metrics": {
     "cacheHit": "Cache hit rate",
-    "p95": "P95 latency",
+    "p95": "P95 model step latency",
     "errors": "Errors",
     "retries": "Retries",
     "limitHits": "Limit hits",
@@ -99,6 +111,7 @@
   },
   "units": {
     "runs": "runs",
+    "modelSteps": "model steps",
     "calls": "calls"
   },
   "sort": {
@@ -142,7 +155,7 @@
     "title": "7×24 activity heatmap",
     "metricLabel": "Heatmap metric",
     "failed": "Couldn't load heatmap",
-    "stepsOnly": "Calls, errors and cache hits cover model steps only. Context compactions are excluded."
+    "stepsOnly": "Step counts, errors and cache hits cover model steps only. Context compactions are excluded."
   },
   "dow": {
     "mon": "Mon",

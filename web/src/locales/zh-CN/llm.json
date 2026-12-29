@@ -335,8 +335,10 @@
     "failed": "用量统计读取失败",
     "kpi": {
       "tokens": "总 Token",
+      "reportedTokens": "实报 Token",
+      "complete": "请求完整上报率",
       "cacheHit": "缓存命中率",
-      "calls": "模型调用",
+      "calls": "模型步骤数",
       "errorsRetries": "错误 / 重试"
     }
   }

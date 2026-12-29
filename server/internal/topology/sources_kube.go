@@ -1,14 +1,117 @@
 package topology
 
 import (
+	"context"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"picus/internal/kube"
 	"picus/internal/topology/discover"
 )
+
+// A workload sighting folds in its pods and their owners. Only a complete set of those
+// lists can establish absence. Other kinds in the same cluster remain independent.
+var kubeLists = map[string][]string{
+	"nodes": nil, "pods": nil, "services": nil, "replicasets": nil,
+	"deployments": {"pods", "replicasets"}, "statefulsets": {"pods"},
+	"daemonsets": {"pods"}, "jobs": {"pods"}, "cronjobs": {"pods", "jobs"},
+}
+
+func failedKubeCoverage() resourceCoverage {
+	out := make(resourceCoverage, len(kubeLists))
+	for name := range kubeLists {
+		out[name] = resourceRead{State: readFailed}
+	}
+	return out
+}
+
+func kubeCoverage(inv kube.Inventory) resourceCoverage {
+	out := make(resourceCoverage, len(kubeLists))
+	var knownTruncation bool
+	for _, r := range inv.Resources {
+		knownTruncation = knownTruncation || r.Truncated
+	}
+	for name, needs := range kubeLists {
+		r := inv.Resources[name]
+		switch {
+		case inv.Err != nil || r.Failed:
+			out[name] = resourceRead{State: readFailed}
+		case r.Truncated || r.At.IsZero() || inv.Truncated && !knownTruncation:
+			out[name] = resourceRead{State: readPartial}
+		default:
+			// Cached reads retain the actual age of the oldest contributing list.
+			at := r.At
+			for _, key := range needs {
+				part := inv.Resources[key]
+				if part.Failed || part.Truncated || part.At.IsZero() {
+					at = time.Time{}
+					break
+				}
+				if part.At.Before(at) {
+					at = part.At
+				}
+			}
+			if at.IsZero() {
+				out[name] = resourceRead{State: readPartial}
+			} else {
+				out[name] = resourceRead{State: readComplete, LastCompleteAt: &at}
+			}
+		}
+	}
+	return out
+}
+
+// An interrupted collection cannot supersede the previous run's counts or timestamps,
+// but it must withdraw permission to infer absences from that run.
+func (m *Module) failKubeCoverage(ctx context.Context, scopes ...string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := m.store.failKubeCoverage(ctx, scopes); err != nil {
+		m.log.Error("record unavailable kubernetes inventories", "error", err)
+	}
+}
+
+// kubeUnavailable uses the stable cluster id, including for machine nodes that were merged
+// with an Edge host. A placement depends on both ends; a workload's membership in the
+// cluster, in contrast, does not depend on the node list.
+func (l *lives) kubeUnavailable(from, to *nodeRow) string {
+	if from == nil {
+		return unknownSourcePartial
+	}
+	var scope string
+	var resources []string
+	for _, row := range [...]*nodeRow{from, to} {
+		if row == nil {
+			continue
+		}
+		if id := attrInt(row.Attrs, discover.AttrKubeClusterID); id > 0 {
+			scope = strconv.FormatInt(id, 10)
+		}
+		switch row.Kind {
+		case string(discover.KindHost):
+			resources = append(resources, "nodes")
+		case string(discover.KindWorkload):
+			if kind, _ := row.Attrs[discover.AttrSubtype].(string); kind != "" {
+				resources = append(resources, strings.ToLower(kind)+"s")
+			}
+		}
+	}
+	if scope != "" {
+		return l.health.unavailable(string(discover.SourceKube), scope, "", resources...)
+	}
+	if scopes := l.kubeHosts[from.ID]; len(scopes) > 0 {
+		for _, id := range scopes {
+			if why := l.health.unavailable(string(discover.SourceKube), id, "", "nodes"); why != "" {
+				return why
+			}
+		}
+		return ""
+	}
+	return unknownSourceStalled
+}
 
 // podRememberTTL keeps retired Kubernetes pod names mapped to their owning workload longer
 // than traceWindowMax so recreated pods do not leave orphaned host nodes in trace discovery.

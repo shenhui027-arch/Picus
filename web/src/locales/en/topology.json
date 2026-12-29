@@ -560,7 +560,22 @@
     "retryLater": "Retrying next round",
     "sourceMetrics": "Prometheus metrics",
     "overdue": "Overdue",
-    "overdueHint": "Missed a round (runs every {{minutes}} min)"
+    "overdueHint": "Missed a round (runs every {{minutes}} min)",
+    "deferred": "Not scheduled this round, {{age}}",
+    "partial": "Incomplete collection, {{age}}",
+    "coverage": {
+      "partial": "Partial coverage",
+      "unknown": "Coverage unknown",
+      "failed": "Collection failed"
+    },
+    "unverified": "Incomplete lists · {{resources}}",
+    "lastComplete": "Last full collection {{age}}",
+    "backlog": "Pending {{total}}",
+    "unscheduled": "Unscheduled {{total}}",
+    "timedOut": "Timed out {{total}}",
+    "neverCollected": "No successful samples {{total}}",
+    "oldestPending": "Oldest pending since {{age}}",
+    "oldestSample": "Oldest sample {{age}}"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -570,7 +585,9 @@
     "upstream_unreachable": "Can't reach the data source",
     "no_responders": "No device answered SNMP",
     "failed": "Collection failed",
-    "cluster_unreachable": "Can't reach the cluster"
+    "cluster_unreachable": "Can't reach the cluster",
+    "edge_timeout": "Edge collection timed out",
+    "edge_not_scheduled": "Not scheduled this round"
   },
   "kubeReason": {
     "unreachable": "The API address did not answer",

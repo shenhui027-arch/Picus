@@ -42,7 +42,7 @@ func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, erro
 			h.ObservedAt = *n.ObservedAt
 		}
 		h.Fresh = !h.ObservedAt.IsZero() && n.Now.Sub(h.ObservedAt) <= staleAfter
-		h.Truncated, _ = n.Attrs[discover.AttrListenersTruncated].(bool)
+		h.Truncated = !completeListeners(n.Attrs)
 		h.Names = append(names[n.ID], strings.ToLower(n.Name))
 		if ips, ok := n.Attrs[discover.AttrIPs].([]any); ok {
 			for _, v := range ips {

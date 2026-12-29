@@ -337,7 +337,7 @@ func TestSpentInputBudgetPreventsEmptyAnswerRetry(t *testing.T) {
 	}, say("unexpected retry"))
 	var checked [][]Step
 	res := mustRun(t, e, t.Context(), Request{Model: model, Final: reportTool(&checked), Limits: Limits{MaxInputTokens: 1000}})
-	if res.StopReason != StopBudget || res.Usage.InputTokens != 1030 || model.calls() != 1 || len(*waits) != 0 {
+	if res.StopReason != StopBudget || res.ExhaustedInputBudget != 1000 || res.Usage.InputTokens != 1030 || model.calls() != 1 || len(*waits) != 0 {
 		t.Fatalf("result %+v, calls=%d waits=%v", res, model.calls(), *waits)
 	}
 }

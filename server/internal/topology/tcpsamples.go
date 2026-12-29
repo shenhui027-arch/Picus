@@ -192,13 +192,9 @@ func (m *Module) TCPSampleTargets(ctx context.Context, inc incidents.Incident) (
 	if err != nil {
 		return nil, err
 	}
-	list, err := m.devices.Devices(ctx)
+	devs, err := m.deviceStatuses(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read devices for TCP sampling: %w", err)
-	}
-	devs := make(map[int64]devices.Device, len(list))
-	for _, device := range list {
-		devs[device.ID] = device
 	}
 	return view.(*fusionView).tcpSampleTargets(inc.Service, incidents.ScopeOf(inc.Labels), devs,
 		func(ids []int64) (tcpRTTActivity, error) {

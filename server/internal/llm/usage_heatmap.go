@@ -12,6 +12,8 @@ import (
 )
 
 type heatmapCell struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	DOW           int      `json:"dow"` // 0 = Monday .. 6 = Sunday
 	Hour          int      `json:"hour"`
 	Calls         int64    `json:"calls"`
@@ -82,7 +84,8 @@ func (s *Service) usageHeatmap(ctx context.Context, now time.Time, f usageFilter
 		  SELECT * FROM unnest($1::int[], $2::int[], $3::timestamptz[], $4::timestamptz[])
 		),
 		filtered_steps AS (
-		  SELECT st.id, st.started_at, st.status, st.input_tokens, st.output_tokens, st.cache_read_tokens, st.context_parts
+		  SELECT st.id, st.started_at, st.status, st.input_tokens, st.output_tokens, st.cache_read_tokens, st.context_parts,
+		         NULL::boolean AS compaction_reported
 		    FROM agent_steps st
 		    JOIN agent_runs ar ON ar.id = st.run_id
 		   WHERE st.kind = 'model'
@@ -91,7 +94,7 @@ func (s *Service) usageHeatmap(ctx context.Context, now time.Time, f usageFilter
 		     AND `+runWhere+`
 		  UNION ALL
 		  -- A compaction consumes tokens, but is neither a model step nor a cache observation.
-		  SELECT NULL, c.created_at, NULL, c.input_tokens, c.output_tokens, NULL, NULL
+		  SELECT NULL, c.created_at, NULL, c.input_tokens, c.output_tokens, NULL, NULL, `+compactionReportedSQL+`
 		    FROM assistant_compactions c
 		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
 		    LEFT JOIN users u ON u.id = ac.user_id
@@ -100,15 +103,17 @@ func (s *Service) usageHeatmap(ctx context.Context, now time.Time, f usageFilter
 		     AND `+cmpWhere+`
 		)
 		SELECT sl.dow, sl.hour,
-		       count(fs.id)::bigint AS calls,
-		       COALESCE(sum(COALESCE(fs.input_tokens, 0) + COALESCE(fs.output_tokens, 0)), 0)::bigint AS tokens,
-		       count(fs.id) FILTER (WHERE fs.status = 'error')::bigint AS errors,
-		       COALESCE(sum(fs.cache_read_tokens) FILTER (WHERE (fs.context_parts->'cache_read_complete') = 'true'::jsonb AND fs.cache_read_tokens IS NOT NULL AND fs.input_tokens > 0), 0)::bigint,
-		       COALESCE(sum(fs.input_tokens) FILTER (WHERE (fs.context_parts->'cache_read_complete') = 'true'::jsonb AND fs.cache_read_tokens IS NOT NULL AND fs.input_tokens > 0), 0)::bigint,
-		       COALESCE(sum(fs.cache_read_tokens) FILTER (WHERE fs.cache_read_tokens IS NOT NULL AND fs.input_tokens > 0), 0)::bigint,
-		       COALESCE(sum(fs.input_tokens) FILTER (WHERE fs.cache_read_tokens IS NOT NULL AND fs.input_tokens > 0), 0)::bigint
+		       `+stepCoverageSQL+`,
+		       count(*) FILTER (WHERE st.compaction_reported), count(*) FILTER (WHERE NOT st.compaction_reported),
+		       count(st.id)::bigint AS calls,
+		       COALESCE(sum(COALESCE(st.input_tokens, 0) + COALESCE(st.output_tokens, 0)), 0)::bigint AS tokens,
+		       count(st.id) FILTER (WHERE st.status = 'error')::bigint AS errors,
+		       COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint,
+		       COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint,
+		       COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint,
+		       COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint
 		  FROM slots sl
-		  LEFT JOIN filtered_steps fs ON fs.started_at >= sl.s AND fs.started_at < sl.e
+		  LEFT JOIN filtered_steps st ON st.started_at >= sl.s AND st.started_at < sl.e
 		 GROUP BY sl.dow, sl.hour
 		 ORDER BY sl.dow ASC, sl.hour ASC`,
 		args...,
@@ -121,11 +126,15 @@ func (s *Service) usageHeatmap(ctx context.Context, now time.Time, f usageFilter
 	cells := make([]heatmapCell, 0, 168)
 	for rows.Next() {
 		var c heatmapCell
+		var counts, compactions UsageCounts
 		var compRead, compIn, repRead, repIn int64
-		if err := rows.Scan(&c.DOW, &c.Hour, &c.Calls, &c.Tokens, &c.Errors, &compRead, &compIn, &repRead, &repIn); err != nil {
+		if err := rows.Scan(&c.DOW, &c.Hour, &counts.ReportedCalls, &counts.MissingCalls, &counts.EstimatedInputTokens,
+			&compactions.ReportedCalls, &compactions.MissingCalls,
+			&c.Calls, &c.Tokens, &c.Errors, &compRead, &compIn, &repRead, &repIn); err != nil {
 			return heatmapResponse{}, fmt.Errorf("scan usage heatmap: %w", err)
 		}
 		c.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
+		c.UsageCoverage = counts.Plus(compactions).coverage()
 		cells = append(cells, c)
 	}
 	if err := rows.Err(); err != nil {

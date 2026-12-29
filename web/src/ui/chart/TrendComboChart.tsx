@@ -130,6 +130,7 @@ export function TrendComboChart({
   sourceKey,
   dates,
   selectionLabels = dates,
+  pointNotes,
   series,
   ribbons,
   yAxis,
@@ -156,6 +157,8 @@ export function TrendComboChart({
   dates: string[];
   /** Original category identities when the axis uses abbreviated labels. */
   selectionLabels?: string[];
+  /** Per-category context for tooltips and the table, separate from the selection key. */
+  pointNotes?: (string | undefined)[];
   series: TrendSeries[];
   ribbons?: TrendRibbon[];
   yAxis?: [TrendAxisOption] | [TrendAxisOption, TrendAxisOption];
@@ -602,12 +605,20 @@ export function TrendComboChart({
               });
             }
           }
+          const note = pointNotes?.[idx];
+          if (note) rows.push({ label: '', value: note });
           return buildTooltipHtml(theme, heading, rows);
         },
       }),
       ...(legend
         ? {
             legend: {
+              // The plot reserves a single legend row, including on narrow cards.
+              type: 'scroll',
+              pageIconSize: 11,
+              pageIconColor: theme.muted,
+              pageIconInactiveColor: theme.line,
+              pageTextStyle: { color: theme.muted, fontSize: 11 },
               bottom: 0,
               data: legendNames,
               itemWidth: 12,
@@ -636,7 +647,7 @@ export function TrendComboChart({
       yAxis: yAxes,
       series: ecSeries,
     };
-  }, [areaGradient, boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, markLines, ribbons, selectionLabels, series, stackMode, stackedPercentTotals, stableLeftAxis, stableRightAxis, t, theme]);
+  }, [areaGradient, boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, markLines, pointNotes, ribbons, selectionLabels, series, stackMode, stackedPercentTotals, stableLeftAxis, stableRightAxis, t, theme]);
 
   const renderTable = dates.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -655,7 +666,10 @@ export function TrendComboChart({
         <TBody>
           {dates.map((date, rowIdx) => (
             <Tr key={`${date}-${rowIdx}`}>
-              <Td className="whitespace-nowrap font-mono text-muted">{selectionLabels[rowIdx] ?? date}</Td>
+              <Td className="whitespace-nowrap font-mono text-muted">
+                {selectionLabels[rowIdx] ?? date}
+                {pointNotes?.[rowIdx] && <div className="font-sans text-warn">{pointNotes[rowIdx]}</div>}
+              </Td>
               {series.map(s => {
                 const raw = s.data[rowIdx];
                 const stackKey = effectiveStackKey(s, stackMode);

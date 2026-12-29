@@ -40,7 +40,7 @@ func TestDeepSeekDSMLFallback(t *testing.T) {
 				if finish == "" {
 					finish = "stop"
 				}
-				sse(w, append(events, chunk(`{}`, finish, ""), ev("", "[DONE]"))...)
+				sse(w, append(events, chunk(`{}`, finish, `{"prompt_tokens":9,"completion_tokens":7}`), ev("", "[DONE]"))...)
 			}))
 			defer server.Close()
 			client := newOpenAI(server.URL, "deepseek-flash", "", profileOf(KindOpenAI, server.URL, "deepseek-flash"), nil)
@@ -51,6 +51,7 @@ func TestDeepSeekDSMLFallback(t *testing.T) {
 				t.Fatalf("streamed protocol: text=%q reasoning=%q", live.String(), thought.String())
 			}
 			if tc.wantError {
+				checkFailedStreamUsage(t, resp, Usage{InputTokens: 9, OutputTokens: 7})
 				if err == nil || !strings.Contains(err.Error(), "malformed tool calls") || len(resp.ToolCalls) != 0 {
 					t.Fatalf("invalid call was not rejected: %+v, %v", resp, err)
 				}

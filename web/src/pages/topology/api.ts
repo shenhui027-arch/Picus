@@ -235,12 +235,28 @@ export interface RunError {
   params?: Record<string, unknown> | null;
 }
 
+type CollectionState = 'complete' | 'partial' | 'failed';
+
+export interface DiscoveryQuality {
+  status: CollectionState | 'unknown';
+  backlog: number;
+  not_scheduled: number;
+  timed_out: number;
+  never_succeeded: number;
+  oldest_success_at: string | null;
+  oldest_unsuccessful_at: string | null;
+  worst_sample_age_seconds: number | null;
+}
+
 export interface DiscoveryRun {
   scope: string;
   label: string;
   started_at: string | null;
   finished_at: string | null;
   ok: boolean;
+  last_success_at?: string | null;
+  collection_state?: CollectionState;
+  resources?: Record<string, { state: CollectionState; last_complete_at?: string }>;
   /** Set when the run failed; detail is the raw upstream error text, possibly empty. */
   error: RunError | null;
   notes: Coded[] | null;
@@ -255,6 +271,7 @@ export interface Discovery {
     source: string;
     interval_seconds: number;
     runs: DiscoveryRun[] | null;
+    quality?: DiscoveryQuality;
   }[] | null;
 }
 

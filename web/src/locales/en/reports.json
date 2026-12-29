@@ -1088,6 +1088,10 @@
     "showTable": "View data table",
     "openInGrafana": "Open in Grafana",
     "coverage": {
+      "gaps": "Missing samples in this period",
+      "unknownStep": "Sampling interval unknown",
+      "irregular": "Irregular sampling",
+      "observedOnly": "Samples observed {{window}}",
       "summaryFull": "Sample coverage {{window}} · {{total}} series fully covered",
       "summaryPartial": "Sample coverage {{window}} · {{partial}} of {{total}} series partially covered",
       "details": "Sample coverage details",

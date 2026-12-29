@@ -9,6 +9,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/incidents"
+	"picus/internal/llm"
 )
 
 const firstCandidateResult = `{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:30:00+08:00"},"candidates":[{"id":"C1","object":"192.168.10.100"}]}`
@@ -190,6 +191,32 @@ func TestReportCheckWaiverAtClosingBudget(t *testing.T) {
 	second = 40
 	if err := request.Final.Check(raw, steps); err != nil {
 		t.Errorf("submission at 80%% of the budget: %v", err)
+	}
+}
+
+func TestEstimatedBudgetCannotWaiveDraftEvidence(t *testing.T) {
+	b := Setup{Limits: agent.Limits{MaxInputTokens: 100}}
+	raw := args(map[string]any{"refutation": "第一候选和本次无关", "ruled_out": ruleOutFirst("待核对")})
+	draft := agent.Step{Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Arguments: raw}
+	for _, tc := range []struct {
+		name            string
+		reported, limit int
+		want            string
+	}{
+		{"estimated this run", 79, 100, StatusInconclusive},
+		{"estimated earlier run", 79, 79, StatusInconclusive},
+		{"reported closing threshold", 80, 100, StatusAwaitingReview},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := agent.Result{Status: agent.StatusLimit, StopReason: agent.StopBudget, ExhaustedInputBudget: tc.limit,
+				Usage: llm.Usage{InputTokens: tc.reported}, UsageCoverage: llm.UsageCounts{EstimatedInputTokens: int64(tc.limit - tc.reported)}}
+			steps := append(waiverSteps(), agent.Step{Kind: agent.StepModel,
+				Usage: &agent.StepUsage{InputTokens: &tc.reported, UsageCoverage: &res.UsageCoverage}}, draft)
+			out, _, _, _ := b.settleRun(res, steps)
+			if out.status != tc.want || (tc.want == StatusInconclusive && out.rootCause != "") {
+				t.Fatalf("settled outcome = %+v, want %s", out, tc.want)
+			}
+		})
 	}
 }
 

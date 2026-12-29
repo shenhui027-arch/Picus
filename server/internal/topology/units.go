@@ -464,12 +464,7 @@ func mapInstanceAliases(g *graph, members map[int64]int64) map[int64]int64 {
 }
 
 func completeContainerInventory(host *gnode) bool {
-	if host == nil || host.stale {
-		return false
-	}
-	inventory, _ := host.row.Attrs[discover.AttrContainers].(map[string]any)
-	dropped := inventory["dropped"]
-	return inventory["state"] == discover.ContainersCollected && (dropped == 0 || dropped == float64(0))
+	return host != nil && !host.stale && completeContainers(host.row.Attrs)
 }
 
 // A complete, current inventory can retire an old container endpoint from the map. Keep

@@ -549,7 +549,22 @@
     "retryLater": "下一轮重试",
     "sourceMetrics": "Prometheus 指标",
     "overdue": "已过期",
-    "overdueHint": "超过一轮没有运行（每 {{minutes}} 分钟一轮）"
+    "overdueHint": "超过一轮没有运行（每 {{minutes}} 分钟一轮）",
+    "deferred": "本轮未调度，{{age}}",
+    "partial": "采集不完整，{{age}}",
+    "coverage": {
+      "partial": "部分采集",
+      "unknown": "覆盖未知",
+      "failed": "采集失败"
+    },
+    "unverified": "未完整读取 {{resources}}",
+    "lastComplete": "上次完整采集 {{age}}",
+    "backlog": "待采集 {{total}}",
+    "unscheduled": "未调度 {{total}}",
+    "timedOut": "超时 {{total}}",
+    "neverCollected": "从未成功 {{total}}",
+    "oldestPending": "最早待补采 {{age}}",
+    "oldestSample": "最旧样本 {{age}}"
   },
   "runError": {
     "edge_outdated": "Edge 版本过旧，不支持拓扑采集",
@@ -559,7 +574,9 @@
     "upstream_unreachable": "连接数据源异常",
     "no_responders": "没有任何设备应答 SNMP",
     "failed": "采集失败",
-    "cluster_unreachable": "连接集群异常"
+    "cluster_unreachable": "连接集群异常",
+    "edge_timeout": "Edge 采集超时",
+    "edge_not_scheduled": "本轮未调度"
   },
   "kubeReason": {
     "unreachable": "API 地址没有应答",

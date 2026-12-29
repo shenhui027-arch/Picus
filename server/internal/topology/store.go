@@ -715,6 +715,8 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
 // Manual objects and acknowledged offline objects are exempt.
 // Nodes with manual relations and all their ancestors along the owner chain are also exempt.
+// For configured clusters, wait for the presence pass to confirm absence. Pruning runs before
+// that pass, including the first round that can see a list again after a long interruption.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH device_hosts AS MATERIALIZED (
@@ -741,6 +743,12 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
 			 AND (e.relation <> ALL($2::text[]) OR e.last_traffic_at IS NULL)
+			 AND (e.source <> 'kube' OR NOT EXISTS (
+			     SELECT 1 FROM topology_nodes n JOIN topology_runs r ON r.source = 'kube' AND r.scope = n.attrs->>'kube_cluster_id'
+			     WHERE n.id IN (e.from_id, e.to_id))
+			     OR EXISTS (SELECT 1 FROM topology_presence p
+			         WHERE p.object = 'edge:' || e.from_id || ':' || e.to_id || ':' || e.relation
+			           AND p.state = 'disconnected' AND p.last_seen_at >= e.last_seen_at))
 			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
 			     AND ((a.from_id = e.from_id AND a.to_id = e.to_id)
 			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds(), trafficRelations)
@@ -774,6 +782,11 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			 WHERE NOT n.manual
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
 			   AND NOT EXISTS (SELECT 1 FROM related r WHERE r.id = n.id)
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s JOIN topology_runs r ON r.source = 'kube'
+			       AND r.scope = COALESCE(n.attrs->>'kube_cluster_id', substring(n.key FROM '^kube:([0-9]+)/node/'))
+			       WHERE s.node_id = n.id AND s.source = 'kube'
+			         AND NOT EXISTS (SELECT 1 FROM topology_presence p
+			             WHERE p.object = 'node:' || n.id AND p.state = 'disconnected' AND p.last_seen_at >= s.last_seen_at))
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')
@@ -801,18 +814,65 @@ func (s *store) forgetRuns(ctx context.Context, source string, keep []string) er
 	return err
 }
 
+const (
+	readComplete = "complete"
+	readPartial  = "partial"
+	readFailed   = "failed"
+)
+
+type resourceRead struct {
+	State          string     `json:"state"`
+	LastCompleteAt *time.Time `json:"last_complete_at,omitempty"`
+}
+
+type resourceCoverage map[string]resourceRead
+
+func (c resourceCoverage) state() string {
+	complete, failed := 0, 0
+	for _, r := range c {
+		switch r.State {
+		case readComplete:
+			complete++
+		case readFailed:
+			failed++
+		}
+	}
+	if len(c) > 0 && complete == len(c) {
+		return readComplete
+	}
+	if len(c) > 0 && failed == len(c) {
+		return readFailed
+	}
+	return readPartial
+}
+
+const failedResourcesSQL = `(SELECT jsonb_object_agg(key, value || '{"state":"failed"}'::jsonb)
+	FROM jsonb_each(topology_runs.resources))`
+
+// An empty scope list means that even the configured cluster list was unavailable.
+func (s *store) failKubeCoverage(ctx context.Context, scopes []string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE topology_runs SET resources = COALESCE(`+failedResourcesSQL+`, $1::jsonb),
+		unsuccessful_since = COALESCE(unsuccessful_since, now())
+		WHERE source = 'kube' AND ($2 OR scope = ANY($3::text[]))`, failedKubeCoverage(), len(scopes) == 0, scopes)
+	return err
+}
+
 // run is the last run of one source in one scope.
 type run struct {
-	Source     string          `json:"-"`
-	Scope      string          `json:"scope"`
-	Label      string          `json:"label"` // a device or profile name: data, not interface text
-	StartedAt  time.Time       `json:"started_at"`
-	FinishedAt *time.Time      `json:"finished_at"`
-	OK         bool            `json:"ok"`
-	Error      *failure        `json:"error"`
-	Notes      []discover.Note `json:"notes"`
-	Nodes      int             `json:"nodes"`
-	Edges      int             `json:"edges"`
+	Source            string           `json:"-"`
+	Scope             string           `json:"scope"`
+	Label             string           `json:"label"` // a device or profile name: data, not interface text
+	StartedAt         time.Time        `json:"started_at"`
+	FinishedAt        *time.Time       `json:"finished_at"`
+	LastSuccessAt     *time.Time       `json:"last_success_at"`
+	UnsuccessfulSince *time.Time       `json:"unsuccessful_since,omitempty"`
+	CollectionState   string           `json:"collection_state,omitempty"`
+	Resources         resourceCoverage `json:"resources,omitempty"`
+	OK                bool             `json:"ok"`
+	Error             *failure         `json:"error"`
+	Notes             []discover.Note  `json:"notes"`
+	Nodes             int              `json:"nodes"`
+	Edges             int              `json:"edges"`
 }
 
 func (s *store) startRun(ctx context.Context, source, scope, label string) error {
@@ -823,7 +883,7 @@ func (s *store) startRun(ctx context.Context, source, scope, label string) error
 }
 
 // finishRun stores a run's outcome; fail is nil for a run that succeeded.
-func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int) error {
+func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int, resources resourceCoverage, snapshotAt *time.Time) error {
 	var code, detail string
 	params := map[string]any{}
 	if fail != nil {
@@ -835,17 +895,39 @@ func (s *store) finishRun(ctx context.Context, source, scope string, fail *failu
 	if notes == nil {
 		notes = []discover.Note{}
 	}
+	complete := fail == nil
+	if source == string(discover.SourceKube) {
+		if fail != nil {
+			resources = failedKubeCoverage()
+		}
+		complete = resources.state() == readComplete
+		// Reapplying cached lists is not a new sample of the cluster.
+		for _, read := range resources {
+			if at := read.LastCompleteAt; at != nil && (snapshotAt == nil || at.Before(*snapshotAt)) {
+				snapshotAt = at
+			}
+		}
+	}
+	if resources == nil {
+		resources = resourceCoverage{}
+	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE topology_runs SET finished_at = now(), ok = $3, error_code = $4, error_detail = $5, error_params = $6, notes = $7,
-		        nodes = $8, edges = $9
+		        nodes = $8, edges = $9,
+		        last_success_at = CASE WHEN $10 THEN COALESCE($12::timestamptz, now()) ELSE last_success_at END,
+		        unsuccessful_since = CASE WHEN $10 THEN NULL ELSE COALESCE(unsuccessful_since, started_at) END,
+		        resources = CASE WHEN $11::jsonb = '{}'::jsonb THEN resources ELSE
+		            (SELECT jsonb_object_agg(key, jsonb_build_object('last_complete_at', topology_runs.resources->key->'last_complete_at') || value)
+		             FROM jsonb_each($11::jsonb)) END
 		  WHERE source = $1 AND scope = $2`,
-		source, scope, fail == nil, code, detail, params, notes, nodes, edges)
+		source, scope, fail == nil, code, detail, params, notes, nodes, edges, complete, resources, snapshotAt)
 	return err
 }
 
 func (s *store) runs(ctx context.Context) ([]run, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, error_params, notes, nodes, edges
+		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, error_params, notes, nodes, edges,
+		        last_success_at, unsuccessful_since, resources
 		   FROM topology_runs ORDER BY source, label, scope`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
@@ -854,7 +936,11 @@ func (s *store) runs(ctx context.Context) ([]run, error) {
 		var r run
 		var code, detail string
 		var params map[string]any
-		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &params, &r.Notes, &r.Nodes, &r.Edges)
+		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &params, &r.Notes, &r.Nodes, &r.Edges,
+			&r.LastSuccessAt, &r.UnsuccessfulSince, &r.Resources)
+		if r.Source == string(discover.SourceKube) {
+			r.CollectionState = r.Resources.state()
+		}
 		if code != "" {
 			r.Error = &failure{Code: code, Detail: detail}
 			if len(params) > 0 {
@@ -870,11 +956,13 @@ func (s *store) runs(ctx context.Context) ([]run, error) {
 func (s *store) deferRun(ctx context.Context, source, scope, label, reason string) error {
 	note := []discover.Note{{Code: "retry_later", Params: map[string]any{"reason": reason}}}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO topology_runs (source, scope, label, notes) VALUES ($1, $2, $3, $4)
+		`INSERT INTO topology_runs (source, scope, label, notes, resources, unsuccessful_since) VALUES ($1, $2, $3, $4, $5, now())
 		 ON CONFLICT (source, scope) DO UPDATE SET label = EXCLUDED.label,
+		     resources = COALESCE(`+failedResourcesSQL+`, EXCLUDED.resources),
+		     unsuccessful_since = COALESCE(topology_runs.unsuccessful_since, now()),
 		     notes = COALESCE((SELECT jsonb_agg(n) FROM jsonb_array_elements(topology_runs.notes) AS n
 		                        WHERE n->>'code' <> 'retry_later'), '[]'::jsonb) || EXCLUDED.notes`,
-		source, scope, label, note)
+		source, scope, label, note, failedKubeCoverage())
 	return err
 }
 

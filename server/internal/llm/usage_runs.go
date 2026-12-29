@@ -19,6 +19,8 @@ const (
 )
 
 type usageRunItem struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	ID               int64     `json:"id"`
 	Kind             string    `json:"kind"`
 	Status           string    `json:"status"`
@@ -137,6 +139,7 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			SELECT ar.* FROM run_ids JOIN agent_runs ar ON ar.id = run_ids.id WHERE ` + runWhere + `
 		), compactions AS (
 			SELECT c.id, c.conversation_id, c.model_id, c.model_name, c.created_at, c.input_tokens, c.output_tokens,
+			       ` + compactionReportedSQL + ` AS usage_complete,
 			       COALESCE(NULLIF(u.username, ''), 'user:' || ac.user_id::text) AS username
 			  FROM assistant_compactions c
 			  JOIN assistant_conversations ac ON ac.id = c.conversation_id
@@ -164,6 +167,7 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			       ar.model_id, ar.started_at,
 			       CASE WHEN ar.ended_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (ar.ended_at - ar.started_at)) * 1000)::bigint) ELSE 0::bigint END AS duration_ms,
 			       ar.steps, ar.tool_calls,
+			       sa.reported_calls, sa.missing_calls, sa.estimated_input_tokens,
 			       sa.uncached_in, sa.cache_read, sa.cache_write, sa.non_think_out, sa.thinking,
 			       (sa.uncached_in + sa.cache_read + sa.cache_write + sa.non_think_out + sa.thinking) AS total_tokens,
 			       CASE
@@ -173,7 +177,8 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			       sa.errors, sa.retries, sa.rate_limited, NULL::bigint AS compaction_conversation_id
 			  FROM selected_runs ar
 			  CROSS JOIN LATERAL (
-			    SELECT count(*) FILTER (WHERE st.status = 'error') AS errors,
+			    SELECT `+stepCoverageSQL+`,
+			           count(*) FILTER (WHERE st.status = 'error') AS errors,
 		             COALESCE(sum(st.retries), 0)::bigint AS retries,
 		             count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
 		             COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
@@ -192,7 +197,8 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			UNION ALL
 			SELECT c.id, 'compaction', 'completed', '', c.username, 'human',
 			       COALESCE(NULLIF(c.model_name, ''), 'unknown'), c.model_id, c.created_at,
-			       0, 0, 0, c.input_tokens, 0, 0, c.output_tokens, 0, c.input_tokens + c.output_tokens,
+			       0, 0, 0, c.usage_complete::int, (NOT c.usage_complete)::int, 0,
+			       c.input_tokens, 0, 0, c.output_tokens, 0, c.input_tokens + c.output_tokens,
 			       NULL, 0, 0, 0, c.conversation_id
 			  FROM compactions c
 		), rates AS (
@@ -212,7 +218,7 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			SELECT rated.*,
 			       CASE WHEN match_status IS DISTINCT FROM 'priced' THEN COALESCE(match_status, 'unmatched')
 			            WHEN priced_tokens = 0 THEN 'unpriced'
-			            WHEN priced_tokens < total_tokens THEN 'partial'
+			            WHEN priced_tokens < total_tokens OR missing_calls > 0 THEN 'partial'
 			            ELSE 'priced' END AS pricing_status,
 			       CASE WHEN priced_tokens > 0 THEN price_currency END AS currency,
 			       CASE WHEN priced_tokens > 0 THEN
@@ -230,6 +236,7 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 		)
 		SELECT b.id, b.kind, b.status, b.stop_reason, b.username, b.actor_type,
 		       b.model_name, b.model_id, b.started_at, b.duration_ms, b.steps, b.tool_calls,
+		       b.reported_calls, b.missing_calls, b.estimated_input_tokens,
 		       b.uncached_in, b.cache_read, b.cache_write, b.non_think_out, b.thinking, b.total_tokens,
 		       b.cache_hit_sort, b.errors, b.retries, b.rate_limited,
 		       b.pricing_status, b.currency, b.cost::float8, b.full_count,
@@ -264,11 +271,13 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 	items := make([]usageRunItem, 0, limit)
 	for rows.Next() {
 		var it usageRunItem
+		var counts UsageCounts
 		var convID, incID, reportID, wfID, wfRunID *int64
 		var convTitle, incTitle, wfName *string
 		if err := rows.Scan(
 			&it.ID, &it.Kind, &it.Status, &it.StopReason, &it.Username, &it.ActorType,
 			&it.ModelName, &it.ModelID, &it.StartedAt, &it.DurationMS, &it.Steps, &it.ToolCalls,
+			&counts.ReportedCalls, &counts.MissingCalls, &counts.EstimatedInputTokens,
 			&it.InputTokens, &it.CacheReadTokens, &it.CacheWriteTokens, &it.OutputTokens, &it.ThinkingTokens, &it.TotalTokens,
 			&it.CacheHitRatio, &it.Errors, &it.Retries, &it.RateLimited,
 			&it.PricingStatus, &it.Currency, &it.Cost, &total,
@@ -276,6 +285,7 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 		); err != nil {
 			return usageRunsResponse{}, fmt.Errorf("scan usage run: %w", err)
 		}
+		it.UsageCoverage = counts.coverage()
 		if it.Username == "" && it.ActorType != "human" {
 			it.Username = it.ActorType
 		}

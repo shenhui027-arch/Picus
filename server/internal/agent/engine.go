@@ -178,19 +178,21 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	ended := e.now()
 	res := Result{
-		RunID:             id,
-		Status:            out.status,
-		StopReason:        out.stop,
-		Text:              out.text,
-		Final:             out.final,
-		Error:             out.err,
-		ErrorReason:       out.errReason,
-		Steps:             r.turnCount(),
-		ToolCalls:         r.toolCalls,
-		Duration:          ended.Sub(started),
-		Usage:             r.usage.Usage,
-		Reasoning:         r.reasoning,
-		cacheReadComplete: r.usage.cacheReadComplete(),
+		RunID:                id,
+		Status:               out.status,
+		StopReason:           out.stop,
+		Text:                 out.text,
+		Final:                out.final,
+		Error:                out.err,
+		ErrorReason:          out.errReason,
+		Steps:                r.turnCount(),
+		ToolCalls:            r.toolCalls,
+		Duration:             ended.Sub(started),
+		Usage:                r.usage.Usage,
+		UsageCoverage:        r.usage.coverage,
+		ExhaustedInputBudget: out.inputBudget,
+		Reasoning:            r.reasoning,
+		cacheReadComplete:    r.usage.cacheReadComplete(),
 	}
 	if r.contextTokens > 0 {
 		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
@@ -347,13 +349,14 @@ func repeatMilestone(n int) bool { return n == 3 || n == 5 || n == 8 }
 
 // outcome is how a loop ended.
 type outcome struct {
-	status    string
-	stop      string
-	text      string
-	final     json.RawMessage
-	err       string
-	errReason llm.Reason
-	closed    bool // a specialist was cut off by the closing turn
+	status      string
+	stop        string
+	inputBudget int
+	text        string
+	final       json.RawMessage
+	err         string
+	errReason   llm.Reason
+	closed      bool // a specialist was cut off by the closing turn
 }
 
 func (r *run) specs(l *loop) []llm.ToolSpec {
@@ -717,6 +720,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	step.DurationMS = time.Since(started).Milliseconds()
 	step.Usage, step.Reasoning = modelUsage(resp, calls.spent.Usage, err), StorableReasoning(resp.Reasoning)
 	step.Usage.cacheReadComplete = calls.spent.cacheReadComplete()
+	step.Usage.UsageCoverage = &calls.spent.coverage
 	step.Usage.ContextParts = &parts
 	step.Retries = calls.retries
 	if err != nil {

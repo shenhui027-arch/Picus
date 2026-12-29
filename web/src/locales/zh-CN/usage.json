@@ -34,17 +34,29 @@
     "unpriced": "未计价",
     "configurePrice": "配置模型单价",
     "cacheSavings": "缓存节省 {{value}}",
-    "coverage": "覆盖 {{pct}}",
+    "coverage": "计价覆盖 {{pct}}",
     "cacheHit": "缓存命中率",
     "cacheReported": "上报覆盖 {{pct}}",
     "noCacheReport": "暂无缓存上报",
-    "callsLatency": "模型调用与延迟",
+    "callsLatency": "模型步骤数与延迟",
     "avgPerRun": "每次运行平均 Token",
-    "reliability": "模型调用错误",
+    "reliability": "模型步骤错误",
     "vsPrev": "较前 {{days}} 天",
     "rateLimitLegacy": "限流 —",
     "rateLimitCount": "限流 {{count}}",
-    "modelRuns": "含模型调用的运行 {{count}} 次"
+    "modelRuns": "含模型步骤的运行 {{count}} 次"
+  },
+  "reporting": {
+    "summary": "用量完整上报率 {{pct}}（按请求尝试计，完整 {{reported}} 次，缺报 {{missing}} 次）",
+    "method": "上报率按已结束的请求尝试计算，含重试和上下文压缩。历史数据只计留存记录。步骤数和延迟只统计模型步骤。",
+    "scope": "Token 和费用仅统计实报部分。",
+    "budget": "另估算输入 {{tokens}} Token，仅用于预算。",
+    "rate": "完整上报 {{pct}}",
+    "previous": "上期完整上报 {{pct}}",
+    "tokens": "实报 Token",
+    "cost": "实报部分估算费用",
+    "missing": "请求未上报用量",
+    "missingCost": "请求未上报用量，无法估算费用"
   },
   "tokens": {
     "uncached_input": "未缓存输入",
@@ -57,7 +69,7 @@
   },
   "metrics": {
     "cacheHit": "缓存命中率",
-    "p95": "P95 延迟",
+    "p95": "模型步骤 P95 延迟",
     "errors": "错误",
     "retries": "重试",
     "limitHits": "触达上限",
@@ -99,6 +111,7 @@
   },
   "units": {
     "runs": "运行",
+    "modelSteps": "模型步骤",
     "calls": "调用"
   },
   "sort": {
@@ -142,7 +155,7 @@
     "title": "7×24 活跃热力图",
     "metricLabel": "热力图指标",
     "failed": "热力图读取失败",
-    "stepsOnly": "调用、错误和缓存命中率仅统计模型步骤，不含上下文压缩。"
+    "stepsOnly": "步骤数、错误和缓存命中率仅统计模型步骤，不含上下文压缩。"
   },
   "dow": {
     "mon": "周一",

@@ -423,9 +423,12 @@ func TestReportCitesFindingsFromSpecialistCutByClosing(t *testing.T) {
 	const delegateID = "delegate-db"
 	const rootCause = "api CPU 使用率达到 98%"
 	delegate := llmtest.Tools(llmtest.Call(delegateID, "delegate_task", map[string]string{"specialist": "database", "task": "检查过去五分钟的数据库负载"}))
+	delegate.Response.Usage.InputTokens = 10
 	query := call("query_promql", nil)
 	query.Response.Usage.InputTokens = 900
-	model := llmtest.NewScripted(delegate, query, submit(conclusionRootCause, rootCause, "E1"))
+	final := submit(conclusionRootCause, rootCause, "E1")
+	final.Response.Usage.InputTokens = 10
+	model := llmtest.NewScripted(delegate, query, final)
 	setup(t, model)
 	previous := testModule.limits.MaxInputTokens
 	testModule.SetTokenBudget(1000)

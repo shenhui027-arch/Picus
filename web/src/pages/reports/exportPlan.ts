@@ -13,6 +13,7 @@ import type {
 import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure } from './blocks/frozenFigureData';
 import { resolveExportTimezone } from './format';
 import { editableChart } from './deckChartData';
+import { chartSampling } from '../../ui/chart/seriesSampling';
 
 export { editableChart, type OfficeChart } from './deckChartData';
 
@@ -104,8 +105,8 @@ export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
     return { ...block, data: {
       window, annotations, kind, unit, scale, orientation, palette, axis_units, time_x, stack, threshold,
       thresholds, highlight, coverage, categories, slices, field, points, links, nodes,
-      series: series?.map(({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage }) =>
-        ({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage })),
+      series: series?.map(({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage, step_ms, sampling }) =>
+        ({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage, step_ms, sampling })),
     } };
   }
   return block;
@@ -126,10 +127,11 @@ export function blockQuality(b: ResolvedBlock) {
     (received !== undefined && data?.total !== undefined && data.total > received);
   const chart = b.type === 'chart' || b.type === 'sparkline' ? b.data as ChartBlockData | undefined : undefined;
   const figure = b.type === 'table' && b.data && b.state !== 'missing' ? readFrozenFigure(b.data as TableBlockData) : undefined;
-  const partial = !!(b.state === 'partial' || chart?.coverage?.partial || chart?.series?.some(s =>
+  const samplingNotice = chart && chartSampling(chart).notice;
+  const partial = !!(b.state === 'partial' || samplingNotice === 'gaps' || chart?.coverage?.partial || chart?.series?.some(s =>
     s.coverage?.partial || !s.points?.length || s.points.some(([at, n]) => !Number.isFinite(at) || !Number.isFinite(n))) ||
     (figure?.component === 'OpsView' && figure.operation.partial));
-  return { key: b.key, refs: b.refs ?? [], state: b.state, truncated, partial };
+  return { key: b.key, refs: b.refs ?? [], state: b.state, truncated, partial, samplingNotice };
 }
 
 // A verification manifest carries references and observation times, not tool

@@ -241,8 +241,10 @@ type instantItem struct {
 }
 
 type rangeItem struct {
-	Labels map[string]string `json:"labels"`
-	Points []point           `json:"points"`
+	Labels   map[string]string `json:"labels"`
+	Points   []point           `json:"points"`
+	StepMS   int64             `json:"step_ms"`
+	Coverage *SeriesCoverage   `json:"coverage,omitempty"`
 }
 
 func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -342,11 +344,18 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		return
 	}
 	items := make([]rangeItem, 0, len(matrix))
+	window := [2]float64{float64(tr.start.UnixMilli()), float64(tr.end.UnixMilli())}
+	var observed []float64
 	for _, series := range matrix {
-		item := rangeItem{Labels: labelMap(series.Metric), Points: make([]point, 0, len(series.Values))}
+		item := rangeItem{Labels: labelMap(series.Metric), Points: make([]point, 0, len(series.Values)), StepMS: int64(step) * 1000}
+		observed = observed[:0]
 		for _, sample := range series.Values {
 			item.Points = append(item.Points, point{int64(sample.Timestamp), float64(sample.Value)})
+			if nullable(float64(sample.Value)) != nil {
+				observed = append(observed, float64(sample.Timestamp))
+			}
 		}
+		item.Coverage = MeasureSeriesCoverage(window, float64(item.StepMS), observed)
 		items = append(items, item)
 	}
 	body := list(items)

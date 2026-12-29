@@ -106,17 +106,19 @@ func (r *run) chatWithRetries(l *loop, specs []llm.ToolSpec, parts *ContextParts
 		r.remaining--
 		l.turn = int(r.attempts.Add(1))
 		partial.Reset()
-		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
+		estimate := max(1, l.estimate(parts.total()))
+		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: estimate,
 			OnToolInput: r.displayInput(l),
 			OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
 			func(delta string) {
 				partial.WriteString(delta)
 				r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
 			})
-		addUsage(&calls.spent, resp.Usage)
-		addUsage(&r.usage, resp.Usage)
+		attempt := attemptUsage(resp.Usage, estimate)
+		calls.spent.merge(attempt)
+		r.usage.merge(attempt)
 		if r.batch != nil {
-			r.batch.input.Add(int64(resp.Usage.InputTokens))
+			r.batch.input.Add(attempt.budgetInput())
 		}
 		if r.ctx.Err() != nil {
 			// A caller can cancel just before a client returns a successful response.

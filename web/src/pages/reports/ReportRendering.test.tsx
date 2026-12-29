@@ -103,6 +103,45 @@ it('breaks the cover stroke and area at explicit nulls and missing intervals, an
   expect(html).toMatch(/<circle cx="280" cy="3" r="2.5"/);
 });
 
+it('shows the coverage warning on frozen charts, tables and static previews without filling a missing hour', () => {
+  const start = Date.parse(timestamp);
+  const end = start + 3_600_000;
+  const data: ChartBlockData = { kind: 'area', time_x: true, window: [start, end], series: [{
+    label: 'Checkout', step_ms: 15_000, points: [[start, 1], [end, 1]],
+    coverage: { queried: [start, end], observed: [start, end], partial: true, gaps: [[start + 15_000, end - 15_000]] },
+  }] };
+  const preview = render(<PreviewChartSvg data={data} staticMode />);
+  const table = render(<ChartBlock data={data} frozen viewMode="table" hideToolbar />);
+  for (const html of [preview, table, render(<ChartBlock data={data} frozen hideToolbar />)]) {
+    expect(html).toContain(i18n.t('reports:chart.coverage.gaps'));
+  }
+  expect(preview.match(/<circle\b/g)).toHaveLength(2);
+  expect(preview).not.toContain('<path');
+  expect(table.match(/<tbody\b[^>]*>(.*?)<\/tbody>/s)?.[1].match(/<tr\b/g)).toHaveLength(2);
+});
+
+it('keeps KPI mini-trends split at missing and null samples but connects confirmed downsampled data', () => {
+  const start = Date.parse(timestamp);
+  const end = start + 3_600_000;
+  const points: [number, number][] = [[start, 1], [end, 3]];
+  const data: ChartBlockData = { kind: 'line', time_x: true, series: [
+    { label: 'Gap', step_ms: 15_000, points },
+    { label: 'Null', sampling: 'irregular', points: [points[0], [start + 15_000, null], points[1]] },
+    { label: 'Thinned', step_ms: 15_000, points, coverage: { queried: [start, end], observed: [start, end], partial: false, gaps: [] } },
+  ] };
+  const blocks: ResolvedBlock[] = data.series!.map(({ label }) => ({
+    type: 'stats', key: label, title: label, width: 'half', state: 'ok',
+    data: { items: ['series.last', 'series.max'].map(pick => ({ ref: label, pick, value: 3, state: 'ok' })) },
+  }));
+  blocks.push({ type: 'chart', key: 'trend', width: 'full', state: 'ok', data });
+  const html = render(<PageView snapshot={{ header: { title: 'KPI' }, blocks, sources: [] }} staticMode />);
+  const cards = html.match(/<article\b[^>]*>.*?<\/article>/gs) ?? [];
+  const warning = i18n.t('reports:chart.coverage.gaps');
+  expect(cards.map(card => card.includes(warning))).toEqual([true, true, false]);
+  expect(cards.map(card => card.match(/<path d="([^"]+)" fill="none" stroke=/)?.[1].match(/[ML]/g)))
+    .toEqual([['M', 'M'], ['M', 'M'], ['M', 'L']]);
+});
+
 it('keeps saved assistant figures inspectable in reading mode without live drilldown or export controls', () => {
   const ref = 'display:ui-41-1';
   const data: ChartBlockData = {
@@ -1060,7 +1099,7 @@ it('keeps annotated charts full width without stranding a neighbour across a deg
     data: {
       kind: 'line',
       annotations: marked ? [{ at: at + 1000, kind: 'recovered' }] : [],
-      series: [{ label: key, points: values.map((v, i) => [at + i * 1000, v]) }],
+      series: [{ label: key, step_ms: 1000, points: values.map((v, i) => [at + i * 1000, v]) }],
     },
   });
   const blocks = [

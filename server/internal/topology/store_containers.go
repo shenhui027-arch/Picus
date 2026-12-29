@@ -13,22 +13,6 @@ import (
 	"picus/internal/topology/discover"
 )
 
-// syncContainers makes the containers of host match a complete Edge list: those not in keep
-// (runtime ids) go. An empty keep removes them all. A truncated list (dropped > 0) deletes nothing.
-func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string, dropped int) error {
-	if dropped > 0 {
-		return nil
-	}
-	if keep == nil {
-		keep = []string{}
-	}
-	return s.inTx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`DELETE FROM topology_nodes WHERE owner_id = $1 AND kind = 'container' AND NOT manual AND NOT (key = ANY($2))`, hostID, keep)
-		return err
-	})
-}
-
 // containers returns the runtime ids, and the pod names and own host names, of the containers the Edges listed.
 func (s *store) containers(ctx context.Context) (ids, names []string, err error) {
 	rows, err := s.pool.Query(ctx,

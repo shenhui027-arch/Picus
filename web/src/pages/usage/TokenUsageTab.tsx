@@ -5,17 +5,18 @@ import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, buttonClass, Button, ChartSkeleton, EmptyState, HorizontalBarChart, HScrollStrip,
+  Badge, buttonClass, Button, ChartSkeleton, EmptyState, HorizontalBarChart, HScrollStrip, InfoTip,
   KpiSparkCard, MatrixHeatmapChart, Pagination, Panel, QuadrantScatterChart, SankeyFlowChart,
   Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, TrendComboChart,
   type BubblePoint, type HorizontalBarItem, type HorizontalBarSeries, type MatrixHeatmapCell,
   type SankeyLink, type SankeyNode, type TrendAxisOption, type TrendSeries,
 } from '../../ui';
 import {
-  computeDeltaRatio, formatCompactTokens, formatCurrencyCost, formatCurrencyList,
-  formatMs, formatPct, formatSavingsList, medianOf, shortDateLabel,
+  computeDeltaRatio, formatCompactTokens, formatCoverage, formatCurrencyCost, formatCurrencyList,
+  formatMs, formatPct, formatSavingsList, medianOf, reportedTokens, shortDateLabel,
   useUsageDashboard, useUsageHeatmap, useUsageRuns,
-  type DashboardByModel, type UsageKind, type UsageMetric, type UsageQueryParams, type UsageRunItem, type UsageSort,
+  type DashboardByModel, type DashboardByUser, type UsageCoverage, type UsageKind, type UsageMetric,
+  type UsageQueryParams, type UsageRunItem, type UsageSort,
 } from './api';
 
 type OverlayMetric = 'cacheHit' | 'p95' | 'errors';
@@ -25,14 +26,10 @@ type LeaderSort = 'tokens' | 'runs' | 'cacheHit';
 
 const RUNS_PAGE_SIZE = 20;
 
-function formatCoverage(ratio: number) {
-  const rounded = Math.round(ratio * 100);
-  if (rounded === 100 && ratio < 1) return '<100%';
-  if (rounded === 0 && ratio > 0) return '>0%';
-  return formatPct(ratio, 0);
-}
+type UsageRow = DashboardByModel | DashboardByUser | UsageRunItem;
 
-function pricedAmount(row: DashboardByModel | UsageRunItem) {
+function pricedAmount(row: UsageRow) {
+  if ('key' in row) return formatCurrencyList(row.costs_by_currency);
   if ('model' in row) {
     return formatCurrencyList(row.costs_by_currency)
       ?? (row.cost?.total_cost != null ? formatCurrencyCost(row.cost.total_cost, row.cost.currency) : null);
@@ -91,16 +88,34 @@ export function TokenUsageTab({
   const data = dashboard.data;
   const totals = data?.totals;
   const prevTotals = data?.prev_totals;
+  const coverage = totals?.usage_coverage;
+  const prevCoverage = prevTotals?.usage_coverage;
+  const totalTokens = totals ? reportedTokens(totals.total_tokens, coverage) : null;
+  const noReportedUsage = !!coverage?.missing_calls && totalTokens === null;
 
   const actorLabel = (actorType: string, username: string) => {
     if (actorType !== 'human') return t(`actors.${actorType}`, { defaultValue: username });
     return username;
   };
 
-  const costCell = (row: DashboardByModel | UsageRunItem) => {
+  const coverageNote = (c?: UsageCoverage) => c?.missing_calls
+    ? t('reporting.rate', { pct: formatCoverage(c.reported_ratio) })
+    : undefined;
+
+  const tokenCell = (row: UsageRow) => (
+    <>
+      {formatCompactTokens(reportedTokens(row.total_tokens, row.usage_coverage))}
+      {!!row.usage_coverage?.missing_calls && (
+        <div className="whitespace-nowrap font-normal text-warn">{coverageNote(row.usage_coverage)}</div>
+      )}
+    </>
+  );
+
+  const costCell = (row: UsageRow) => {
+    if (reportedTokens(row.total_tokens, row.usage_coverage) === null) return '—';
     const amount = pricedAmount(row);
     if (amount === null) return 'model' in row ? t(`pricingStatus.${row.pricing_status}`) : '—';
-    return row.pricing_status === 'partial'
+    return row.usage_coverage?.missing_calls || ('pricing_status' in row && row.pricing_status === 'partial')
       ? <span className="inline-flex flex-wrap items-center justify-end gap-1.5">{amount}<Badge tone="warn">{t('pricingStatus.partial')}</Badge></span>
       : amount;
   };
@@ -115,9 +130,10 @@ export function TokenUsageTab({
 
   const dates = useMemo(() => (data?.daily ?? []).map(p => shortDateLabel(p.date)), [data]);
   const fullDates = useMemo(() => (data?.daily ?? []).map(p => p.date), [data]);
+  const dailyNotes = useMemo(() => data?.daily.map(p => coverageNote(p.usage_coverage)), [data, t]);
   const hasCacheWrite = useMemo(() => (data?.daily ?? []).some(p => p.cache_write > 0), [data]);
   const hasThinking = useMemo(() => (data?.daily ?? []).some(p => p.thinking > 0), [data]);
-  const hasPricedCost = (data?.costs_by_currency.length ?? 0) > 0;
+  const hasPricedCost = !noReportedUsage && (data?.costs_by_currency.length ?? 0) > 0;
   const zeroUsage = totals !== undefined && (totals.total_tokens ?? 0) === 0;
   const costSummary = formatCurrencyList(data?.costs_by_currency);
   const savingsSummary = formatSavingsList(data?.costs_by_currency);
@@ -131,21 +147,24 @@ export function TokenUsageTab({
         type: 'bar', aggregate: 'sum',
         tone: idx === 0 ? 'accent' : idx === 1 ? 'info' : 'ok',
         data: daily.map(p => {
+          if (reportedTokens(p.total_tokens, p.usage_coverage) === null) return null;
           const entry = p.costs_by_currency.find(c => c.currency === cur);
           return entry?.total_cost ?? null;
         }),
       }));
     }
+    const segment = (key: 'input' | 'cache_read' | 'cache_write' | 'output' | 'thinking') =>
+      daily.map(p => reportedTokens(p[key], p.usage_coverage));
     const base: TrendSeries[] = [
-      { name: t('tokens.uncached_input'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'info', data: daily.map(p => p.input) },
-      { name: t('tokens.cache_read'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'ok', data: daily.map(p => p.cache_read) },
+      { name: t('tokens.uncached_input'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'info', data: segment('input') },
+      { name: t('tokens.cache_read'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'ok', data: segment('cache_read') },
     ];
     if (hasCacheWrite) {
-      base.push({ name: t('tokens.cache_write'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'warn', data: daily.map(p => p.cache_write) });
+      base.push({ name: t('tokens.cache_write'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'warn', data: segment('cache_write') });
     }
-    base.push({ name: t('tokens.output'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'accent', data: daily.map(p => p.output) });
+    base.push({ name: t('tokens.output'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'accent', data: segment('output') });
     if (hasThinking) {
-      base.push({ name: t('tokens.thinking'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'neutral', data: daily.map(p => p.thinking) });
+      base.push({ name: t('tokens.thinking'), type: 'bar', aggregate: 'sum', stack: 'tokens', tone: 'neutral', data: segment('thinking') });
     }
     if (overlay === 'cacheHit') {
       base.push({
@@ -225,22 +244,24 @@ export function TokenUsageTab({
   }, [data, leaderSort]);
 
   const leaderBarItems = useMemo<HorizontalBarItem[]>(() => {
-    const valuesOf = (row: { input: number; cache_read: number; cache_write: number; output: number; thinking: number }) => {
+    const valuesOf = (row: DashboardByModel | DashboardByUser) => {
       const vals = [row.input, row.cache_read];
       if (hasCacheWrite) vals.push(row.cache_write);
       vals.push(row.output);
       if (hasThinking) vals.push(row.thinking);
-      return vals;
+      return vals.map(value => reportedTokens(value, row.usage_coverage));
     };
     const rows = showUsersView ? sortedLeaders : sortedModels;
     return rows.slice(0, 10).flatMap<HorizontalBarItem>(row => {
       const key = 'model' in row ? row.model : row.key;
       const label = 'model' in row ? row.model : actorLabel(row.actor_type, row.username);
-      let detail = `${formatNumber(row.total_tokens)} Token · ${formatNumber(row.runs)} ${t('units.runs')} · ${t('metrics.cacheHit')} ${formatPct(row.cache_hit_ratio)}`;
-      if ('model' in row) {
+      const tokens = reportedTokens(row.total_tokens, row.usage_coverage);
+      let detail = `${tokens === null ? '—' : formatNumber(tokens)} Token · ${formatNumber(row.runs)} ${t('units.runs')} · ${t('metrics.cacheHit')} ${formatPct(row.cache_hit_ratio)}`;
+      if (row.usage_coverage?.missing_calls) detail += ` · ${coverageNote(row.usage_coverage)}`;
+      if ('model' in row && tokens !== null) {
         const amount = pricedAmount(row);
         if (amount !== null) detail += ` · ${amount}`;
-        if (row.pricing_status === 'partial') detail += ` (${t('pricingStatus.partial')})`;
+        if (amount !== null && (row.pricing_status === 'partial' || row.usage_coverage?.missing_calls)) detail += ` (${t('pricingStatus.partial')})`;
       }
       if (leaderSort === 'cacheHit') {
         if (row.cache_hit_ratio === null) return [];
@@ -297,12 +318,15 @@ export function TokenUsageTab({
   const heatmapCells = useMemo<MatrixHeatmapCell[]>(() => {
     const raw = heatmap.data?.cells ?? [];
     return raw.map(c => {
+      const tokens = reportedTokens(c.tokens, c.usage_coverage);
+      const note = coverageNote(c.usage_coverage);
+      const suffix = note ? ` · ${note}` : '';
       if (heatmapMetric === 'cacheHit') {
         return {
           x: c.hour,
           y: c.dow,
           value: c.cache_hit_ratio === null ? null : Math.round(c.cache_hit_ratio * 1000) / 10,
-          detail: `${formatNumber(c.calls)} ${t('units.calls')} · ${formatCompactTokens(c.tokens)}`,
+          detail: `${formatNumber(c.calls)} ${t('units.modelSteps')} · ${formatCompactTokens(tokens)}${suffix}`,
         };
       }
       if (heatmapMetric === 'calls') {
@@ -310,14 +334,14 @@ export function TokenUsageTab({
           x: c.hour,
           y: c.dow,
           value: c.calls,
-          detail: `${formatCompactTokens(c.tokens)} · ${formatNumber(c.errors)} ${t('metrics.errors')}`,
+          detail: `${formatCompactTokens(tokens)} · ${formatNumber(c.errors)} ${t('metrics.errors')}${suffix}`,
         };
       }
       return {
         x: c.hour,
         y: c.dow,
-        value: c.tokens,
-        detail: `${formatNumber(c.calls)} ${t('units.calls')} · ${formatPct(c.cache_hit_ratio)}`,
+        value: tokens,
+        detail: `${formatNumber(c.calls)} ${t('units.modelSteps')} · ${formatPct(c.cache_hit_ratio)}${suffix}`,
       };
     });
   }, [heatmap.data, heatmapMetric, t]);
@@ -341,7 +365,7 @@ export function TokenUsageTab({
   }
 
   const daily = data?.daily ?? [];
-  const totalSpark = daily.map(p => p.total_tokens);
+  const totalSpark = daily.map(p => reportedTokens(p.total_tokens, p.usage_coverage));
   const callsSpark = daily.map(p => p.calls);
   const cacheSpark = daily.map(p => p.cache_hit_ratio);
   const errorsSpark = daily.map(p => p.errors);
@@ -356,21 +380,29 @@ export function TokenUsageTab({
     <>
       <KpiSparkCard
         loading={dashboard.isPending}
-        label={t('kpi.totalTokens')}
-        value={totals?.total_tokens ?? null}
+        label={coverage?.missing_calls ? t('reporting.tokens') : t('kpi.totalTokens')}
+        value={totalTokens}
         formatValue={formatCompactTokens}
         delta={{
-          ratio: computeDeltaRatio(totals?.total_tokens, prevTotals?.total_tokens),
+          ratio: coverage?.missing_calls || prevCoverage?.missing_calls ? null : computeDeltaRatio(totalTokens, prevTotals?.total_tokens),
           polarity: 'neutral',
           label: t('kpi.vsPrev', { days: params.days }),
         }}
         visual={{ kind: 'spark', data: totalSpark, tone: 'accent' }}
-        footnote={totals ? `${t('tokens.totalIn')} ${formatCompactTokens(totals.total_input)} · ${t('tokens.totalOut')} ${formatCompactTokens(totals.total_output)}` : undefined}
+        footnote={totals ? (
+          <span className="flex flex-col gap-1">
+            <span>{t('tokens.totalIn')} {formatCompactTokens(reportedTokens(totals.total_input, coverage))} · {t('tokens.totalOut')} {formatCompactTokens(reportedTokens(totals.total_output, coverage))}</span>
+            {coverage?.reported_ratio != null && !coverage.missing_calls && (
+              <span className="inline-flex items-center">{t('reporting.rate', { pct: formatCoverage(coverage.reported_ratio) })}<InfoTip>{t('reporting.method')}</InfoTip></span>
+            )}
+            {!!prevCoverage?.missing_calls && <span className="text-warn">{t('reporting.previous', { pct: formatCoverage(prevCoverage.reported_ratio) })}</span>}
+          </span>
+        ) : undefined}
       />
       <KpiSparkCard
         loading={dashboard.isPending}
         className="[&_.tabular-nums]:whitespace-normal [&_.tabular-nums]:break-words"
-        label={t('kpi.estimatedCost')}
+        label={coverage?.missing_calls ? t('reporting.cost') : t('kpi.estimatedCost')}
         value={hasPricedCost && costSummary ? costSummary : zeroUsage ? '—' : t('kpi.unpriced')}
         footnote={hasPricedCost ? (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -411,13 +443,13 @@ export function TokenUsageTab({
       <KpiSparkCard
         loading={dashboard.isPending}
         label={t('kpi.avgPerRun')}
-        value={totals?.avg_tokens_per_run ?? null}
+        value={coverage?.missing_calls ? null : totals?.avg_tokens_per_run ?? null}
         formatValue={formatCompactTokens}
         footnote={totals ? (
           <span className="flex flex-col gap-1">
             {totals.model_runs != null && <span>{t('kpi.modelRuns', { count: totals.model_runs })}</span>}
-            {totals.avg_tokens_per_chat !== null && <span>{t('kinds.chat')} {formatCompactTokens(totals.avg_tokens_per_chat)}</span>}
-            {totals.avg_tokens_per_investigation !== null && <span>{t('kinds.investigation')} {formatCompactTokens(totals.avg_tokens_per_investigation)}</span>}
+            {!coverage?.missing_calls && totals.avg_tokens_per_chat !== null && <span>{t('kinds.chat')} {formatCompactTokens(totals.avg_tokens_per_chat)}</span>}
+            {!coverage?.missing_calls && totals.avg_tokens_per_investigation !== null && <span>{t('kinds.investigation')} {formatCompactTokens(totals.avg_tokens_per_investigation)}</span>}
           </span>
         ) : undefined}
       />
@@ -438,7 +470,7 @@ export function TokenUsageTab({
     </>
   );
 
-  if (!dashboard.isPending && zeroUsage && (data?.by_model.length ?? 0) === 0 && (data?.by_user.length ?? 0) === 0) {
+  if (!dashboard.isPending && zeroUsage && !totals?.calls && coverage?.reported_ratio == null && (data?.by_model.length ?? 0) === 0 && (data?.by_user.length ?? 0) === 0) {
     return (
       <Panel>
         <EmptyState title={t('empty')} />
@@ -448,6 +480,22 @@ export function TokenUsageTab({
 
   return (
     <div className="@container/usage flex min-w-0 flex-col gap-4">
+      {!!coverage?.missing_calls && (
+        <div role="status" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 text-xs leading-5 text-muted">
+          <span className="inline-flex items-center font-medium tabular-nums text-warn">
+            {t('reporting.summary', {
+              pct: formatCoverage(coverage.reported_ratio),
+              reported: formatNumber(coverage.reported_calls),
+              missing: formatNumber(coverage.missing_calls),
+            })}
+            <InfoTip>{t('reporting.method')}</InfoTip>
+          </span>
+          <span>{t('reporting.scope')}</span>
+          {coverage.estimated_input_tokens > 0 && (
+            <span>{t('reporting.budget', { tokens: formatNumber(coverage.estimated_input_tokens) })}</span>
+          )}
+        </div>
+      )}
       <HScrollStrip aria-label={t('kpi.stripLabel')} className="pb-1 [&>*]:min-w-[205px] [&>*]:shrink-0 [&>*]:snap-start [&>*>div:last-child]:whitespace-normal @min-[640px]/usage:[&>*]:min-w-0 @min-[640px]/usage:grid @min-[640px]/usage:grid-cols-3 @min-[640px]/usage:gap-3 @min-[640px]/usage:overflow-visible @min-[640px]/usage:pb-0 @min-[980px]/usage:grid-cols-6">
         {kpiCards}
       </HScrollStrip>
@@ -472,6 +520,8 @@ export function TokenUsageTab({
         <div className="px-[var(--panel-gutter)] py-4">
           {dashboard.isPending ? (
             <ChartSkeleton variant="bar" height={270} />
+          ) : noReportedUsage && (metric === 'cost' || overlay === 'cacheHit') ? (
+            <EmptyState compact title={metric === 'cost' ? t('reporting.missingCost') : t('reporting.missing')} />
           ) : metric === 'cost' && !hasPricedCost && zeroUsage ? (
             <EmptyState compact title={t('empty')} />
           ) : metric === 'cost' && !hasPricedCost ? (
@@ -492,6 +542,7 @@ export function TokenUsageTab({
               sourceKey={`usage-trend-${sourceScope}-${metric}-${overlay}`}
               dates={dates}
               selectionLabels={fullDates}
+              pointNotes={dailyNotes}
               series={trendSeries}
               yAxis={trendYAxis}
               areaGradient
@@ -554,7 +605,7 @@ export function TokenUsageTab({
                 hint={t('users.topHint')}
                 showTableToggle={false}
                 ariaLabel={showUsersView ? t('users.title') : t('models.title')}
-                emptyText={t('empty')}
+                emptyText={noReportedUsage ? t('reporting.missing') : t('empty')}
                 onItemClick={key => {
                   setRunsOffset(0);
                   if (showUsersView) onSelectUser(params.user === key ? '' : key);
@@ -591,9 +642,9 @@ export function TokenUsageTab({
                           </span>
                         </Td>
                         <Td align="right" className="tabular-nums">{formatNumber(u.runs)}</Td>
-                        <Td align="right" className="tabular-nums">{formatCompactTokens(u.total_tokens)}</Td>
+                        <Td align="right" className="tabular-nums">{tokenCell(u)}</Td>
                         <Td align="right" className="tabular-nums">{formatPct(u.cache_hit_ratio)}</Td>
-                        <Td align="right" className="tabular-nums">{formatCurrencyList(u.costs_by_currency) ?? '—'}</Td>
+                        <Td align="right" className="tabular-nums">{costCell(u)}</Td>
                       </Tr>
                     )) : sortedModels.map(m => (
                       <Tr
@@ -603,7 +654,7 @@ export function TokenUsageTab({
                       >
                         <Td className="max-w-[180px] truncate font-mono">{m.model}</Td>
                         <Td align="right" className="tabular-nums">{formatNumber(m.runs)}</Td>
-                        <Td align="right" className="tabular-nums">{formatCompactTokens(m.total_tokens)}</Td>
+                        <Td align="right" className="tabular-nums">{tokenCell(m)}</Td>
                         <Td align="right" className="tabular-nums">{formatPct(m.cache_hit_ratio)}</Td>
                         <Td align="right" className="tabular-nums">
                           {costCell(m)}
@@ -675,7 +726,7 @@ export function TokenUsageTab({
               <ChartSkeleton variant="treemap" height={260} />
             ) : sankeyData.nodes.length === 0 ? (
               <div className="flex min-h-[260px] items-center justify-center">
-                <EmptyState compact title={t('empty')} />
+                <EmptyState compact title={noReportedUsage ? t('reporting.missing') : t('empty')} />
               </div>
             ) : (
               <SankeyFlowChart
@@ -710,7 +761,7 @@ export function TokenUsageTab({
               onChange={v => setHeatmapMetric(v as HeatmapMetric)}
               options={[
                 { value: 'tokens', label: t('sort.tokens') },
-                { value: 'calls', label: t('units.calls') },
+                { value: 'calls', label: t('units.modelSteps') },
                 { value: 'cacheHit', label: t('overlay.cacheHit') },
               ]}
             />
@@ -823,7 +874,7 @@ export function TokenUsageTab({
                         </Badge>
                       </Td>
                       <Td className="max-w-[140px] truncate font-mono text-muted" title={item.model_name}>{item.model_name}</Td>
-                      <Td align="right" className="tabular-nums font-medium">{formatCompactTokens(item.total_tokens)}</Td>
+                      <Td align="right" className="tabular-nums font-medium">{tokenCell(item)}</Td>
                       <Td align="right" className="tabular-nums">{formatPct(item.cache_hit_ratio)}</Td>
                       <Td align="right" className="tabular-nums">
                         {costCell(item)}

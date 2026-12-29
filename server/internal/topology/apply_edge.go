@@ -11,6 +11,18 @@ import (
 	"picus/internal/topology/discover"
 )
 
+func completeContainers(attrs map[string]any) bool {
+	inventory, _ := attrs[discover.AttrContainers].(map[string]any)
+	dropped := inventory["dropped"]
+	return inventory["state"] == discover.ContainersCollected && inventory["incomplete"] != true &&
+		(dropped == 0 || dropped == float64(0))
+}
+
+func completeListeners(attrs map[string]any) bool {
+	return attrs[discover.AttrListenersMissing] == false && attrs[discover.AttrListenersTruncated] != true &&
+		attrs[discover.AttrListenersIncomplete] != true
+}
+
 func (a *applier) reconcileEdgeHosts(ctx context.Context) error {
 	for _, host := range a.obs.Nodes {
 		if host.Kind != discover.KindHost || host.Attrs[discover.AttrDeviceID] == nil {
@@ -22,8 +34,10 @@ func (a *applier) reconcileEdgeHosts(ctx context.Context) error {
 		}
 		hostID = a.resolve(hostID)
 		containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
-		// Only a list the runtime gave in full says a container is gone.
-		if dropped, _ := containers["dropped"].(int); containers["state"] == discover.ContainersCollected && dropped == 0 {
+		// Only a full inventory proves absence. A deliberate opt-out separately
+		// withdraws the owner's permission to keep showing the old inventory.
+		disabled := containers["state"] == discover.ContainersNotEnabled
+		if disabled || completeContainers(host.Attrs) {
 			currentContainers := make([]string, 0)
 			for _, n := range a.obs.Nodes {
 				if n.Kind == discover.KindContainer && n.Owner != "" && a.resolve(a.refs[n.Owner]) == hostID {
@@ -57,14 +71,18 @@ func (a *applier) reconcileEdgeHosts(ctx context.Context) error {
 				if _, err := a.tx.Exec(ctx, `DELETE FROM topology_presence WHERE object = $1`, nodeObject(old.ID)); err != nil {
 					return fmt.Errorf("清理容器节点在线状态：%w", err)
 				}
-				detail := map[string]any{"kind": old.Kind, "name": old.Name, "key": old.Key, "reason": "the container runtime no longer lists it"}
+				reason := "the container runtime no longer lists it"
+				if disabled {
+					reason = "the owner disabled container collection"
+				}
+				detail := map[string]any{"kind": old.Kind, "name": old.Name, "key": old.Key, "reason": reason}
 				if err := auth.AuditDetailIn(ctx, a.tx, "system", "topology.container_removed", fmt.Sprintf("topology_node/%d", old.ID), detail); err != nil {
 					return fmt.Errorf("记录容器清理审计：%w", err)
 				}
 			}
 		}
 		// Only a full list of the host's listeners says what is missing from it.
-		if host.Attrs[discover.AttrListenersMissing] != false || host.Attrs[discover.AttrListenersTruncated] == true {
+		if !completeListeners(host.Attrs) {
 			continue
 		}
 		current := map[int64]discover.Node{}
