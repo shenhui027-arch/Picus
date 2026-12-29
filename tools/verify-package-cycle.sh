@@ -92,6 +92,15 @@ checkpoint() {
   actual=$(docker inspect -f '{{.Image}}' picus)
   test "$actual" = "$(docker image inspect -f '{{.Id}}' "picus/picus:$version")"
   wait_stack "$probe" 5280 full
+  # Readiness alone does not exercise createdb or the ordering assumptions
+  # of existing indexes. Include the template used to create rollback DBs.
+  mismatches=$(sql "SELECT datname FROM pg_database
+    WHERE datname IN (current_database(), 'postgres', 'template1')
+      AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)")
+  if [ -n "$mismatches" ]; then
+    printf 'PostgreSQL collation mismatch at %s: %s\n' "$stage" "$mismatches" >&2
+    exit 1
+  fi
   inputs=-
   # Compare actual containers, including short-lived setup services. The
   # previous original may predate image locks, so keep its before/after pair.

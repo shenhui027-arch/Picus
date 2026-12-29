@@ -54,7 +54,8 @@ services:
   postgres:
     logging: *logging
     container_name: postgres
-    image: ${IMAGE_REGISTRY:-}pgvector/pgvector:pg17
+    # A PostgreSQL major alone does not pin the OS collation provider or vector extension.
+    image: ${IMAGE_REGISTRY:-}pgvector/pgvector:0.8.7-pg17-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-picus}

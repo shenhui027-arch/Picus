@@ -10,7 +10,7 @@ x-lab: &lab
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
     container_name: picus-${PICUS_LAB_RC:?}-preview-pg
     pull_policy: never
     <<: *lab

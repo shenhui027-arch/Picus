@@ -65,7 +65,9 @@ cleanup() {
 }
 trap cleanup EXIT
 start_test_db() {
-  docker network create "$GATE_NET" >/dev/null && docker run -d --name "$GATE_PG" --network "$GATE_NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=gate-only -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || return 1
+  local image
+  image=$(sh tools/test-postgres-image.sh) || return 1
+  docker network create "$GATE_NET" >/dev/null && docker run -d --name "$GATE_PG" --network "$GATE_NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=gate-only -e POSTGRES_DB=picus "$image" >/dev/null || return 1
   for _ in $(seq 1 60); do docker exec "$GATE_PG" pg_isready -U picus -d picus >/dev/null 2>&1 && return 0; sleep 1; done; return 1
 }
 
