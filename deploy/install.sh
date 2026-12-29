@@ -270,7 +270,8 @@ need_install() {
   check_dir
   check_layout
   case $CMD in
-    start | restart | apply | backup | restore | rollback | rollback-check | status) check_data_root ;;
+    # Rollback selects the image for a read-only disk probe in its preflight.
+    start | restart | apply | backup | restore | status) check_data_root ;;
   esac
 }
 
@@ -847,7 +848,7 @@ disk_database_id() {
   else
     # --mount fails on a missing source. Neither create nor relabel the path.
     docker run --rm --network none --pull never --user 0 --entrypoint sh \
-      --mount "type=bind,src=$1,dst=/pg,readonly" "picus/picus:$(installed_version)" \
+      --mount "type=bind,src=$1,dst=/pg,readonly" "${2:-picus/picus:$(installed_version)}" \
       -ec 'if [ -s /pg/PG_VERSION ]; then od -An -tu8 -N8 /pg/global/pg_control
            else entries=$(ls -A /pg); test -z "$entries" && echo empty; fi'
   fi
@@ -928,7 +929,7 @@ check_data_root() {
   esac
   # The first uint64 of PostgreSQL's control file is system_identifier,
   # in the native byte order of the server on this host.
-  disk_id=$(disk_database_id "$data_root/postgres" | tr -d ' \n')
+  disk_id=$(disk_database_id "$data_root/postgres" "${1:-}" | tr -d ' \n')
   if [ -n "$DATA_BOOTSTRAP" ] && [ "$database_id" = initialize ] && [ "$disk_id" = empty ]; then
     disk_id=""
     return 0
@@ -1972,6 +1973,25 @@ $rollback_note"
   config_notice
 }
 
+# Resolve the image Compose will use for the data volume before stopping the
+# platform. Use that same immutable build for the offline database marker.
+rollback_platform_image() (
+  [ "$(env_get IMAGE_TAG)" = "$current" ] || die "当前站点的镜像版本与已安装版本不一致。"
+  ref="$(env_get IMAGE_REGISTRY)picus/picus:$current"
+  actual=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$ref") ||
+    die "当前站点缺少用于回退核对的镜像 $ref，请先恢复该镜像。"
+  case $actual in
+    "linux/$(arch) sha256:"?*) ;;
+    *) die "当前站点的镜像 $ref 架构或标识不符。" ;;
+  esac
+  if [ -f "$DIR/lib/images/LOCK" ]; then
+    PKG=$DIR VERSION=$current
+    verify_image_inputs "$DIR/lib/images/LOCK"
+    verify_platform_id "${actual#* }"
+  fi
+  printf '%s\n' "${actual#* }"
+)
+
 check_rollback_files() {
   prev=$DIR/previous
   [ ! -L "$prev" ] || die "回退目录不能是符号链接。"
@@ -2018,8 +2038,12 @@ check_rollback_files() {
         cmp -s "$prev/$field" "$bk/$field" || die "回退快照的 $field 与已校验备份不一致。"
     fi
   done
-  if [ "$verified_backup" = 2 ]; then
+  if [ "$verified_backup" = 2 ] || [ -e "$DIR/lib/images" ] || [ -L "$DIR/lib/images" ]; then
     load_site_images
+  fi
+  restore_image=$(rollback_platform_image) || exit 1
+  check_data_root "$restore_image"
+  if [ "$verified_backup" = 2 ]; then
     if [ -e "$prev/lib/images" ] || [ -L "$prev/lib/images" ]; then check_site_images "$prev"; fi
     check_dependency_images "$bk" "$prev"
   elif [ -n "$bk" ] && [ -e "$bk/DEPENDENCY_IMAGES" ]; then
@@ -2124,7 +2148,7 @@ cmd_rollback() {
   else
     warn "数据库为外置，rollback 不会恢复数据库。"
     [ -n "${PICUS_RESTORE_ID:-}" ] || die "外置库回退需要 PICUS_RESTORE_ID。请先停止站点并禁用自启动，自行还原升级前的外置库，再用当前镜像和升级前的配置取得恢复编号：
-  docker run --rm --pull never --network $(shell_quote "$(env_get COMPOSE_PROJECT_NAME)_default") --user 0 -v $(shell_quote "$prev/application.yaml:/etc/picus/application.yaml:ro") $(shell_quote "picus/picus:$current") --prepare-restore='实际库名'
+  docker run --rm --pull never --network $(shell_quote "$(env_get COMPOSE_PROJECT_NAME)_default") --user 0 -v $(shell_quote "$prev/application.yaml:/etc/picus/application.yaml:ro") $(shell_quote "$restore_image") --prepare-restore='实际库名'
 核对备份时间、未结审批和外部回执后，执行 PICUS_RESTORE_ID='恢复编号' sh $(shell_quote "$DIR/install.sh") rollback。"
     if [ -n "$bk" ]; then
       say "将用 $bk 还原平台数据卷。"
@@ -2155,7 +2179,7 @@ cmd_rollback() {
   # The old image may predate the marker. Use the current binary with the restored version's
   # database configuration, without running its migrations or starting any workers.
   docker run --rm --pull never --network "$(env_get COMPOSE_PROJECT_NAME)_default" --user 0 \
-    -v "$prev/application.yaml:/etc/picus/application.yaml:ro" "picus/picus:$current" "$restore_action" ||
+    -v "$prev/application.yaml:/etc/picus/application.yaml:ro" "$restore_image" "$restore_action" ||
     die "恢复标记核对失败，未启动旧版本。请保持停机并核对恢复目标和恢复编号。"
   if [ -n "$bk" ] && [ -f "$bk/picus-data.tar" ]; then
     skills_kept=$(replace_data "$bk" rollback) || die "平台数据卷没能恢复。请查看上面的错误。"

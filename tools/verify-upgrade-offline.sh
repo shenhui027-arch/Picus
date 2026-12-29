@@ -377,11 +377,11 @@ case $1 in
         [ -f "$source_config" ] || fail '没有挂载 application.yaml'
         database_host "$source_config" ;;
       '--reconcile-restore')
-        [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] || fail '回退前没有使用新版二进制处理恢复标记'
+        [ "$image_ref" = "$VERIFY_PACKAGE_ID" ] || fail '回退核对没有使用预检锁定的当前镜像 ID'
         [ -f "$VERIFY_IMAGES/restore-marker" ] && [ -f "$VERIFY_IMAGES/retained" ] || fail '回退核对早于数据库切换'
         printf '%s\n' 'reconcile restore' >> "$VERIFY_EVENTS" ;;
       --confirm-restore=*)
-        [ "$image_ref" = "picus/picus:$VERIFY_VERSION" ] &&
+        [ "$image_ref" = "$VERIFY_PACKAGE_ID" ] &&
           [ "$source_config" = "${VERIFY_IMAGES%/*}/install/previous/application.yaml" ] ||
           fail '外置库确认没有使用当前镜像和升级前的配置'
         printf '%s\n' 'confirm external restore' >> "$VERIFY_EVENTS"
@@ -814,6 +814,15 @@ reject_damaged_backup() {
   assert_events ''
   [ -d "$install/previous" ] && [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '拒绝回退后现场发生变化'
 }
+# Only the configured image is required. If it is missing, refuse before any
+# restore work even when a convenient unprefixed tag still exists.
+configured_tag=$VERIFY_IMAGES/tags/$(printf '%s' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" | tr '/:' '__')
+mv "$configured_tag" "$scenario/current-image"
+rollback_check 1
+reject_damaged_backup '缺失的当前站点镜像'
+mv "$scenario/current-image" "$configured_tag"
+rm "$VERIFY_IMAGES/tags/$(printf '%s' "picus/picus:$VERIFY_VERSION" | tr '/:' '__')"
+rollback_check 0
 cp "$pkg/BUILD_COMMIT" "$install/previous/BUILD_COMMIT"
 rollback_check 1
 reject_damaged_backup '被替换的构建提交'
