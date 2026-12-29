@@ -498,8 +498,8 @@ func deliveryOutcome(wait *waitState, byID map[int64]notify.DeliveryState, stopp
 	return o
 }
 
-// MarkInterrupted is called after the queue starts. Existing jobs and live
-// drivers retain their reservations. Parked runs keep their external waits.
+// MarkInterrupted must finish before the queue starts dispatching jobs.
+// Recovery can enqueue work before startup. Parked runs keep their external waits.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	if err := m.interruptOrphans(ctx); err != nil {
 		return err

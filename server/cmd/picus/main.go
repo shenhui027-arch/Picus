@@ -588,8 +588,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 		return err
 	}
 
-	// The shutdown path pauses dispatch without cancelling attempts in flight.
-	if err := p.queue.Start(context.WithoutCancel(ctx)); err != nil {
+	if err := startJobQueue(ctx, workflowsModule.MarkInterrupted, p.queue.Start); err != nil {
 		return err
 	}
 	defer func() {
@@ -604,9 +603,6 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	}()
 	// After the queue has started: investigations still waiting are queued again.
 	if err := investigateModule.MarkInterrupted(ctx); err != nil {
-		return err
-	}
-	if err := workflowsModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
 
@@ -662,6 +658,16 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 		p.hostsec,
 	}
 	return p.serve(ctx, stop, skillsModule, modules)
+}
+
+// The first dispatch can claim a notification left by a lost workflow driver.
+// Finish withdrawing those deliveries before any worker can take a job.
+func startJobQueue(ctx context.Context, recoverWorkflows, start func(context.Context) error) error {
+	if err := recoverWorkflows(ctx); err != nil {
+		return err
+	}
+	// Shutdown pauses dispatch without cancelling attempts in flight.
+	return start(context.WithoutCancel(ctx))
 }
 
 func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsModule *skills.Module, modules []httpapi.Module) error {

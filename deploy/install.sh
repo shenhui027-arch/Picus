@@ -1210,7 +1210,11 @@ check_restore_progress() {
     IFS= read -r phase && IFS= read -r live_name && IFS= read -r previous_name && IFS= read -r scratch_name
   } < "$RESTORE_PROGRESS" || die "恢复进度文件 $RESTORE_PROGRESS 不完整，请先检查数据库和该文件。"
   if [ "$phase" = switching ]; then
-    pg_up || die "上次数据库切换中断，无法连接 postgres 检查 $RESTORE_PROGRESS。"
+    if [ "${1:-}" = inspect ]; then
+      pg_healthy || return 0
+    else
+      pg_up || die "上次数据库切换中断，无法连接 postgres 检查 $RESTORE_PROGRESS。"
+    fi
     # shellcheck disable=SC2016 # expanded in the container
     swap_state=$(pg 'psql -U "$POSTGRES_USER" -d postgres -X -qAt -v ON_ERROR_STOP=1 -v live="$1" -v previous="$2" -v scratch="$3"' \
       sh "$live_name" "$previous_name" "$scratch_name" <<'SQL'
@@ -1223,6 +1227,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = :'live') THEN
 SQL
     ) || die "无法核实上次数据库切换，请检查 $RESTORE_PROGRESS。"
     if [ "$swap_state" = before ]; then
+      [ "${1:-}" != inspect ] || return 0
       say "上次数据库切换未提交，正式库 $live_name 仍在。清理临时库后继续。"
       drop_restore_db "$scratch_name"
       rm -f "$RESTORE_PROGRESS"
@@ -1852,6 +1857,62 @@ cmd_upgrade_check() {
   say "升级文件预检通过。未启动服务，未检查数据库谱系、配置兼容性或回滚镜像。"
 }
 
+# Rollback creates a scratch DB from template1 via postgres. Check both as
+# well as the live database, even if the upgrade will keep the same image.
+# shellcheck disable=SC2016 # expanded in the database container
+read_upgrade_database() {
+  profile=$(pg 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -qAt -v ON_ERROR_STOP=1' <<'SQL'
+SELECT current_setting('server_version_num')::int / 10000,
+       CASE WHEN bool_or(datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)) THEN 'mismatch'
+            WHEN bool_or(datlocprovider <> 'c') THEN 'other'
+            ELSE COALESCE(max(datcollversion), '-') END,
+       COALESCE((SELECT extversion FROM pg_extension WHERE extname = 'vector'), '-')
+FROM pg_database
+WHERE datname IN (current_database(), 'template1', 'postgres')
+HAVING bool_or(datname = 'template1') AND bool_or(datname = 'postgres');
+SQL
+  ) || die "无法核对原 PostgreSQL 的版本和排序规则，升级已中止。"
+  IFS='|' read -r db_major db_collation db_vector <<EOF
+$profile
+EOF
+  [ -n "$db_major" ] && [ -n "$db_collation" ] && [ -n "$db_vector" ] ||
+    die "原 PostgreSQL 的版本或模板库信息不完整，升级已中止。"
+  [ "$db_collation" != mismatch ] ||
+    die "原 PostgreSQL 的业务库、postgres 或 template1 排序版本与实际环境不符。请先恢复匹配的数据库环境并核对索引，升级已中止。"
+}
+
+# Old releases used a moving tag. Compare the actual old container against
+# the locked config, then probe a different build by immutable local ID only.
+check_upgrade_database_image() (
+  old=$(printf '%s\n' "$before_dependencies" |
+    awk -v prefix="$(env_get IMAGE_REGISTRY "$DIR/.compose.env")pgvector/pgvector:" 'index($1,prefix)==1 {print $2}')
+  target=$(awk '$2 == "core" && index($3,"pgvector/pgvector:")==1 {print $3, $4}' "$IMAGE_LOCK")
+  [ -n "$old" ] && [ -n "$target" ] || die "无法确认升级前后的 PostgreSQL 镜像，升级已中止。"
+  config=${target#* }
+  if matches_locked_config "$old" "$config"; then exit 0; fi
+  image_matches "$(env_get IMAGE_REGISTRY)${target% *}" "$config" ||
+    die "待升级的 PostgreSQL 镜像与发布清单不符。"
+  profile=$(docker run --rm -i --pull never --network none --read-only --entrypoint sh "${actual#* }" -es <<'PROBE'
+major=$(postgres --version | awk '{print int($3)}')
+libc=$(getconf GNU_LIBC_VERSION)
+control=/usr/share/postgresql/$major/extension/vector.control
+vector=-
+if [ -r "$control" ]; then
+  vector=$(awk -F"'" '/^default_version[[:space:]]*=/ {print $2}' "$control")
+fi
+printf '%s|%s|%s\n' "$major" "${libc#glibc }" "$vector"
+PROBE
+  ) || die "无法只读核对目标 PostgreSQL 的兼容性，升级已中止。"
+  IFS='|' read -r major collation vector <<EOF
+$profile
+EOF
+  [ "$db_major" = "$major" ] || die "PostgreSQL 主版本不同（$db_major → $major），请先完成数据库迁移。"
+  [ "$db_collation" = - ] || [ "$db_collation" = "$collation" ] ||
+    die "无法确认 PostgreSQL 排序环境兼容（原库 $db_collation，目标 glibc $collation）。请先核对数据库镜像和排序规则，升级已中止。"
+  [ "$db_vector" = - ] || [ "$db_vector" = "$vector" ] ||
+    die "在用的 vector 扩展版本与目标镜像不一致（$db_vector → $vector）。请先核对扩展迁移和回退兼容性，升级已中止。"
+)
+
 cmd_upgrade() {
   check_upgrade_files
   # Rollback needs the actual image even if a version tag has moved.
@@ -1873,6 +1934,7 @@ cmd_upgrade() {
   if [ "$backup_db_host" = postgres ]; then
     pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
     check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+    read_upgrade_database
     say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
   else
     warn "数据库为外置，升级前请自行备份；本次升级无法自动回退数据库。"
@@ -1894,6 +1956,7 @@ cmd_upgrade() {
   check_fixed_config
   ENVF=$DIR/.compose.env.next
   prepare_locked_images
+  if [ "$backup_db_host" = postgres ]; then check_upgrade_database_image; fi
   ENVF=$DIR/.compose.env
   check_backup_config
   do_backup "$DIR/backups/upgrade" upgrade "$backup_db_host" || die "备份失败，升级已中止，什么都没有改动。"
@@ -2141,8 +2204,12 @@ cmd_rollback_check() {
 cmd_rollback() {
   need_install
   restore_lock
-  check_restore_progress
+  # An interrupted switch may already have replaced the site's files. Report
+  # recovery instructions even then, but don't start postgres or drop a scratch
+  # database until the rollback target, image and data disk have been verified.
+  check_restore_progress inspect
   check_rollback_files
+  check_restore_progress
   if [ -n "$rollback_db" ]; then
     say "将用 $bk 恢复数据库，升级之后写入的数据会丢失。"
   else

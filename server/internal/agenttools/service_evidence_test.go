@@ -43,8 +43,11 @@ func TestServiceObservationNoFaultScope(t *testing.T) {
 		{"query_apm", endpoints, "shop", "prod", now, false},
 		{"query_apm", endpoints, "other", "staging", now, false},
 		{"query_apm", endpoints, "shop", "staging", now, true},
+		{"query_apm", `{"view":"endpoints","service":"payments","namespace":"shop","environment":""}`, "shop", "prod", now, false},
+		{"query_apm", `{"view":"endpoints","service":"payments","namespace":"shop"}`, "shop", "prod", now, true},
 		{"query_apm", edges, "shop", "prod", now, false},
 		{"query_apm", edges, "shop", "staging", now, true},
+		{"query_apm", `{"view":"edges","client":"checkout","server":"payments","server_service_namespace":""}`, "shop", "prod", now, false},
 		{"get_service_overview", overview, "shop", "staging", now.Add(-20 * time.Minute), false},
 		{"get_service_overview", overview, "shop", "staging", now, true},
 	} {

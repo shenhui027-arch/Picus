@@ -247,6 +247,8 @@ case $1 in
               'SELECT system_identifier FROM pg_control_system();')
                 case $6 in PGPASSWORD=*) [ -z "${VERIFY_WRONG_STATION:-}" ] || exit 1 ;; esac
                 printf '%s\n' "${VERIFY_DATABASE_ID:-5787213827046133840}" ;;
+              *pg_database_collation_actual_version*)
+                printf '%s\n' "${VERIFY_DB_PROFILE:-17|2.36|0.8.7}" ;;
               *"VALUES ('database_restore_pending', '{}', 1, 'infinity');")
                 [ "$8" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '恢复标记未写入恢复出来的库'
                 printf '%s\n' 'restore marker' >> "$VERIFY_EVENTS"
@@ -353,6 +355,11 @@ case $1 in
       *) fail "未模拟的 compose 调用：$*" ;;
     esac ;;
   run)
+    if [ "$*" = "run --rm -i --pull never --network none --read-only --entrypoint sh $VERIFY_DEP_ID -es" ]; then
+      cat >/dev/null
+      printf '%s\n' '17|2.36|0.8.7'
+      exit 0
+    fi
     shift
     source_config=""
     while [ "$#" -gt 0 ]; do
@@ -393,8 +400,13 @@ case $1 in
     case "$2 ${3:-} ${4:-}" in
       'inspect -f {{.Os}}/{{.Architecture}} {{.Id}}')
         if [ "$5" = "$VERIFY_DEP_ID" ] && [ -n "${VERIFY_DEP_GONE:-}" ]; then exit 1; fi
-        case $5 in *picus/picus:*) id=$(resolve "$5") ;; *) id=$VERIFY_DEP_ID ;; esac
+        case $5 in
+          *picus/picus:*) id=$(resolve "$5") ;;
+          "${VERIFY_OLD_PG_ID:-}" | "$VERIFY_REGISTRY"pgvector/pgvector:pg17-legacy) id=$VERIFY_OLD_PG_ID ;;
+          *) id=$VERIFY_DEP_ID ;;
+        esac
         printf 'linux/%s %s\n' "$VERIFY_ARCH" "$id" ;;
+      'save --platform '* | 'save sha256:'*) exit 1 ;;
       'inspect -f {{.Architecture}}') printf '%s\n' "$VERIFY_ARCH" ;;
       'inspect -f {{.Id}}') resolve "$5" ;;
       'inspect '*)
@@ -407,8 +419,8 @@ case $1 in
   inspect)
     case "$2 $3 $4" in
       '-f {{.Config.Image}} {{.Image}} dependency-id')
-        awk -v reg="$VERIFY_REGISTRY" -v id="$VERIFY_DEP_ID" '
-          $1 == "image:" {sub(/^.*[}]/, "", $2); print reg $2, id}' "$VERIFY_IMAGES/../install/compose.yaml" ;;
+        awk -v reg="$VERIFY_REGISTRY" -v id="$VERIFY_DEP_ID" -v old="${VERIFY_OLD_PG_ID:-}" '
+          $1 == "image:" {sub(/^.*[}]/, "", $2); print reg $2, ($2=="pgvector/pgvector:pg17-legacy" ? old : id)}' "$VERIFY_IMAGES/../install/compose.yaml" ;;
       '-f {{.MountLabel}} picus-id') printf '%s\n' labels >> "$VERIFY_EVENTS" ;;
       '-f {{.Image}} picus-id') cat "$VERIFY_IMAGES/container" ;;
       '-f {{.State.Health.Status}} postgres-id') printf '%s\n' healthy ;;
@@ -651,6 +663,32 @@ diff -u "$scenario/loki-expected.yaml" "$scenario/loki-at-start.yaml" || fail '�
 diff -u "$scenario/loki-expected.yaml" "$install/config/loki.yaml" || fail '升级后 Loki 配置与启动时不一致'
 printf '%s\n' '通过：--data-dir 升级在启动前保留 Loki 的 720h 保留期和清理开关'
 
+check_database_upgrade() (
+  setup_install "upgrade-database-$1" "$old_version"
+  export VERIFY_DB_PROFILE="$2"
+  if [ "$1" != stale ]; then
+    # Simulate an old moving tag under the site's mirror, not the package tag.
+    sed 's|pgvector/pgvector:.*|pgvector/pgvector:pg17-legacy|' "$pkg/compose.yaml" > "$install/compose.yaml"
+    VERIFY_OLD_PG_ID=$(printf 'sha256:%064d' 888)
+    export VERIFY_OLD_PG_ID
+  fi
+  if sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+    [ "$3" = ok ] || fail "放行了不兼容的 PostgreSQL：$1"
+    sh "$install/install.sh" rollback --yes --wait-timeout 1 > "$output" 2>&1 || fail '兼容的异构建升级后无法回退'
+    grep -Fq 'pgvector/pgvector:pg17-legacy' "$install/compose.yaml" || fail '回退未还原原库镜像引用'
+  else
+    [ "$3" != ok ] && grep -Fq "$3" "$output" || fail "PostgreSQL 升级判断不符：$1"
+    ! grep -Eq 'pg_dump|^up |^stop ' "$VERIFY_EVENTS" && [ "$(cat "$install/VERSION")" = "$old_version" ] ||
+      fail '数据库兼容性拒绝晚于备份或切换'
+  fi
+)
+check_database_upgrade stale '17|mismatch|0.8.7' '排序版本'
+check_database_upgrade major '16|2.36|0.8.7' '主版本'
+check_database_upgrade libc '17|2.41|0.8.7' '排序环境'
+check_database_upgrade vector '17|2.36|1.0.0' 'vector 扩展版本'
+check_database_upgrade compatible '17|2.36|0.8.7' ok
+printf '%s\n' '通过：升级校验原库排序版本，镜像变化时核对版本、排序环境和已用扩展，兼容时允许升级回退'
+
 setup_install upgrade-retention-only "$old_version"
 sed 's/retention_period: 168h/retention_period: 720h/' "$pkg/config/loki.yaml" > "$install/config/loki.yaml"
 if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
@@ -823,6 +861,12 @@ reject_damaged_backup '缺失的当前站点镜像'
 mv "$scenario/current-image" "$configured_tag"
 rm "$VERIFY_IMAGES/tags/$(printf '%s' "picus/picus:$VERIFY_VERSION" | tr '/:' '__')"
 rollback_check 0
+printf '%s\n' switching picus picus_prev_old picus_restore_old > "$install/.restore-progress"
+printf '%s\n' picus_restore_old > "$VERIFY_IMAGES/scratch"
+VERIFY_DATABASE_ID=123 reject_damaged_backup '中断切换后连接到的另一套数据库'
+grep -Fq '身份与数据盘不符' "$output" && [ -f "$VERIFY_IMAGES/scratch" ] && [ -f "$install/.restore-progress" ] ||
+  fail '确认运行中的原库身份前不得清理临时库或恢复进度'
+rm "$VERIFY_IMAGES/scratch" "$install/.restore-progress"
 cp "$pkg/BUILD_COMMIT" "$install/previous/BUILD_COMMIT"
 rollback_check 1
 reject_damaged_backup '被替换的构建提交'
