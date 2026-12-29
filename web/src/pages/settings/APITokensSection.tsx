@@ -42,7 +42,7 @@ export function APITokensSection() {
   return (
     <Panel
       title={<>{t('title')}{tokens.data && <Count value={tokens.data.total ?? items.length} className="ml-2 font-normal text-dim" />}</>}
-      actions={items.length > 0 ? <CreateTokenDialog onCreated={refresh} /> : undefined}
+      actions={tokens.data && <CreateTokenDialog onCreated={refresh} />}
       className="max-w-[1120px]"
     >
       {tokens.isPending && <SkeletonRows rows={3} label={t('loading')} />}
@@ -52,7 +52,7 @@ export function APITokensSection() {
         </EmptyState>
       )}
       {tokens.data?.items.length === 0 && (
-        <EmptyState compact title={t('empty')} action={<CreateTokenDialog onCreated={refresh} />} />
+        <EmptyState compact title={t('empty')} />
       )}
       {!!tokens.data?.items.length && (
         <TableScroll aria-label={t('title')}>
@@ -62,11 +62,12 @@ export function APITokensSection() {
               <Th>{t('lastUsed')}</Th><Th>{t('status.label')}</Th><Th><span className="sr-only">{t('revoke')}</span></Th>
             </Tr></THead>
             <TBody>{tokens.data.items.map(item => {
-              const status = item.revoked_at ? 'revoked' : Date.parse(item.expires_at) <= Date.now() ? 'expired' : 'active';
+              const status = item.revoked_at ? 'revoked' : Date.parse(item.expires_at) <= Date.now() ? 'expired'
+                : item.scopes.length ? 'active' : 'unusable';
               return (
                 <Tr key={item.id}>
                   <Td className="max-w-[220px] break-words font-medium">{item.name}</Td>
-                  <Td>{item.scopes.length ? item.scopes.map(scope => t(`scopes.${scope}`)).join(t('scopeSeparator')) : t('allScopes')}</Td>
+                  <Td>{item.scopes.length ? item.scopes.map(scope => t(`scopes.${scope}`)).join(t('scopeSeparator')) : t('noScopes')}</Td>
                   <Td>{item.created_by}</Td>
                   <Td className="whitespace-nowrap text-muted">{formatDateTime(item.expires_at, timezone)}</Td>
                   <Td className="whitespace-nowrap text-muted">{item.last_used_at ? formatDateTime(item.last_used_at, timezone) : t('neverUsed')}</Td>
@@ -124,7 +125,7 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
   };
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending) return;
+    if (pending || selected.length === 0) return;
     setPending(true);
     setError(null);
     try {

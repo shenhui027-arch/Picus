@@ -74,20 +74,32 @@
     "resultCount_one": "{{count, number}} result · {{ms, number}} ms",
     "resultCount_other": "{{count, number}} results · {{ms, number}} ms",
     "all": "All",
+    "models": {
+      "label": "Search models",
+      "site": "Site settings",
+      "vector": "Allow vectors only",
+      "rerank": "Allow reranking only",
+      "local": "Local only",
+      "tip": {
+        "site": "If enabled by an administrator, the vector model receives the query. The reranker can receive the query and up to 10 passages with titles, section paths and text, even for keyword matches.",
+        "vector": "Only the configured vector model can receive the query to find similar content. This search skips reranking.",
+        "rerank": "Search by keyword. The configured reranker can receive the query and up to 10 passages with titles, section paths and text.",
+        "local": "Search this page by keyword without sending queries or passages to either model. Background indexing is unchanged."
+      }
+    },
     "semantic": {
-      "label": "Also find similar content by meaning",
-      "unavailable": "Keyword search (base mode)",
       "on": "Semantic {{percent}}",
       "onPlain": "Semantic",
-      "keywordOnly": "Keywords only",
+      "keywordOnly": "Keywords",
       "related": "Similar meaning",
       "partialTip_one": "{{count, number}} passage has no vector yet; it is searched by keyword only",
       "partialTip_other": "{{count, number}} passages have no vector yet; those are searched by keyword only",
       "coverageTip": "{{percent}} of passages have a vector",
       "reranked": "Reranked",
       "rerank": {
-        "timeout": "Rerank timed out and was not used this time",
-        "failed": "Rerank failed and was not used this time",
+        "disabled_by_request": "Reranking is off for this search",
+        "timeout": "Reranking timed out. The original order was kept. The query and passages may have been sent.",
+        "failed": "Reranking failed. The original order was kept. The query and passages may have been sent.",
         "not_confirmed": "The rerank address has not been confirmed",
         "key_lost": "The rerank model key cannot be used; enter it again"
       }
@@ -311,6 +323,8 @@
     "attr_too_long": "{{field}} can be at most 100 characters",
     "attr_invalid_text": "{{field}} cannot contain control characters",
     "invalid_verified": "Invalid verification date. Use YYYY-MM-DD, no later than today.",
+    "invalid_semantic": "Provide a single boolean value for semantic",
+    "invalid_rerank": "Provide a single boolean value for rerank",
     "attrs_not_editable": "Attributes of repository files and cases generated from postmortems cannot be changed",
     "query_too_long": "The query is too long; at most 1,000 characters",
     "graph_failed": "Graph build failed",
@@ -660,7 +674,7 @@
     "reuseFlowScope": "{{shown}} / {{total}} documents loaded",
     "indexHealth": "RAG index & sources",
     "keywordBaseMode": "Keyword search (base mode)",
-    "keywordBaseHint": "No embedding model is configured; retrieval currently uses full-text keyword indexing only.",
+    "keywordBaseHint": "Search uses keywords because no vector model is configured. If reranking is enabled, the reranker may still receive queries and candidate passages.",
     "openSearch": "Open search",
     "indexedTokens": "{{count, number}} tokens embedded",
     "indexCounts": {

@@ -353,6 +353,15 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	defer tx.Rollback(r.Context())
+	allowed, err := user.CanDelegate(r.Context(), tx, "admin")
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if !allowed {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "auth.forbidden", "没有权限执行这个操作")
+		return
+	}
 	var id int64
 	var createdAt time.Time
 	err = tx.QueryRow(r.Context(),

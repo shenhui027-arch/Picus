@@ -4,9 +4,55 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/auth"
 )
+
+func TestMCPTokenIssuanceCannotOutliveIssuerGrant(t *testing.T) {
+	setup(t)
+	ctx := t.Context()
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(RevokeTokensOf)
+	issuer := auth.User{Username: "issuer", Role: "admin"}
+	if err := testPool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role)
+		VALUES ($1, 'unused', 'admin') RETURNING id`, issuer.Username).Scan(&issuer.ID); err != nil {
+		t.Fatal(err)
+	}
+	defer testPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, issuer.ID)
+	issue := func(want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp/tokens", strings.NewReader(`{"name":"client"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		off.mod.createToken(w, req, issuer)
+		if w.Code != want {
+			t.Fatalf("issue status %d, want %d", w.Code, want)
+		}
+		return decode[struct{ Token string }](t, w.Body.Bytes()).Token
+	}
+	token := issue(http.StatusCreated)
+	req := httptest.NewRequest(http.MethodPost, endpointPath, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if _, ok := off.mod.authenticate(httptest.NewRecorder(), req); !ok {
+		t.Fatal("new MCP token was refused")
+	}
+	if _, err := service.ResetPasswordByName(ctx, "cli", issuer.Username, "reset-by-cli"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if _, ok := off.mod.authenticate(w, req); ok || w.Code != http.StatusUnauthorized {
+		t.Fatalf("MCP token remained usable after reset: %d", w.Code)
+	}
+	if err := service.ChangePassword(ctx, issuer, "", "reset-by-cli", "chosen-by-issuer"); err != nil {
+		t.Fatal(err)
+	}
+	if issue(http.StatusForbidden) != "" {
+		t.Fatal("a request authorized before the reset received a new token")
+	}
+}
 
 func TestMCPTokenLastUsedThrottled(t *testing.T) {
 	setup(t)

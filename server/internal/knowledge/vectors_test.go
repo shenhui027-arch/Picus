@@ -208,7 +208,7 @@ func (e *vectorEnv) action(name, body string) int {
 
 func (e *vectorEnv) space(state string) embeddingSpace {
 	e.t.Helper()
-	spaces, err := e.module.loadSpaces(e.t.Context())
+	spaces, err := loadSpaces(e.t.Context(), e.pool)
 	if err != nil {
 		e.t.Fatal(err)
 	}

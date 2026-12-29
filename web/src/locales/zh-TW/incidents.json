@@ -335,6 +335,8 @@
     "confirmClose": "確認關閉",
     "confirmResolve": "確認恢復",
     "takeoverPrompt": "當前負責人是 {{name}}，確認接手？",
+    "ownerIdentity": "{{name}}（{{username}}）",
+    "ownerChanged": "負責人已變更，請取消後重新確認。",
     "closePrompt": "關閉後無法重開。後續告警將建立新事件。",
     "reason": {
       "closed": "事件已關閉",
@@ -360,6 +362,8 @@
     "note_too_long": "備註最多 500 字",
     "closed_cannot_acknowledge": "事件已關閉，不能認領",
     "already_assignee": "你已經是這個事件的負責人",
+    "assigned_to_other": "事件已由 {{assignee_name}} 認領，請核對負責人後再接手。",
+    "assignee_cleared": "事件當前無人認領，請重新認領。",
     "already_resolved": "事件已經是已恢復狀態",
     "alerts_still_firing": "仍有 {{count}} 條告警在觸發。確認標記恢復？",
     "closed_cannot_resolve": "事件已關閉，不能標記為已恢復",

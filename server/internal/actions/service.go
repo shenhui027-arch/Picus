@@ -366,9 +366,9 @@ func (m *Module) Pending(ctx context.Context) ([]Request, error) {
 	return pgx.CollectRows(rows, scanApproval)
 }
 
-// MayDecide reports whether the user's role and the self-approval setting allow them to decide r.
+// MayDecide checks the user's account, role and the self-approval setting.
 func (m *Module) MayDecide(r Request, user auth.User) bool {
-	return user.Can("operator") && !m.barred(r, user)
+	return !user.MustChangePassword && user.Can("operator") && !m.barred(r, user)
 }
 
 // CanDecideRole reports whether the user's role lets them decide this kind of request.
@@ -652,9 +652,11 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 				ORDER BY (u.role='admin') DESC, u.id FOR SHARE OF u`, id, user.ID); err != nil {
 				return err
 			}
-			if err := lockOperator(ctx, tx, user); err != nil {
-				return err
-			}
+		}
+		if err := lockOperator(ctx, tx, user); err != nil {
+			return err
+		}
+		if approve {
 			if _, err := tx.Exec(ctx, `SELECT r.id FROM change_runs r JOIN action_requests a ON a.origin_id=r.id
 				WHERE a.id=$1 AND a.source='change_run' FOR UPDATE OF r`, id); err != nil {
 				return err
@@ -679,7 +681,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		}
 		if expired {
 			refusal = errExpired
-			if req, err = setStatus(ctx, tx, id, StatusExpired, ""); err != nil {
+			if req, err = expirePending(ctx, tx, id); err != nil {
 				return err
 			}
 			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
@@ -797,7 +799,7 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 			return nil
 		}
 		req, err = scanRequest(tx.QueryRow(ctx,
-			`UPDATE action_requests SET status = 'cancelled' WHERE id = $1 AND status IN ('pending', 'approved')
+			`UPDATE action_requests SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status IN ('pending', 'approved')
 			 AND NOT (action = $2 AND status = 'approved') RETURNING `+selectColumns(true), id, ActionTerminal))
 		if errors.Is(err, errNotFound) {
 			refusal = errNotPending
@@ -887,24 +889,35 @@ func withdrawRequests(ctx context.Context, tx pgx.Tx, actor, username string, on
 // WithdrawByOrigin cancels pending requests filed by this origin inside the transaction that
 // ends its work. Approved requests retain their decision.
 func WithdrawByOrigin(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error {
+	_, err := withdrawOrigin(ctx, tx, actor, originKind, originID, nil, reason)
+	return err
+}
+
+// WithdrawOne cancels just the pending request of this origin, if still pending.
+func WithdrawOne(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error) {
+	return withdrawOrigin(ctx, tx, actor, originKind, originID, &requestID, reason)
+}
+
+func withdrawOrigin(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, requestID *int64, reason string) (bool, error) {
 	rows, err := tx.Query(ctx, `UPDATE action_requests SET status = 'cancelled', decided_by = $3,
-		decided_at = now(), error_code = $4 WHERE status = 'pending' AND origin_kind = $1 AND origin_id = $2
-		RETURNING `+endedColumns, originKind, originID, actor, reason)
+		decided_at = now(), finished_at = now(), error_code = $4
+		WHERE status = 'pending' AND origin_kind = $1 AND origin_id = $2 AND ($5::bigint IS NULL OR id = $5)
+		RETURNING `+endedColumns, originKind, originID, actor, reason, requestID)
 	if err != nil {
-		return fmt.Errorf("withdraw origin action requests: %w", err)
+		return false, fmt.Errorf("withdraw origin action requests: %w", err)
 	}
 	ended, err := collectEnded(rows)
 	if err != nil {
-		return fmt.Errorf("withdraw origin action requests: %w", err)
+		return false, fmt.Errorf("withdraw origin action requests: %w", err)
 	}
 	for _, r := range ended {
 		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID), auditDetail(r, map[string]any{
 			"reason": reason, "requested_by": r.RequestedBy, "origin_kind": originKind, "origin_id": originID,
 		})); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return len(ended) > 0, nil
 }
 
 // expireDue marks every pending request past its time expired, auditing each.
@@ -912,7 +925,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 	var ended []Request
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`UPDATE action_requests SET status = 'expired'
+			expirePendingSQL+`
 			 WHERE id IN (SELECT id FROM action_requests WHERE status = 'pending' AND expires_at <= now() FOR UPDATE SKIP LOCKED)
 			 RETURNING `+endedColumns)
 		if err != nil {
@@ -973,27 +986,4 @@ func (m *Module) forUser(r Request, user auth.User, now time.Time) Request {
 		}
 	}
 	return r
-}
-
-// WithdrawOne is WithdrawByOrigin for one request of the origin: it cancels the request when it is
-// still pending and says whether it did (false: it was decided meanwhile, or is another origin's).
-func WithdrawOne(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error) {
-	rows, err := tx.Query(ctx, `UPDATE action_requests SET status = 'cancelled', decided_by = $3,
-		decided_at = now(), error_code = $4 WHERE id = $5 AND status = 'pending' AND origin_kind = $1 AND origin_id = $2
-		RETURNING `+endedColumns, originKind, originID, actor, reason, requestID)
-	if err != nil {
-		return false, fmt.Errorf("withdraw action request: %w", err)
-	}
-	ended, err := collectEnded(rows)
-	if err != nil {
-		return false, fmt.Errorf("withdraw action request: %w", err)
-	}
-	for _, r := range ended {
-		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID), auditDetail(r, map[string]any{
-			"reason": reason, "requested_by": r.RequestedBy, "origin_kind": originKind, "origin_id": originID,
-		})); err != nil {
-			return false, err
-		}
-	}
-	return len(ended) > 0, nil
 }

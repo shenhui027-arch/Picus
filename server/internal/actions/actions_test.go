@@ -432,7 +432,7 @@ func TestApprovalPastItsWindowDoesNotRun(t *testing.T) {
 	if n := e.devs.callCount(); n != 0 {
 		t.Fatalf("edge called %d times", n)
 	}
-	if r := e.request(1); r.Status != StatusExpired || r.ErrorCode != "execute_deadline" || r.StartedAt != nil {
+	if r := e.request(1); r.Status != StatusExpired || r.ErrorCode != "execute_deadline" || r.StartedAt != nil || r.FinishedAt == nil {
 		t.Fatalf("got %+v", r)
 	}
 	if got := e.audit(); got[len(got)-1] != "system action.expire action_request:1" {
@@ -450,8 +450,15 @@ func TestWithdrawingAnApprovedRequest(t *testing.T) {
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol)
 
 	// Withdrawn by the approver before the worker gets to it: the Edge is never called.
-	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/cancel", ``, carol); got["status"] != "cancelled" || got["can_cancel"] != false {
+	approved := e.request(1)
+	if approved.FinishedAt != nil || approved.DecidedAt == nil {
+		t.Fatalf("approval closed the request: %+v", approved)
+	}
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/cancel", ``, carol); got["status"] != "cancelled" || got["can_cancel"] != false || got["finished_at"] == nil {
 		t.Fatalf("cancel approved: %v", got)
+	}
+	if r := e.request(1); r.DecidedAt == nil || !r.DecidedAt.Equal(*approved.DecidedAt) || r.FinishedAt == nil || r.FinishedAt.Before(*r.DecidedAt) {
+		t.Fatalf("lost original decision or withdrawal: %+v", r)
 	}
 	if err := e.module.execute(context.Background(), 1); err != nil {
 		t.Fatal(err)
@@ -491,8 +498,8 @@ func TestExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[int64]string{1: StatusExpired, 2: StatusExpired, 3: StatusPending} {
-		if got := e.request(id).Status; got != want {
-			t.Errorf("request %d: %s, want %s", id, got, want)
+		if got := e.request(id); got.Status != want || (got.FinishedAt != nil) != (want == StatusExpired) {
+			t.Errorf("request %d: %s, finished %v, want %s", id, got.Status, got.FinishedAt, want)
 		}
 	}
 	got := e.audit()
@@ -509,13 +516,14 @@ func TestRejectAndCancel(t *testing.T) {
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
 	rejected := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/reject", `{"note":"先看日志"}`, carol)
-	if rejected["status"] != "rejected" || rejected["decision_note"] != "先看日志" {
+	if rejected["status"] != "rejected" || rejected["decision_note"] != "先看日志" ||
+		rejected["finished_at"] == nil || rejected["finished_at"] != rejected["decided_at"] {
 		t.Fatalf("rejected %v", rejected)
 	}
 	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/2/cancel", ``, carol); got["code"] != "actions.cannot_cancel" {
 		t.Fatalf("cancel by another operator: %v", got)
 	}
-	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/cancel", ``, admin); got["status"] != "cancelled" {
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/cancel", ``, admin); got["status"] != "cancelled" || got["finished_at"] == nil {
 		t.Fatalf("cancel by admin: %v", got)
 	}
 	if got := e.audit(); got[2] != "carol action.reject action_request:1" || got[3] != "root action.cancel action_request:2" {
@@ -1583,11 +1591,23 @@ func TestWorkflowRequestsBelongToTheirStep(t *testing.T) {
 	}); err != nil || !withdrawn {
 		t.Fatalf("withdraw: %v %v", withdrawn, err)
 	}
-	if got := e.request(first.ID).Status; got != StatusCancelled {
-		t.Fatalf("timed-out step's request is %s", got)
+	ended := e.request(first.ID)
+	if ended.Status != StatusCancelled || ended.FinishedAt == nil {
+		t.Fatalf("timed-out step's request: %+v", ended)
 	}
 	if got := e.request(second.ID).Status; got != StatusPending {
 		t.Fatalf("the other step's request is %s", got)
+	}
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		return WithdrawByOrigin(ctx, tx, "system", OriginWorkflow, 9, "workflow_run_interrupted")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.request(second.ID); got.Status != StatusCancelled || got.FinishedAt == nil {
+		t.Fatalf("run ended without closing the other request: %+v", got)
+	}
+	if got := e.request(first.ID); got.FinishedAt == nil || !got.FinishedAt.Equal(*ended.FinishedAt) || got.ErrorCode != "workflow_step_timeout" {
+		t.Fatalf("already withdrawn request changed: %+v", got)
 	}
 }
 

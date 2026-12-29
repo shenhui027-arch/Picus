@@ -557,7 +557,7 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx, timezone string) (int64,
 		`+interruptStepsSQL+` AND run_id IN (SELECT id FROM affected)
 	), withdrawn AS (
 		UPDATE action_requests SET status = 'cancelled', decided_by = 'system',
-			decided_at = now(), error_code = 'workflow_run_interrupted'
+			decided_at = now(), finished_at = now(), error_code = 'workflow_run_interrupted'
 		WHERE status = 'pending' AND origin_kind = $2 AND origin_id IN (SELECT id FROM affected)
 		RETURNING id, action, requested_by, origin_kind, origin_id, error_code
 	), audited AS (

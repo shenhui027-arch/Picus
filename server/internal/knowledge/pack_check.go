@@ -55,9 +55,9 @@ type packPathState struct {
 	doc      packDocument
 }
 
-func (s *store) packPath(ctx context.Context, filePath string) (packPathState, error) {
+func packPath(ctx context.Context, db knowledgeDB, filePath string) (packPathState, error) {
 	var p packPathState
-	err := s.pool.QueryRow(ctx, `SELECT id, sha256, imported_from, repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case',
+	err := db.QueryRow(ctx, `SELECT id, sha256, imported_from, repo_id IS NULL AND incident_id IS NULL AND doc_type <> 'case',
 		doc_type, service, environment, owner, source, to_char(verified_at, 'YYYY-MM-DD')
 		FROM knowledge_documents WHERE path = $1`, filePath).Scan(&p.id, &p.doc.SHA256, &p.origin, &p.imported,
 		&p.doc.Type, &p.doc.Service, &p.doc.Environment, &p.doc.Owner, &p.doc.Source, &p.doc.VerifiedAt)
@@ -133,7 +133,7 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 		return plan, read, err
 	}
 	for _, d := range docs {
-		p, err := m.store.packPath(ctx, d.Path)
+		p, err := packPath(ctx, m.store.pool, d.Path)
 		if err != nil {
 			return plan, read, err
 		}
@@ -173,17 +173,17 @@ func (m *Module) checkPack(ctx context.Context, input io.Reader, trust packTrust
 	plan.Mirror.Count = len(plan.MirrorPaths)
 	plan.Mirror.Paths = slices.Clone(plan.MirrorPaths[:min(20, len(plan.MirrorPaths))])
 	plan.ManifestHash = read.manifestHash
-	plan.Vectors, _, err = m.packVectors(ctx, read)
+	plan.Vectors, _, err = packVectors(ctx, m.store.pool, read)
 	return plan, read, err
 }
 
-func (m *Module) packVectors(ctx context.Context, read packRead) (packVectorPlan, *embeddingSpace, error) {
+func packVectors(ctx context.Context, db knowledgeDB, read packRead) (packVectorPlan, *embeddingSpace, error) {
 	decision := packVectorPlan{Decision: "none"}
 	if read.space == nil {
 		return decision, nil, nil
 	}
 	decision.Decision, decision.Reason = "discard", "no_model"
-	sp, err := scanSpace(m.store.pool.QueryRow(ctx, `SELECT `+spaceColumns+` FROM knowledge_embedding_spaces
+	sp, err := scanSpace(db.QueryRow(ctx, `SELECT `+spaceColumns+` FROM knowledge_embedding_spaces
 		WHERE state IN ('active', 'building') ORDER BY (state = 'active') DESC, id DESC LIMIT 1`))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return decision, nil, nil

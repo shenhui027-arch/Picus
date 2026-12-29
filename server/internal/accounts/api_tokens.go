@@ -32,9 +32,11 @@ func (m *Module) createAPIToken(w http.ResponseWriter, r *http.Request, actor au
 	case errors.Is(err, auth.ErrInvalidAPITokenName):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "settings.api_token_name", "名称须为 1 到 60 个字符，且不能包含控制字符")
 	case errors.Is(err, auth.ErrInvalidAPITokenScope):
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "settings.api_token_scope", "资源范围无效或重复")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "settings.api_token_scope", "请至少选择一个有效的资源范围，且不能重复")
 	case errors.Is(err, auth.ErrInvalidAPITokenExpiry):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "settings.api_token_expiry", "过期时间须在未来 365 天内")
+	case errors.Is(err, auth.ErrAPITokenIssuer):
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "auth.forbidden", "没有权限执行这个操作")
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	default:

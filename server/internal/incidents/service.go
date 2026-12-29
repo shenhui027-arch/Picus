@@ -511,10 +511,15 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 	return nil
 }
 
-// act runs a person's action ("acknowledge", "resolve" or "close") on an incident. takeover
-// lets an acknowledge replace someone else as the assignee; confirmFiring lets a resolve leave
-// external alerts firing.
-func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover, confirmFiring bool) error {
+type actionInput struct {
+	Note             string `json:"note"`
+	Takeover         bool   `json:"takeover"`
+	ExpectedAssignee string `json:"expected_assignee"` // username shown in the takeover confirmation
+	ConfirmFiring    bool   `json:"confirm_firing"`    // resolve only
+}
+
+// act runs a person's action ("acknowledge", "resolve" or "close") on an incident.
+func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, input actionInput) error {
 	actor := cmp.Or(user.DisplayName, user.Username)
 	audit := "incident." + action
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -533,6 +538,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		}
 		var code string
 		var params map[string]any
+		var auditDetail map[string]any
 		var changes []Change
 		switch action {
 		case "acknowledge":
@@ -540,22 +546,30 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				return conflictError{code: "closed_cannot_acknowledge", text: "事件已关闭，不能认领"}
 			}
 			code = TimelineAcknowledged
+			// Check the confirmed identity against the locked row. A stale takeover must never
+			// turn into a first claim or acknowledge a later reopening on a retry.
 			switch inc.Assignee {
 			case "":
+				if input.Takeover || input.ExpectedAssignee != "" {
+					return conflictError{code: "assignee_cleared", text: "事件当前无人认领，请重新认领"}
+				}
 			case user.Username:
 				// A reopened incident keeps its assignee and fires again; acknowledging it is
 				// the only re-acknowledge that changes anything.
-				if inc.Status != StatusFiring {
+				if inc.Status != StatusFiring || input.Takeover || (input.ExpectedAssignee != "" && input.ExpectedAssignee != user.Username) {
 					return conflictError{code: "already_assignee", text: "你已经是这个事件的负责人"}
 				}
 			default:
-				// Explicit, so two people acknowledging at once cannot silently take it from each other.
 				previous := cmp.Or(inc.AssigneeName, inc.Assignee)
-				if !takeover {
-					return conflictError{code: "assigned_to_other", text: "事件已由 " + previous + " 认领，要接手请确认"}
+				if !input.Takeover || input.ExpectedAssignee != inc.Assignee {
+					return conflictError{
+						code: "assigned_to_other", text: "事件已由 " + previous + " 认领，要接手请确认",
+						params: map[string]any{"assignee": inc.Assignee, "assignee_name": previous},
+					}
 				}
 				code, params = TimelineTakenOver, map[string]any{"previous": previous}
 				audit = "incident.takeover"
+				auditDetail = map[string]any{"previous_assignee": inc.Assignee, "assignee": user.Username}
 			}
 			status := inc.Status
 			if status == StatusFiring {
@@ -579,7 +593,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			code = TimelineMarkedResolved
 			if firing > 0 {
 				params = map[string]any{"count": firing}
-				if !confirmFiring {
+				if !input.ConfirmFiring {
 					return conflictError{code: "alerts_still_firing", text: fmt.Sprintf("仍有 %d 条告警在触发，请确认是否标记恢复", firing), params: params}
 				}
 				code = TimelineMarkedResolvedWhileFiring
@@ -616,10 +630,10 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		default:
 			return fmt.Errorf("unknown action %q", action)
 		}
-		if err := addTimeline(ctx, tx, id, "human", actor, code, params, note); err != nil {
+		if err := addTimeline(ctx, tx, id, "human", actor, code, params, input.Note); err != nil {
 			return err
 		}
-		if err := auth.AuditIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id), auditDetail); err != nil {
 			return err
 		}
 		if action == "resolve" {

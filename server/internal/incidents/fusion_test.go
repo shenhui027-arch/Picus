@@ -1245,7 +1245,7 @@ func TestManualEndsDoNotMakeFlapping(t *testing.T) {
 	for i := range 3 {
 		a := firing("ConnTrack", "fp1", base.Add(time.Duration(i)*time.Hour), "host", "node-9")
 		e.mustSend(a)
-		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, "", false, true); err != nil {
+		if err := e.service.act(ctx, e.incidentOf("ConnTrack", "node-9").ID, "resolve", auth.User{Username: "ops"}, actionInput{ConfirmFiring: true}); err != nil {
 			t.Fatal(err)
 		}
 		e.mustSend(resolved(a))

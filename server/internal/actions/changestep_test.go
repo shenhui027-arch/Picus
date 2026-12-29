@@ -171,10 +171,16 @@ func TestClaimChangeStep(t *testing.T) {
 func TestChangeStepEndedHook(t *testing.T) {
 	e := newEnv(t)
 	e.login("alice", "operator")
+	e.login("bob", "operator")
 	ctx := context.Background()
 	user := auth.User{ID: 1, Username: "alice"}
 	var got []string
-	e.module.OnChangeEnded(func(_ context.Context, r Request) { got = append(got, r.Status) })
+	e.module.OnChangeEnded(func(_ context.Context, r Request) {
+		if r.FinishedAt == nil {
+			t.Errorf("%s change request %d has no finish time", r.Status, r.ID)
+		}
+		got = append(got, r.Status)
+	})
 	// The end hook also works when no general result hook has been registered.
 	r := fileTestChangeStep(t, e, user, time.Now().Add(time.Minute))
 	if _, err := e.module.decide(ctx, r.ID, auth.User{ID: 2, Username: "bob"}, false, "reject", nil); err != nil {

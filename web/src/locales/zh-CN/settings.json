@@ -30,9 +30,9 @@
     "expiresAt": "过期时间",
     "lastUsed": "最后使用",
     "neverUsed": "未使用",
-    "allScopes": "所有可用范围",
+    "noScopes": "未授予任何范围",
     "scopeSeparator": "、",
-    "scopeHint": "不勾选时，允许读取所有可用范围。",
+    "scopeHint": "至少选择一项。令牌只能读取勾选的资源。",
     "expiryHint": "使用浏览器本地时间，最长 365 天。",
     "scopes": {
       "incidents": "事件",
@@ -43,6 +43,7 @@
     "status": {
       "label": "状态",
       "active": "有效",
+      "unusable": "不可用",
       "expired": "已过期",
       "revoked": "已吊销"
     },
@@ -59,7 +60,7 @@
   },
   "errors": {
     "api_token_name": "名称须为 1 到 60 个字符，且不能包含控制字符",
-    "api_token_scope": "资源范围无效或重复",
+    "api_token_scope": "请至少选择一个有效的资源范围，且不能重复",
     "api_token_expiry": "过期时间须在未来 365 天内",
     "api_token_not_found": "令牌不存在或已吊销"
   },

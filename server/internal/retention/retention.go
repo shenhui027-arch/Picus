@@ -148,17 +148,26 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		{"topology_presence_changes", "at", "", w.cfg.TopologyChangesDays},
 		{"topology_removals", "removed_at", "", topologyRemovalsDays},
 		{"edge_enrollment_tokens", "expires_at", "", enrollmentTokensDays},
+		// Report results and postmortem dispositions are read live. Check owners
+		// and all frozen page versions before LIMIT so they never consume a batch.
 		{"action_requests", "finished_at", `AND d.finished_at IS NOT NULL
 			AND d.source <> 'change_run'
 			AND d.status IN ('succeeded', 'failed', 'unknown', 'rejected', 'expired', 'cancelled')
 			AND NOT EXISTS (SELECT 1 FROM change_runs r WHERE r.group_request_id = d.id)
 			AND NOT EXISTS (SELECT 1 FROM change_run_steps s WHERE s.request_id = d.id)
+			AND NOT EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = d.incident_id)
+			AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = d.incident_id AND i.status IN ('firing', 'acknowledged'))
+			AND (d.origin_kind <> 'investigation' OR NOT EXISTS (
+				SELECT 1 FROM investigation_reports r WHERE r.id = d.origin_id
+			))
+			AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE page_approval_ids(v.resolved) @> jsonb_build_array(d.id))
 			AND (d.origin_kind <> 'workflow' OR NOT EXISTS (
 				SELECT 1 FROM workflow_runs r WHERE r.id = d.origin_id AND r.status IN ('queued', 'running', 'waiting')
 			))`, w.cfg.AuditDays},
 		{"local_alerts", "ends_at", "AND d.done", w.cfg.LocalAlertsDays},
 		// The last applied delivery is also the target's current version for display and deduplication.
 		{"managed_deliveries", "finished_at", `AND d.status IN ('applied', 'failed', 'unknown', 'rejected', 'superseded', 'cancelled')
+			AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE page_approval_ids(v.resolved) @> jsonb_build_array(d.approval_id))
 			AND (d.status <> 'applied' OR EXISTS (
 				SELECT 1 FROM managed_deliveries newer WHERE newer.target_id = d.target_id AND newer.id > d.id AND newer.status = 'applied'
 			))`, w.cfg.ManagedDeliveriesDays},

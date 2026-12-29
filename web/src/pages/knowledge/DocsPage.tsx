@@ -1,10 +1,10 @@
 import { ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Badge, Button, EmptyState, Expand, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, ToggleChips, Tooltip } from '../../ui';
-import { docTypes, documentLink, fileUrl, hitLink, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
+import { Badge, Button, EmptyState, Expand, FilterSelect, gridRow, IconButton, InfoTip, PageHeader, PinnedPage, Switch, TagCell, ToggleChips, Tooltip } from '../../ui';
+import { docTypes, documentLink, fileUrl, hitLink, linkedSearchModels, searchLinkParams, searchModelChoices, searchModelParams, useDocument, useKnowledgeStats, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchModels, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, needsReview, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DocumentBody } from './DocumentBody';
@@ -12,20 +12,21 @@ import { ImportDialog } from './ImportDialog';
 import { KnowledgeTabs } from './KnowledgeTabs';
 import { percent, useReasonText } from './VectorIndexPanel';
 
-const semanticKey = 'picus.docs.semantic';
+const modelsKey = 'picus.docs.searchModels';
 
-/** The remembered choice of the semantic switch; on unless it was turned off. */
-function readSemanticWanted(): boolean {
+function readSearchModels(): SearchModels {
   try {
-    return localStorage.getItem(semanticKey) !== 'off';
+    const saved = localStorage.getItem(modelsKey);
+    // The former semantic switch controlled vectors only.
+    return searchModelChoices.find(value => value === saved) ?? (localStorage.getItem('picus.docs.semantic') === 'off' ? 'rerank' : 'site');
   } catch {
-    return true;
+    return 'site';
   }
 }
 
-function rememberSemanticWanted(value: boolean) {
+function rememberSearchModels(value: SearchModels) {
   try {
-    localStorage.setItem(semanticKey, value ? 'on' : 'off');
+    localStorage.setItem(modelsKey, value);
   } catch {
     // Not remembered; the choice still holds for this visit.
   }
@@ -38,7 +39,26 @@ function isDocType(value: string | null): value is DocType {
 /** The document search page: keyword box, type filter, result list and a preview of the chosen document. */
 export function DocsPage() {
   const { t } = useTranslation('knowledge');
-  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [incoming, setParams] = useSearchParams();
+  const [preferredModels, setPreferredModels] = useState(readSearchModels);
+  const models = linkedSearchModels(preferredModels, incoming);
+  const params = useMemo(() => searchLinkParams(incoming, models), [incoming, models]);
+  const lastLocation = useRef<string | null>(null);
+  useEffect(() => {
+    // An explicit choice already navigates. Only normalize newly arrived links, once per visit.
+    if (lastLocation.current === location.key) return;
+    lastLocation.current = location.key;
+    if (params !== incoming) {
+      void navigate({ search: params.toString(), hash: location.hash }, { replace: true, state: location.state, preventScrollReset: true });
+    }
+  }, [incoming, params, location, navigate]);
+
+  function updateParams(changes: Record<string, string | undefined>) {
+    setParams(withParams(params, changes), { replace: true });
+  }
+
   const q = params.get('q') ?? '';
   const typeParam = params.get('type');
   const type: DocType | '' = isDocType(typeParam) ? typeParam : '';
@@ -46,7 +66,6 @@ export function DocsPage() {
   const attrs = readAttrFilter(params);
 
   const [input, setInput] = useState(q);
-  const [semanticWanted, setSemanticWanted] = useState(readSemanticWanted);
   const [importing, setImporting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLElement>(null);
@@ -56,20 +75,16 @@ export function DocsPage() {
   const stats = useKnowledgeStats();
   const { canImport } = useKnowledgeAccess();
   const index = useVectorIndex();
-  // The switch is dead while there is nothing to search with; the search then says why.
-  const indexState = index.data?.state;
-  const indexOff = indexState === 'off' || indexState === 'unavailable';
-  const semanticAvailable = indexState !== undefined && !indexOff;
-  const semantic = semanticAvailable && semanticWanted;
   const neighbors = params.get('neighbors') === '1';
-  const search = useSearch({ q, type, ...attrs, semantic: indexOff || semanticWanted, neighbors });
+  const search = useSearch({ q, type, ...attrs, neighbors }, models);
   const first = search.data?.pages[0];
   const reasonText = useReasonText();
-  const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
-  const chooseSemantic = (value: boolean) => {
-    setSemanticWanted(value);
-    rememberSemanticWanted(value);
-    setParams(current => withParams(current, { doc: '' }), { replace: true });
+  const vectorUnavailable = (models === 'site' || models === 'vector') && (index.data?.state === 'off' || index.data?.state === 'unavailable');
+  const modelTip = [t(`docs.models.tip.${models}`), vectorUnavailable && reasonText(index.data?.reason || 'not_configured')].filter(Boolean).join(' ');
+  const chooseModels = (value: SearchModels) => {
+    setPreferredModels(value);
+    rememberSearchModels(value);
+    updateParams({ ...searchModelParams(value), doc: '' });
   };
 
   useEffect(() => {
@@ -82,27 +97,27 @@ export function DocsPage() {
   function commit(text: string) {
     const trimmed = text.trim();
     if (trimmed === currentQ.current) return;
-    setParams(current => withParams(current, { q: trimmed, doc: '' }), { replace: true });
+    updateParams({ q: trimmed, ...searchModelParams(models), doc: '' });
   }
 
   // Search once typing pauses.
   useEffect(() => {
     const handle = setTimeout(() => commit(input), 300);
     return () => clearTimeout(handle);
-  }, [input]);
+  }, [input, models, params]);
 
   function chooseType(next: DocType | '') {
-    setParams(current => withParams(current, { type: next, doc: '' }), { replace: true });
+    updateParams({ type: next, doc: '' });
   }
 
   function chooseAttrs(change: Partial<AttrFilter>) {
-    setParams(current => withParams(current, { ...change, doc: '' }), { replace: true });
+    updateParams({ ...change, doc: '' });
   }
 
   // A new search or filter shows its results from the top.
   useEffect(() => {
     listRef.current?.scrollTo({ top: 0 });
-  }, [q, type, attrs.service, attrs.environment, semanticWanted, neighbors]);
+  }, [q, type, attrs.service, attrs.environment, models, neighbors]);
 
   const items = useMemo(() => {
     const seen = new Set<number>();
@@ -166,14 +181,18 @@ export function DocsPage() {
             />
             <AttrFilters value={attrs} onChange={chooseAttrs} />
             <div className="ml-auto flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted">
-              {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
-              <div className="flex items-center gap-2">
-                <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
-                <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
-                {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
+              {hasQuery && first && <SemanticStatus semantic={first.semantic} />}
+              <div className="flex min-w-0 items-center gap-1">
+                <FilterSelect<SearchModels>
+                  label={t('docs.models.label')}
+                  value={models}
+                  onChange={chooseModels}
+                  options={searchModelChoices.map(value => ({ value, label: t(`docs.models.${value}`) }))}
+                />
+                <InfoTip>{modelTip}</InfoTip>
               </div>
               <div className="flex items-center gap-2">
-                <Switch id="docs-neighbors" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
+                <Switch id="docs-neighbors" checked={neighbors} onCheckedChange={value => updateParams({ neighbors: value ? '1' : '' })} />
                 <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
               </div>
             </div>
@@ -212,7 +231,7 @@ export function DocsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', service: '', environment: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
+          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || attrs.service !== '' || attrs.environment !== '' ? <Button onClick={() => updateParams({ type: '', service: '', environment: '', doc: '' })}>{t('docs.empty.clearType')}</Button> : undefined}>
             {first && !first.semantic.used && (first.semantic.reason === 'timeout' || first.semantic.reason === 'query_failed') && t(`docs.empty.semantic.${first.semantic.reason}`)}
           </EmptyState>
         </div>
@@ -370,7 +389,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
 }
 
 /** One small mark above the results: how the semantic route took part, with the reason or the coverage on hover. */
-function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted: boolean }) {
+function SemanticStatus({ semantic }: { semantic: SearchSemantic }) {
   const { t } = useTranslation('knowledge');
   const reasonText = useReasonText();
   const used = semantic.used;
@@ -379,7 +398,7 @@ function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted
   if (unreliable) {
     lines.push(reasonText('fingerprint_mismatch'));
   } else if (!used) {
-    lines.push(reasonText(semantic.reason || (wanted ? '' : 'disabled_by_request')));
+    lines.push(reasonText(semantic.reason));
   } else if (semantic.state === 'partial' || semantic.state === 'building') {
     lines.push(t('docs.semantic.partialTip', { count: semantic.pending }));
   } else if (semantic.coverage !== null) {

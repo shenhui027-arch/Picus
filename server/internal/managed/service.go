@@ -364,18 +364,16 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	var delivery Delivery
 	var stale bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if approve {
-			allowed, err := user.CanDelegate(ctx, tx, "admin")
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return refusal(http.StatusForbidden, "managed.forbidden", "没有权限批准下发")
-			}
+		allowed, err := user.CanDelegate(ctx, tx, "admin")
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return refusal(http.StatusForbidden, "managed.forbidden", "没有权限审批下发")
 		}
 		var enabled bool
 		var version int64
-		err := tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled, &version)
+		err = tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
 		}
@@ -447,7 +445,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 }
 
 func (m *Module) MayDecide(d Delivery, user auth.User) bool {
-	return d.Status == StatusPending && user.Can("admin") && (!d.requestedBy(user) || m.selfApproval())
+	return d.Status == StatusPending && !user.MustChangePassword && user.Can("admin") && (!d.requestedBy(user) || m.selfApproval())
 }
 
 func (d Delivery) requestedBy(user auth.User) bool {

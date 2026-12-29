@@ -25,6 +25,7 @@ export function KnowledgeTabs({ activeTab }: { activeTab: KnowledgeTab }) {
         q: '',
         doc: '',
         semantic: '',
+        rerank: '',
         neighbors: '',
       });
     }

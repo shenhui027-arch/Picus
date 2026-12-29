@@ -422,6 +422,7 @@ func TestQuarantineRestored(t *testing.T) {
 		"skipped:run_ended", "unknown:interrupted", "unknown:interrupted", "failed:interrupted", "succeeded:", "succeeded:")
 	check(`SELECT array_agg(status || ':' || error_code ORDER BY id) FROM action_requests`,
 		"cancelled:workflow_run_interrupted", "pending:", "pending:")
+	check(`SELECT array_agg(status ORDER BY id) FROM action_requests WHERE finished_at = decided_at`, "cancelled")
 	check(`SELECT array_agg(kind ORDER BY id) FROM jobs`, "workflow_tick", "other")
 	check(`SELECT array_agg(action ORDER BY action) FROM audit_log`, "action.cancel", "workflow.interrupt", "workflow.interrupt", "workflow.interrupt")
 	check(`SELECT array_agg(name ORDER BY id) FROM workflows WHERE

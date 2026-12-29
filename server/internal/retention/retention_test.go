@@ -437,6 +437,104 @@ func TestRetention(t *testing.T) {
 	check(0, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('old-applied', 'old-failed', 'old-unknown')`, target)
 }
 
+func TestRetentionActionRequests(t *testing.T) {
+	db := testdb.New("retention_approvals")
+	t.Cleanup(db.Close)
+	pool, ctx := db.Pool(t), t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := jobs.New(pool, log)
+	w := worker{
+		pool: pool, log: log, cfg: config.Retention{AuditDays: 30, ManagedDeliveriesDays: 30},
+		changes:         changerun.New(pool, queue, nil, actions.New(pool, queue, nil, nil, log), log, changerun.Options{}),
+		maxRowsPerTable: 5, batchPause: -1,
+	}
+	now := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int, sql string) {
+		t.Helper()
+		var got int
+		if err := pool.QueryRow(ctx, sql).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: got %d, want %d, err %v", sql, got, want, err)
+		}
+	}
+	// Older protected rows outnumber the per-run cap. The six eligible statuses
+	// still drain in two passes, without touching missing timestamps or the cutoff.
+	exec(`WITH wf AS (INSERT INTO workflows (name, trigger_type) VALUES ('test', 'manual') RETURNING id),
+		runs AS (INSERT INTO workflow_runs (workflow_id, version, trigger_kind, status)
+			SELECT id, 1, 'manual', unnest(ARRAY['queued','running','waiting']) FROM wf RETURNING id)
+		INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status,
+			expires_at, finished_at, origin_kind, origin_id)
+		SELECT 'diag.collect', '[]', 'low', 1, 'workflow', 'workflow', 'op', 'cancelled',
+			'2025-01-01', '2025-01-01', 'workflow', id FROM runs;
+		INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at, finished_at)
+		SELECT 'diag.collect', '[]', 'low', 1, name, 'manual', 'op', state, '2025-01-01', ended
+		FROM (VALUES ('source','expired',timestamptz '2025-01-01'), ('link','rejected','2025-01-01'),
+			('group','cancelled','2025-01-01'), ('step','expired','2025-01-01'),
+			('report','succeeded','2025-01-01'), ('postmortem','failed','2025-01-01'),
+			('incident','unknown','2025-01-01'), ('boundary','rejected','2026-01-01 00:00:00+00'),
+			('no-event','cancelled',NULL), ('pending','pending',NULL), ('approved','approved',NULL), ('running','running',NULL)
+		) AS f(name,state,ended);
+		INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at, finished_at)
+		SELECT 'diag.collect', '[]', 'low', 1, 'eligible', 'manual', 'op', state, '2025-10-01', '2025-10-01'
+		FROM unnest(ARRAY['succeeded','failed','unknown','rejected','expired','cancelled']) AS state`)
+
+	// Even a legacy request with a non-change source must respect the FK owners.
+	exec(`WITH person AS (INSERT INTO users (username, password_hash, role) VALUES ('op', 'test', 'operator') RETURNING id),
+		rev AS (INSERT INTO change_skill_revisions (skill_name, revision, component, source_outcome, source_closed_at, evidence, plan, author_id)
+			SELECT 'test', 1, 'test', 'success', now(), '{}', '{}', id FROM person RETURNING id),
+		run AS (INSERT INTO change_runs (revision_id, skill_name, revision, content_digest, component, from_version, to_version,
+			bindings, plan, plan_digest, scope_key, requested_by_id, requested_by, expires_at, group_request_id)
+			SELECT rev.id, 'test', 1, 'digest', 'test', 'v1', 'v2', '{}', '{}', 'plan', 'scope', person.id, 'op', now(), a.id
+			FROM rev CROSS JOIN person CROSS JOIN action_requests a WHERE a.reason = 'group' RETURNING id)
+		INSERT INTO change_run_steps (run_id, seq, plan_step, role, device_id, phase, approval, request_id)
+		SELECT run.id, 1, 'step', 'node', 1, 'change', 'per_step', a.id FROM run CROSS JOIN action_requests a WHERE a.reason = 'step'`)
+	exec(`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+		VALUES ('current', 'test', 'P2', 'firing', now(), now()), ('history', 'test', 'P2', 'closed', now(), now());
+		INSERT INTO postmortems (incident_id) SELECT id FROM incidents WHERE group_key = 'history';
+		INSERT INTO investigation_reports (incident_id, trigger, status) SELECT id, 'manual', 'confirmed' FROM incidents WHERE group_key = 'history';
+		UPDATE action_requests SET origin_kind = 'investigation', origin_id = (SELECT id FROM investigation_reports) WHERE reason = 'report';
+		UPDATE action_requests SET incident_id = (SELECT incident_id FROM postmortems) WHERE reason = 'postmortem';
+		UPDATE action_requests SET incident_id = (SELECT id FROM incidents WHERE group_key = 'current') WHERE reason = 'incident'`)
+	// Only the older page version references these requests. Its source access
+	// and the resolved action link remain valid until the version is pruned.
+	exec(`WITH device AS (INSERT INTO devices (name) VALUES ('retention') RETURNING id),
+		target AS (INSERT INTO managed_targets (kind, device_id, created_by, updated_by)
+			SELECT 'prometheus_rules', id, 'op', 'op' FROM device RETURNING id)
+		INSERT INTO managed_deliveries (target_id, sha256, size, status, trigger, requested_by, requested_at, finished_at)
+		SELECT id, 'test', 0, 'rejected', 'manual', 'op', '2025-01-01', '2025-01-01' FROM target;
+		INSERT INTO pages (kind, source_type, source_id, visibility, language, current_version)
+		SELECT 'investigation', 'report', id, 'platform', 'en', 2 FROM investigation_reports;
+		INSERT INTO page_versions (page_id, version, doc, resolved, publish_key, status, object, language, min_role, cover)
+		SELECT id, 1, '{}', json_build_object('sources', json_build_array(
+			json_build_object('source_type', 'approval', 'source_id', (SELECT id FROM action_requests WHERE reason = 'source')),
+			json_build_object('source_type', 'approval', 'source_id', (SELECT approval_id FROM managed_deliveries))),
+			'blocks', json_build_array(json_build_object('type', 'action_list', 'data', json_build_object('items',
+				json_build_array(json_build_object('kind', 'approval', 'request_id', (SELECT id FROM action_requests WHERE reason = 'link'))))))),
+			'old', 'confirmed', '', 'en', 'viewer', '[]' FROM pages;
+		INSERT INTO page_versions (page_id, version, doc, resolved, publish_key, status, object, language, min_role, cover)
+		SELECT id, 2, '{}', '{}', 'new', 'confirmed', '', 'en', 'viewer', '[]' FROM pages`)
+	for _, remaining := range []int{1, 0, 0} {
+		if err := w.purge(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		check(remaining, `SELECT count(*) FROM action_requests WHERE reason = 'eligible'`)
+		check(15, `SELECT count(*) FROM action_requests WHERE reason <> 'eligible'`)
+		check(1, `SELECT count(*) FROM managed_deliveries`)
+	}
+	exec(`DELETE FROM page_versions WHERE version = 1;
+		UPDATE workflow_runs SET status = 'interrupted', finished_at = now()`)
+	if err := w.purge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	check(0, `SELECT count(*) FROM action_requests WHERE reason IN ('source', 'link', 'workflow')`)
+	check(0, `SELECT count(*) FROM managed_deliveries`)
+}
+
 func TestRetentionExtraTablesAndRowCap(t *testing.T) {
 	pool := database.Pool(t)
 	ctx := t.Context()

@@ -301,7 +301,7 @@ func (m *Module) semanticEmbedding(ctx context.Context, status indexStatus, info
 	}
 	// While a new model builds, search stays on the active space, so the query is embedded by the
 	// active space's own model (whose host the admin confirmed when that space was made).
-	if cfg, err = m.configForSpace(ctx, *active, cfg); err != nil {
+	if cfg, err = m.configForSpace(ctx, nil, *active, cfg); err != nil {
 		info.State, info.Reason = "unavailable", "model_changed"
 		return nil, llm.EmbeddingConfig{}
 	}
@@ -338,20 +338,51 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 	return hits, facets
 }
 
-func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
-	if m.models == nil {
-		return llm.RerankConfig{}, "not_configured"
+// The request can restrict each stage independently. Only the administrator's
+// confirmed models can supply an index or a reranker to the search paths below.
+type searchPlan struct {
+	index    *indexStatus
+	reranker llm.Reranker
+	info     semanticInfo
+}
+
+func (m *Module) planSearch(ctx context.Context, semantic, rerank bool, offset int) (searchPlan, error) {
+	if !semantic && !rerank {
+		// Local search does not even need to resolve model configurations.
+		return searchPlan{info: semanticInfo{State: "off", Reason: "disabled_by_request", RerankReason: "disabled_by_request"}}, nil
+	}
+	status, err := m.cachedStatus(ctx)
+	if err != nil {
+		return searchPlan{}, err
+	}
+	plan := searchPlan{info: semanticStatus(status)}
+	if !semantic {
+		plan.info.Reason = "disabled_by_request"
+	} else if status.State != "off" && status.State != "unavailable" {
+		plan.index = &status
+	}
+	switch {
+	case !rerank:
+		plan.info.RerankReason = "disabled_by_request"
+		return plan, nil
+	case offset >= rerankCandidates:
+		// Sorting the head cannot affect this page. Do not send it again.
+		plan.info.RerankReason = ""
+		return plan, nil
+	case m.models == nil:
+		return plan, nil
 	}
 	cfg, err := m.models.Rerank(ctx)
 	if err != nil {
-		reason := modelErrorReason(err)
-		if reason == "query_failed" {
-			reason = "failed"
+		plan.info.RerankReason = modelErrorReason(err)
+		if plan.info.RerankReason == "query_failed" {
+			plan.info.RerankReason = "failed"
 			m.log.Warn("knowledge rerank configuration failed")
 		}
-		return cfg, reason
+		return plan, nil
 	}
-	return cfg, ""
+	plan.reranker, plan.info.RerankReason = cfg.Reranker, ""
+	return plan, nil
 }
 
 // Reranking scores the first rerankCandidates fused documents, as Open WebUI reranks its top 10.
@@ -369,7 +400,7 @@ func rerankPassageTokens(query string) int {
 	return max(rerankPairTokens-estimateTokens(query)-8, 128)
 }
 
-func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
+func (m *Module) rerankOrder(ctx context.Context, reranker llm.Reranker, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
 	if len(order) == 0 {
 		return false, ""
 	}
@@ -380,7 +411,7 @@ func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query st
 		c := chunks[id]
 		documents[i], _ = fitInput(embedInput(c.document.Title, c.headingPath, c.content), budget)
 	}
-	scores, err := cfg.Reranker.Rerank(ctx, query, documents)
+	scores, err := reranker.Rerank(ctx, query, documents)
 	if err != nil {
 		reason := modelErrorReason(err)
 		if reason == "query_failed" {
@@ -463,21 +494,10 @@ func fusedCounts(hits, facetHits []fusedHit) (int, map[string]int) {
 
 const hybridCandidateLimit = 200
 
-func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, docType string, scope sourceScope, semantic bool, waitMS, limit, offset int) (SearchResult, semanticInfo, error) {
-	status, err := m.cachedStatus(ctx)
-	if err != nil {
-		return SearchResult{}, semanticInfo{}, err
-	}
-	info := semanticStatus(status)
-	rerank, rerankReason := m.rerankConfig(ctx)
-	info.RerankReason = rerankReason
-	if !semantic {
-		info.Reason = "disabled_by_request"
-		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
-		return result, info, err
-	}
-	if status.State == "off" || status.State == "unavailable" {
-		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
+func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, docType string, scope sourceScope, plan searchPlan, waitMS, limit, offset int) (SearchResult, semanticInfo, error) {
+	info := plan.info
+	if plan.index == nil {
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, plan.reranker, &info)
 		return result, info, err
 	}
 
@@ -494,7 +514,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	eg.Go(func() error {
 		waitCtx, cancel := context.WithTimeout(gctx, time.Duration(waitMS)*time.Millisecond)
 		defer cancel()
-		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, status, &semInfo)
+		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, *plan.index, &semInfo)
 		return nil
 	})
 	eg.Go(func() error {
@@ -526,7 +546,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	_ = eg.Wait()
 	info = semInfo
 	if !info.Used {
-		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, plan.reranker, &info)
 		return result, info, err
 	}
 	if kwErr != nil {
@@ -549,7 +569,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	for _, h := range fused[from:to] {
 		needed[h.documentID] = true
 	}
-	if info.RerankReason == "" {
+	if plan.reranker != nil {
 		for _, h := range fused[:min(rerankCandidates, len(fused))] {
 			needed[h.documentID] = true
 		}
@@ -562,10 +582,11 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	}
 	chunks := make(map[int64]hitChunk, len(needed))
 	if len(ids) > 0 {
-		chunks, err = m.store.bestChunks(ctx, km, ids)
+		best, err := m.store.bestChunks(ctx, km, ids)
 		if err != nil {
 			return SearchResult{}, info, err
 		}
+		chunks = best
 	}
 	for _, h := range vectors {
 		// For a title-only keyword hit the nearest passage by meaning is a better stand-in than the first.
@@ -578,9 +599,9 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	for i, h := range fused {
 		order[i], byID[h.documentID] = h.documentID, h
 	}
-	if info.RerankReason == "" {
+	if plan.reranker != nil {
 		rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
-		info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+		info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, plan.reranker, query, order, chunks)
 		cancel()
 	}
 	for _, id := range order[from:to] {
@@ -603,8 +624,8 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 
 // With no vector route, keep SQL pagination. Optional reranking needs only the first rerankCandidates
 // documents; pages beyond that prefix keep their original SQL order.
-func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, rerank llm.RerankConfig, info *semanticInfo) (SearchResult, error) {
-	if info.RerankReason != "" {
+func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, reranker llm.Reranker, info *semanticInfo) (SearchResult, error) {
+	if reranker == nil {
 		return m.search(ctx, q, docType, scope, limit, offset)
 	}
 	km, err := m.keywordMatch(ctx, q, docType, scope)
@@ -630,7 +651,7 @@ func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q se
 		tailItems = tail.Items
 	}
 	rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
-	info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+	info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, reranker, query, order, chunks)
 	cancel()
 	result.Items = []SearchHit{}
 	from, to := min(offset, len(order)), min(offset+limit, len(order))

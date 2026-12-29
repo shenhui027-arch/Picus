@@ -231,12 +231,12 @@ func (m *Module) startPackJob(ctx context.Context, id int64, mirror bool, actor 
 	return job, nil
 }
 
-func (m *Module) savePackProgress(ctx context.Context, id int64, progress packProgress) error {
+func (conn *indexSession) savePackProgress(ctx context.Context, id int64, progress packProgress) error {
 	raw, err := json.Marshal(progress)
 	if err != nil {
 		return err
 	}
-	tag, err := m.store.pool.Exec(ctx, `UPDATE knowledge_import_jobs SET progress = $2 WHERE id = $1 AND state = 'running'`, id, raw)
+	tag, err := conn.Exec(ctx, `UPDATE knowledge_import_jobs SET progress = $2 WHERE id = $1 AND state = 'running'`, id, raw)
 	if err == nil && tag.RowsAffected() == 0 {
 		return context.Canceled
 	}

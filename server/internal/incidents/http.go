@@ -254,21 +254,17 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 		return
 	}
-	var body struct {
-		Note          string `json:"note"`
-		Takeover      bool   `json:"takeover"`       // acknowledge only
-		ConfirmFiring bool   `json:"confirm_firing"` // resolve only
-	}
+	var body actionInput
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	note := strings.TrimSpace(body.Note)
-	if utf8.RuneCountInString(note) > 500 {
+	body.Note = strings.TrimSpace(body.Note)
+	if utf8.RuneCountInString(body.Note) > 500 {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.note_too_long", "备注最多 500 字")
 		return
 	}
 	var conflict conflictError
-	switch err := s.act(r.Context(), id, action, user, note, body.Takeover, body.ConfirmFiring); {
+	switch err := s.act(r.Context(), id, action, user, body); {
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 	case errors.As(err, &conflict):

@@ -87,7 +87,13 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 
 	// A document deleted while its vectors were computed leaves none behind.
 	gone := embeddingInput{key: []byte("deleted meanwhile")}
-	if err := e.module.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{gone}, [][]float32{make([]float32, sp.Dimensions)}, 1, false); err != nil {
+	conn, _, err := e.module.lockIndex(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{gone}, [][]float32{make([]float32, sp.Dimensions)}, 1, false)
+	e.module.unlockIndex(conn)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if e.orphans() != 0 {
@@ -251,26 +257,31 @@ func TestSavedBatchKeepsARateLimitInForce(t *testing.T) {
 	e.upload("operator", sampleDocs[:1], nil)
 	e.indexAll()
 	sp := e.space("active")
+	conn, _, err := e.module.lockIndex(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.module.unlockIndex(conn)
 	var key []byte
-	if err := e.pool.QueryRow(t.Context(), `SELECT embed_key FROM knowledge_chunks WHERE embed_key IS NOT NULL LIMIT 1`).Scan(&key); err != nil {
+	if err := conn.QueryRow(t.Context(), `SELECT embed_key FROM knowledge_chunks WHERE embed_key IS NOT NULL LIMIT 1`).Scan(&key); err != nil {
 		t.Fatal(err)
 	}
 	save := func() {
 		t.Helper()
-		if err := e.module.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{{key: key}}, [][]float32{make([]float32, sp.Dimensions)}, 1, false); err != nil {
+		if err := conn.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{{key: key}}, [][]float32{make([]float32, sp.Dimensions)}, 1, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	state := func() (paused bool, lastError string) {
 		t.Helper()
-		if err := e.pool.QueryRow(t.Context(), `SELECT paused_until IS NOT NULL AND paused_until > now(), last_error
+		if err := conn.QueryRow(t.Context(), `SELECT paused_until IS NOT NULL AND paused_until > now(), last_error
 			FROM knowledge_embedding_spaces WHERE id = $1`, sp.ID).Scan(&paused, &lastError); err != nil {
 			t.Fatal(err)
 		}
 		return paused, lastError
 	}
 	limited := &llm.EmbedError{Kind: llm.EmbedRateLimited, Status: http.StatusTooManyRequests, RetryAfter: time.Hour}
-	if err := e.module.recordSpaceFailure(t.Context(), sp.ID, limited, false); err != nil {
+	if err := conn.recordSpaceFailure(t.Context(), sp.ID, limited, false); err != nil {
 		t.Fatal(err)
 	}
 	save()
@@ -278,7 +289,7 @@ func TestSavedBatchKeepsARateLimitInForce(t *testing.T) {
 		t.Fatalf("after a late batch: paused %v, last error %q", paused, msg)
 	}
 	// Once the wait is over, the next batch clears the message.
-	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = now() - interval '1 second' WHERE id = $1`, sp.ID); err != nil {
+	if _, err := conn.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = now() - interval '1 second' WHERE id = $1`, sp.ID); err != nil {
 		t.Fatal(err)
 	}
 	save()
@@ -286,7 +297,7 @@ func TestSavedBatchKeepsARateLimitInForce(t *testing.T) {
 		t.Fatalf("an expired rate limit still shown: %q", msg)
 	}
 	// An unreachable service that answers again: its pause ends with the batch.
-	if err := e.module.recordSpaceFailure(t.Context(), sp.ID, &llm.EmbedError{Kind: llm.EmbedUnreachable}, false); err != nil {
+	if err := conn.recordSpaceFailure(t.Context(), sp.ID, &llm.EmbedError{Kind: llm.EmbedUnreachable}, false); err != nil {
 		t.Fatal(err)
 	}
 	save()
