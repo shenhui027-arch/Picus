@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -295,6 +296,60 @@ func TestUnfinishedArgsDropsFinishedJobs(t *testing.T) {
 	eventually(t, "the finished job to stop being listed", func() bool { return !ids()[99] })
 	if !ids()[98] {
 		t.Fatal("a job that has not run yet must be listed as unfinished")
+	}
+}
+
+func TestUnfinishedDeliveryIDs(t *testing.T) {
+	queue, _ := newQueue(t, nil)
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// The caller must see its own insertions. A leased final attempt and a
+	// scheduled retry are both active. Wrong kinds and invalid IDs are not.
+	if _, err := tx.Exec(ctx, `INSERT INTO jobs (kind, args, attempt, max_attempts, run_at) VALUES
+		('send', '{"delivery_id":1}', 3, 3, now() + interval '1 minute'),
+		('send', '{"delivery_id":2}', 1, 3, now() + interval '1 hour'),
+		('send', '{"delivery_id":2}', 0, 3, now()),
+		('send', '{"delivery_id":3}', 4, 3, now()),
+		('other', '{"delivery_id":4}', 0, 3, now()),
+		('send', '{"delivery_id":"5"}', 0, 3, now()),
+		('send', '{"delivery_id":"invalid"}', 0, 3, now()),
+		('send', '{"delivery_id":9007199254740993}', 0, 3, now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO jobs (kind, args, max_attempts)
+		SELECT 'send', jsonb_build_object('delivery_id', i), 3 FROM generate_series(10, 10009) AS i`); err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{1, 2, 3, 4, 5, 6, 9007199254740992, 9007199254740993}
+	missing, err := queue.DeliveriesWithoutJob(ctx, tx, "send", ids)
+	slices.Sort(missing)
+	if err != nil || !slices.Equal(missing, []int64{3, 4, 5, 6, 9007199254740992}) {
+		t.Fatalf("delivery IDs without an unfinished job = %v, %v", missing, err)
+	}
+	if _, err := tx.Exec(ctx, `ANALYZE jobs`); err != nil {
+		t.Fatal(err)
+	}
+	for len(ids) < 256 {
+		ids = append(ids, int64(5000+len(ids)))
+	}
+	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) `+missingDeliveryJobsSQL, "send", ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 

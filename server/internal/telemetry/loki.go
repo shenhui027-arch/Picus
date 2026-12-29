@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -107,7 +108,13 @@ func (m *Module) lokiGet(ctx context.Context, path string, params url.Values) (s
 
 func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
 
-// logEntry is one [nanoseconds, line, (structured metadata)] tuple; the metadata is already in the stream labels.
+type lokiStream struct {
+	Stream map[string]string `json:"stream"`
+	Values []logEntry        `json:"values"`
+}
+
+// Loki normally folds metadata into stream labels. With categorize-labels it
+// can return different metadata for every [nanoseconds, line, fields] tuple.
 type logEntry struct {
 	ns       int64
 	line     string
@@ -132,10 +139,27 @@ func (e *logEntry) UnmarshalJSON(data []byte) error {
 	}
 	e.ns = ns
 	if len(parts) > 2 {
-		// Some Loki versions return structured metadata in the tuple as well as the stream form.
-		_ = json.Unmarshal(parts[2], &e.metadata)
+		var fields struct {
+			Structured map[string]string `json:"structuredMetadata"`
+		}
+		if err := json.Unmarshal(parts[2], &fields); err == nil && fields.Structured != nil {
+			e.metadata = fields.Structured
+		} else if err := json.Unmarshal(parts[2], &e.metadata); err != nil {
+			// Keep accepting flat string maps, never a partially decoded object.
+			e.metadata = nil
+		}
 	}
 	return json.Unmarshal(parts[1], &e.line)
+}
+
+func (e logEntry) labels(stream map[string]string) map[string]string {
+	if len(e.metadata) == 0 {
+		return stream
+	}
+	// Only the tuple owns this map. Preserve stream labels and Loki's
+	// separate *_extracted names for conflicting metadata.
+	maps.Copy(e.metadata, stream)
+	return e.metadata
 }
 
 type logItem struct {
@@ -331,13 +355,17 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, limit int) ([]logItem, string, error) {
+func (m *Module) readLokiStreams(ctx context.Context, query string, tr timeRange, limit int, forward bool) ([]lokiStream, string, error) {
+	direction := "backward"
+	if forward {
+		direction = "forward"
+	}
 	resultType, raw, label, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query":     {query},
 		"start":     {nanos(tr.start)},
 		"end":       {nanos(tr.end)},
 		"limit":     {strconv.Itoa(limit)},
-		"direction": {"backward"},
+		"direction": {direction},
 	})
 	if err != nil {
 		return nil, "", err
@@ -345,26 +373,32 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 	if resultType != "streams" {
 		return nil, "", badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana")
 	}
-	var streams []struct {
-		Stream map[string]string `json:"stream"`
-		Values []logEntry        `json:"values"`
-	}
+	var streams []lokiStream
 	if err := json.Unmarshal(raw, &streams); err != nil {
 		return nil, "", &badResponseError{err}
+	}
+	return streams, label, nil
+}
+
+func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, limit int) ([]logItem, string, error) {
+	streams, label, err := m.readLokiStreams(ctx, query, tr, limit, false)
+	if err != nil {
+		return nil, "", err
 	}
 	var items []logItem
 	serviceLabel := m.lokiServiceLabel(ctx)
 	var order []int64 // nanosecond timestamps, parallel to items, for sorting
 	for _, stream := range streams {
 		for _, entry := range stream.Values {
+			labels := entry.labels(stream.Stream)
 			items = append(items, logItem{
 				Time:    nsToMs(entry.ns),
 				Line:    entry.line,
-				Level:   logLevel(stream.Stream),
-				Service: stream.Stream[serviceLabel],
-				Host:    cmp.Or(stream.Stream["host_name"], entry.metadata["host_name"], stream.Stream["host"], entry.metadata["host"]),
-				Labels:  stream.Stream,
-				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
+				Level:   logLevel(labels),
+				Service: labels[serviceLabel],
+				Host:    cmp.Or(labels["host_name"], labels["host"]),
+				Labels:  labels,
+				TraceID: logTraceID(labels, nil, entry.line),
 				ns:      entry.ns,
 			})
 			order = append(order, entry.ns)

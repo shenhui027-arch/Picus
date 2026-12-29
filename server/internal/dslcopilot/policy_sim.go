@@ -12,6 +12,8 @@ import (
 	amlabels "github.com/prometheus/alertmanager/pkg/labels"
 
 	"picus/internal/alertpolicy"
+	"picus/internal/incidents"
+	"picus/internal/notify"
 	"picus/internal/silences"
 )
 
@@ -44,23 +46,26 @@ type SimulatePolicyRequest struct {
 
 // PolicySimSample captures the before/after effect of a candidate rule on one replayed alert.
 type PolicySimSample struct {
-	FiredAt      time.Time         `json:"fired_at"`
-	EndsAt       *time.Time        `json:"ends_at,omitempty"`
-	Unknown      bool              `json:"unknown,omitempty"`
-	Alertname    string            `json:"alertname"`
-	Severity     string            `json:"severity"`
-	Service      string            `json:"service"`
-	Labels       map[string]string `json:"labels"`
-	BeforeAction string            `json:"before_action"`
-	AfterAction  string            `json:"after_action"`
-	MatchedRule  string            `json:"matched_rule,omitempty"`
-	InhibitedBy  string            `json:"inhibited_by,omitempty"`
-	Changed      bool              `json:"changed"`
+	FiredAt             time.Time         `json:"fired_at"`
+	EndsAt              *time.Time        `json:"ends_at,omitempty"`
+	Unknown             bool              `json:"unknown,omitempty"`
+	Alertname           string            `json:"alertname"`
+	Severity            string            `json:"severity"`
+	Service             string            `json:"service"`
+	Labels              map[string]string `json:"labels"`
+	BeforeAction        string            `json:"before_action"`
+	AfterAction         string            `json:"after_action"`
+	BeforeChannelStatus string            `json:"before_channel_status,omitempty"`
+	AfterChannelStatus  string            `json:"after_channel_status,omitempty"`
+	MatchedRule         string            `json:"matched_rule,omitempty"`
+	InhibitedBy         string            `json:"inhibited_by,omitempty"`
+	Changed             bool              `json:"changed"`
 }
 
 // ReplayCoverage describes historical targets, independently of synthetic inputs
 // and the smaller list of examples returned for display.
 type ReplayCoverage struct {
+	HistoryAvailable bool      `json:"history_available"`
 	WindowStart      time.Time `json:"window_start"`
 	WindowEnd        time.Time `json:"window_end"`
 	RealAlertTotal   int       `json:"real_alert_total"`
@@ -69,12 +74,29 @@ type ReplayCoverage struct {
 	Complete         bool      `json:"complete"`
 }
 
+// IntervalScope identifies the live references separately from the
+// hypothetical global mute used to preview an unreferenced interval.
+type IntervalScope struct {
+	Mode               string   `json:"mode"`
+	ReferencedPolicies []string `json:"referenced_policies"`
+}
+
+// ChannelScope describes configuration only. Replay never attempts delivery.
+type ChannelScope struct {
+	Status           string `json:"status"`
+	EnabledCount     *int   `json:"enabled_count,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+	DeliveryVerified bool   `json:"delivery_verified"`
+}
+
 // SimulatePolicyResponse summarizes the dry-run replay results and safety evaluation.
 type SimulatePolicyResponse struct {
 	Valid               bool              `json:"valid"`
 	Issues              []string          `json:"issues"`
 	LookbackDays        int               `json:"lookback_days"`
 	Coverage            *ReplayCoverage   `json:"coverage,omitempty"`
+	IntervalScope       *IntervalScope    `json:"interval_scope,omitempty"`
+	ChannelScope        *ChannelScope     `json:"channel_scope,omitempty"`
 	TotalReplayed       int               `json:"total_replayed"`
 	RealAlertCount      int               `json:"real_alert_count"`
 	SyntheticCount      int               `json:"synthetic_count"`
@@ -98,28 +120,35 @@ type SilenceCandidate struct {
 }
 
 type replayedAlert struct {
-	Alertname string
-	Severity  string
-	Service   string
-	Labels    map[string]string
-	FiredAt   time.Time
-	EndsAt    *time.Time
-	// A still-firing generation is known active through the database snapshot.
-	// A superseded/reconciled one only supplies an upper bound on its end.
-	activeThrough time.Time
-	inactiveBy    *time.Time
-	Synthetic     bool
+	incidents.PolicyAlert
+	Synthetic bool
+}
+
+// Drafting and replay use one policy and channel snapshot. The historical
+// prompt sample can be reused unless inhibition needs additional sources.
+type policySnapshot struct {
+	policies  *alertpolicy.Policies
+	inhibits  []alertpolicy.InhibitRule
+	intervals *alertpolicy.Intervals
+	channels  *notify.PolicyChannels
+	recent    []replayedAlert
+	coverage  *ReplayCoverage
+}
+
+func currentPolicySnapshot() policySnapshot {
+	return policySnapshot{policies: currentPoliciesSnapshot(), inhibits: currentInhibitsSnapshot(), intervals: currentIntervalsSnapshot()}
 }
 
 type evalOutcome struct {
-	action      string
-	matchedRule string
-	inhibitedBy string
-	silenced    bool
-	inhibited   bool
-	dropped     bool
-	muted       bool
-	unknown     bool
+	action        string
+	channelStatus string
+	matchedRule   string
+	inhibitedBy   string
+	silenced      bool
+	inhibited     bool
+	dropped       bool
+	muted         bool
+	unknown       bool
 }
 
 type compiledCandidate struct {
@@ -136,6 +165,10 @@ type compiledCandidate struct {
 // SimulatePolicy replays real recent alerts and synthetic alerts against both the current active
 // policy/inhibit/interval configuration and the proposed candidate, never mutating live state.
 func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest) (SimulatePolicyResponse, error) {
+	return s.simulatePolicy(ctx, req, currentPolicySnapshot())
+}
+
+func (s *Service) simulatePolicy(ctx context.Context, req SimulatePolicyRequest, snapshot policySnapshot) (SimulatePolicyResponse, error) {
 	kind, lookback, err := validateSimulateRequest(req)
 	if err != nil {
 		return SimulatePolicyResponse{}, err
@@ -157,45 +190,70 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 		res.Issues = append(res.Issues, synIssues...)
 		return res, nil
 	}
-	basePolicies := currentPoliciesSnapshot()
-	baseInhibits := currentInhibitsSnapshot()
-	baseIntervals := currentIntervalsSnapshot()
-
-	cand := compileCandidate(kind, req.Candidate, basePolicies, baseInhibits, baseIntervals)
+	cand := compileCandidate(kind, req.Candidate, snapshot.policies, snapshot.inhibits, snapshot.intervals)
 	if len(cand.issues) > 0 {
 		res.Issues = cand.issues
 		return res, nil
 	}
 	res.Valid = true
 
-	beforeRules := indexInhibits(baseInhibits)
+	beforeRules := indexInhibits(snapshot.inhibits)
 	afterRules := beforeRules
 	indices := beforeRules
 	if kind == "inhibit" {
 		afterRules = indexInhibits(cand.afterInhibits)
 		indices = append(beforeRules, afterRules...)
 	}
-	realAlerts, coverage, err := s.loadReplayHistory(ctx, lookback, indices)
-	if err != nil {
-		return SimulatePolicyResponse{}, fmt.Errorf("load recent alerts: %w", err)
+	s.loadReplayData(ctx, &snapshot, lookback, indices)
+	if err := ctx.Err(); err != nil {
+		return SimulatePolicyResponse{}, err
+	}
+	coverage := snapshot.coverage
+	if !coverage.HistoryAvailable {
+		// Discard even positive source matches streamed before a failed read.
+		for _, r := range indices {
+			r.alerts, r.incompleteFrom, r.historyMissing = nil, time.Time{}, true
+		}
 	}
 	for _, a := range syntheticAlerts {
 		indices.add(a)
 	}
-	targets := append(realAlerts, syntheticAlerts...)
-	res.RealAlertCount = len(realAlerts)
+	targets := append(snapshot.recent, syntheticAlerts...)
+	res.RealAlertCount = len(snapshot.recent)
 	res.Coverage = coverage
 	res.SyntheticCount = len(syntheticAlerts)
 	res.TotalReplayed = len(targets)
-	before := evaluateBatch(targets, basePolicies, beforeRules, baseIntervals, nil, "")
-	after := evaluateBatch(targets, cand.afterPolicies, afterRules, cand.afterIntervals, cand.candidateSilence, cand.candidateIntervalName)
+
+	res.ChannelScope = &ChannelScope{Status: snapshot.channels.Status()}
+	if snapshot.channels != nil {
+		count := snapshot.channels.EnabledCount
+		res.ChannelScope.EnabledCount = &count
+		res.ChannelScope.Truncated = snapshot.channels.Truncated
+	}
+	var globalMute string
+	if kind == "interval" {
+		res.IntervalScope = intervalScope(snapshot.policies, cand.candidateIntervalName)
+		if res.IntervalScope.Mode == "global_assumption" {
+			globalMute = cand.candidateIntervalName
+		}
+	}
+	before := evaluateBatch(targets, snapshot.policies, beforeRules, snapshot.intervals, nil, "", snapshot.channels)
+	after := evaluateBatch(targets, cand.afterPolicies, afterRules, cand.afterIntervals, cand.candidateSilence, globalMute, snapshot.channels)
 
 	p1Suppressed, p1TargetRisk := tallyReplayDiff(&res, kind, targets, before, after, cand.candidateInhibitTarget)
 	coverage.TargetsTruncated = res.RealAlertCount < coverage.RealAlertTotal
 	coverage.SourcesTruncated = slices.ContainsFunc(indices, func(r *indexedInhibit) bool { return !r.incompleteFrom.IsZero() })
 	coverage.Complete = res.RealAlertCount > 0 && !coverage.TargetsTruncated && !coverage.SourcesTruncated && res.UnknownCount == 0
+	if coverage.Complete && globalMute == "" && res.ChannelScope.Status == "enabled" &&
+		!slices.ContainsFunc(before, unavailableTarget) && !slices.ContainsFunc(after, unavailableTarget) {
+		res.RiskLevel = "low"
+	}
 	assessPolicyRisk(&res, kind, p1Suppressed, p1TargetRisk, cand.candidateInhibitName)
 	return res, nil
+}
+
+func unavailableTarget(out evalOutcome) bool {
+	return out.channelStatus != "" && out.channelStatus != "enabled"
 }
 
 func validateSimulateRequest(req SimulatePolicyRequest) (string, int, error) {
@@ -257,18 +315,20 @@ func tallyReplayDiff(
 		}
 
 		sample := PolicySimSample{
-			FiredAt:      a.FiredAt,
-			EndsAt:       a.EndsAt,
-			Unknown:      unknown,
-			Alertname:    a.Alertname,
-			Severity:     a.Severity,
-			Service:      a.Service,
-			Labels:       maps.Clone(a.Labels),
-			BeforeAction: b.action,
-			AfterAction:  af.action,
-			MatchedRule:  af.matchedRule,
-			InhibitedBy:  af.inhibitedBy,
-			Changed:      changed,
+			FiredAt:             a.FiredAt,
+			EndsAt:              a.EndsAt,
+			Unknown:             unknown,
+			Alertname:           a.Alertname,
+			Severity:            a.Severity,
+			Service:             a.Service,
+			Labels:              maps.Clone(a.Labels),
+			BeforeAction:        b.action,
+			AfterAction:         af.action,
+			BeforeChannelStatus: b.channelStatus,
+			AfterChannelStatus:  af.channelStatus,
+			MatchedRule:         af.matchedRule,
+			InhibitedBy:         af.inhibitedBy,
+			Changed:             changed,
 		}
 		if changed {
 			changedSamples = append(changedSamples, sample)
@@ -287,8 +347,9 @@ func tallyReplayDiff(
 }
 
 func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1TargetRisk int, candidateInhibitName string) {
-	if res.Coverage.Complete {
-		res.RiskLevel = "low"
+	scenario := "候选规则回放"
+	if res.IntervalScope != nil && res.IntervalScope.Mode == "global_assumption" {
+		scenario = "全局静默假设"
 	}
 	if res.UnknownCount > 0 {
 		res.RiskWarnings = append(res.RiskWarnings, fmt.Sprintf("有 %d 条告警的抑制源或活动时间覆盖不完整，影响未知，未计入变更统计", res.UnknownCount))
@@ -296,7 +357,7 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 	if p1Suppressed > 0 {
 		res.RiskLevel = "high"
 		res.RiskWarnings = append(res.RiskWarnings,
-			fmt.Sprintf("高危：候选规则将导致 %d 条 P1/critical 告警被静默、抑制或丢弃，存在严重故障漏报风险", p1Suppressed))
+			fmt.Sprintf("高危：%s中有 %d 条 P1/critical 告警被静默、抑制或丢弃，存在严重故障漏报风险", scenario, p1Suppressed))
 	}
 	if kind == "inhibit" && p1TargetRisk > 0 && p1Suppressed == 0 {
 		res.RiskLevel = "high"
@@ -309,7 +370,7 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 	if known >= 5 && res.NewlySilencedCount*2 > known {
 		res.RiskLevel = "high"
 		res.RiskWarnings = append(res.RiskWarnings,
-			fmt.Sprintf("高危：超过一半的可判定告警（%d/%d）将被新增静默或屏蔽，请收窄匹配条件", res.NewlySilencedCount, known))
+			fmt.Sprintf("高危：%s中超过一半的可判定告警（%d/%d）被新增静默或屏蔽，请收窄匹配条件", scenario, res.NewlySilencedCount, known))
 	}
 
 	if res.RiskLevel != "high" {
@@ -317,7 +378,7 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 		case res.P1AffectedCount > 0:
 			res.RiskLevel = "medium"
 			res.RiskWarnings = append(res.RiskWarnings,
-				fmt.Sprintf("注意：%d 条 P1/critical 告警的通知路由将发生变化，请核对目标通知通道", res.P1AffectedCount))
+				fmt.Sprintf("注意：%s中 %d 条 P1/critical 告警的通知路由发生变化，请核对目标通知通道", scenario, res.P1AffectedCount))
 		case known > 0 && totalChanged*5 > known:
 			res.RiskLevel = "medium"
 			res.RiskWarnings = append(res.RiskWarnings,
@@ -330,87 +391,47 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 	}
 }
 
-func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indices inhibitIndex) ([]replayedAlert, *ReplayCoverage, error) {
-	end := s.now().UTC().Truncate(time.Microsecond)
-	coverage := &ReplayCoverage{WindowStart: end.AddDate(0, 0, -lookbackDays), WindowEnd: end}
-	if s.alertLoader != nil {
-		recent, err := s.alertLoader(ctx, lookbackDays)
-		recent = slices.Clone(recent)
-		slices.SortStableFunc(recent, func(a, b replayedAlert) int { return a.FiredAt.Compare(b.FiredAt) })
-		for _, a := range recent {
-			indices.add(a)
+func (s *Service) loadReplayData(ctx context.Context, snapshot *policySnapshot, lookbackDays int, indices inhibitIndex) {
+	if snapshot.coverage == nil {
+		if s.deps.Notifications != nil {
+			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			channels, err := s.deps.Notifications.PolicyChannels(queryCtx)
+			cancel()
+			if err == nil {
+				snapshot.channels = &channels
+			} else {
+				s.log.WarnContext(ctx, "读取回放通知渠道失败", "error", err)
+			}
 		}
-		slices.Reverse(recent)
-		coverage.RealAlertTotal = len(recent)
-		return recent[:min(len(recent), maxReplayedReal)], coverage, err
+		end := s.now().UTC().Truncate(time.Microsecond)
+		snapshot.coverage = &ReplayCoverage{WindowStart: end.AddDate(0, 0, -lookbackDays), WindowEnd: end}
+	} else if !snapshot.coverage.HistoryAvailable || len(indices) == 0 {
+		return
 	}
-	if s.deps.Pool == nil {
-		return nil, coverage, nil
+	if s.deps.History == nil {
+		return
 	}
+
+	coverage := snapshot.coverage
+	var recent []replayedAlert
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	rows, err := s.deps.Pool.Query(queryCtx, `
-		WITH history AS (
-		SELECT i.id, a.fingerprint,
-		       CASE WHEN a.incident_id IS NULL THEN i.severity ELSE COALESCE(a.labels->>'severity','') END AS severity,
-		       COALESCE(NULLIF(a.labels->>'alertname', ''), NULLIF(i.rule, ''), i.title) AS alertname,
-		       COALESCE(NULLIF(a.labels->>'service', ''), i.service) AS service,
-		       COALESCE(a.labels, i.labels) AS labels,
-		       COALESCE(g.starts_at, a.starts_at, i.started_at) AS fired_at,
-		       CASE WHEN a.incident_id IS NULL THEN i.resolved_at
-		            WHEN (g.resolved_received_at IS NOT NULL OR g.ends_at IS DISTINCT FROM g.reconciled_at)
-		                 AND g.ends_at IS DISTINCT FROM g.resolved_received_at
-		            THEN g.ends_at END AS ends_at,
-		       COALESCE(g.superseded_at, g.reconciled_at,
-		                CASE WHEN g.ends_at = g.resolved_received_at THEN g.ends_at
-		                     WHEN g.starts_at IS NULL THEN a.reconciled_at END) AS inactive_by,
-		       CASE WHEN (a.status = 'firing' AND COALESCE(g.starts_at, a.starts_at) = a.starts_at)
-		                  OR (a.incident_id IS NULL AND i.status IN ('firing', 'acknowledged'))
-		            THEN $4::timestamptz END AS active_through,
-		       $1::timestamptz AS cutoff
-		  FROM incidents i
-		  LEFT JOIN incident_alerts a ON a.incident_id = i.id
-		  LEFT JOIN incident_alert_generations g ON g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint
-		), ranked AS (
-		    SELECT *, row_number() OVER (ORDER BY fired_at DESC, id DESC, fingerprint) AS rn,
-		           count(*) FILTER (WHERE fired_at >= cutoff) OVER () AS target_total
-		      FROM history
-		     WHERE fired_at <= $4 AND (fired_at >= cutoff OR ($3 AND COALESCE(ends_at, inactive_by, active_through) > cutoff))
-		)
-		SELECT alertname, severity, service, labels, fired_at, ends_at, inactive_by, active_through,
-		       fired_at >= cutoff AND rn <= $2 AS is_target, target_total
-		  FROM ranked WHERE $3 OR rn <= $2 ORDER BY rn DESC`, coverage.WindowStart, maxReplayedReal, len(indices) > 0, coverage.WindowEnd)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	var recent []replayedAlert
-	for rows.Next() {
-		var (
-			alertname                         string
-			severity                          string
-			service                           string
-			labels                            map[string]string
-			firedAt                           time.Time
-			endsAt, inactiveBy, activeThrough *time.Time
-			isTarget                          bool
-		)
-		if err := rows.Scan(&alertname, &severity, &service, &labels, &firedAt, &endsAt, &inactiveBy, &activeThrough, &isTarget, &coverage.RealAlertTotal); err != nil {
-			return nil, nil, err
-		}
-		alert := normalizeAlert(alertname, severity, service, "", labels, firedAt, false)
-		alert.EndsAt, alert.inactiveBy = endsAt, inactiveBy
-		if activeThrough != nil {
-			alert.activeThrough = *activeThrough
-		}
+	total, err := s.deps.History.PolicyHistory(queryCtx, coverage.WindowStart, coverage.WindowEnd, maxReplayedReal, len(indices) > 0, func(row incidents.PolicyAlert, target bool) {
+		alert := normalizeAlert(row, "", false)
 		indices.add(alert)
-		if isTarget {
+		if target {
 			recent = append(recent, alert)
 		}
+	})
+	if err != nil {
+		s.log.WarnContext(ctx, "读取回放告警历史失败", "error", err)
+		snapshot.recent = nil
+		coverage.RealAlertTotal, coverage.HistoryAvailable = 0, false
+		return
 	}
 	slices.Reverse(recent)
-	return recent, coverage, rows.Err()
+	snapshot.recent = recent
+	coverage.RealAlertTotal, coverage.HistoryAvailable = total, true
 }
 
 func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedAlert, []string) {
@@ -427,7 +448,8 @@ func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedA
 			}
 			firedAt = parsed
 		}
-		alert := normalizeAlert(in.Alertname, in.Severity, in.Service, in.Instance, in.Labels, firedAt, true)
+		alert := normalizeAlert(incidents.PolicyAlert{Alertname: in.Alertname, Severity: in.Severity,
+			Service: in.Service, Labels: in.Labels, FiredAt: firedAt}, in.Instance, true)
 		if end := strings.TrimSpace(in.EndsAt); end != "" {
 			parsed, err := time.Parse(time.RFC3339, end)
 			if err != nil || !parsed.After(firedAt) {
@@ -441,40 +463,32 @@ func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedA
 	return out, issues
 }
 
-func normalizeAlert(alertname, severity, service, instance string, raw map[string]string, firedAt time.Time, synthetic bool) replayedAlert {
-	lbls := make(map[string]string, len(raw)+4)
-	for k, v := range raw {
-		lbls[k] = v
+func normalizeAlert(a incidents.PolicyAlert, instance string, synthetic bool) replayedAlert {
+	lbls := make(map[string]string, len(a.Labels)+4)
+	maps.Copy(lbls, a.Labels)
+	if a.Alertname == "" {
+		a.Alertname = lbls["alertname"]
 	}
-	if alertname == "" {
-		alertname = lbls["alertname"]
+	if a.Alertname != "" && lbls["alertname"] == "" {
+		lbls["alertname"] = a.Alertname
 	}
-	if alertname != "" && lbls["alertname"] == "" {
-		lbls["alertname"] = alertname
+	if a.Severity == "" {
+		a.Severity = lbls["severity"]
 	}
-	if severity == "" {
-		severity = lbls["severity"]
+	if a.Severity != "" && lbls["severity"] == "" {
+		lbls["severity"] = a.Severity
 	}
-	if severity != "" && lbls["severity"] == "" {
-		lbls["severity"] = severity
+	if a.Service == "" {
+		a.Service = lbls["service"]
 	}
-	if service == "" {
-		service = lbls["service"]
-	}
-	if service != "" && lbls["service"] == "" {
-		lbls["service"] = service
+	if a.Service != "" && lbls["service"] == "" {
+		lbls["service"] = a.Service
 	}
 	if instance != "" && lbls["instance"] == "" {
 		lbls["instance"] = instance
 	}
-	return replayedAlert{
-		Alertname: alertname,
-		Severity:  severity,
-		Service:   service,
-		Labels:    lbls,
-		FiredAt:   firedAt,
-		Synthetic: synthetic,
-	}
+	a.Labels = lbls
+	return replayedAlert{PolicyAlert: a, Synthetic: synthetic}
 }
 
 func isP1OrCritical(severity string, labels map[string]string) bool {

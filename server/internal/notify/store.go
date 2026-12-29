@@ -41,20 +41,10 @@ type ChannelRef struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// Channels returns all channel references in id order.
+// Channels returns the first page of channel references in id order.
 func (s *Service) Channels(ctx context.Context) ([]ChannelRef, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, kind, enabled FROM notify_channels ORDER BY id LIMIT 1000`)
-	if err != nil {
-		return nil, fmt.Errorf("list channel references: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ChannelRef])
-	if err != nil {
-		return nil, fmt.Errorf("list channel references: %w", err)
-	}
-	if items == nil {
-		items = []ChannelRef{}
-	}
-	return items, nil
+	view, err := s.PolicyChannels(ctx)
+	return view.Items, err
 }
 
 // DeliveryState is the outcome of a delivery, without its message or credentials.

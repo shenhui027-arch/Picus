@@ -5,6 +5,15 @@
     "colon": ": ",
     "dash": "—"
   },
+  "resourceHistory": {
+    "about": "Edge samples container usage. The server keeps up to {{buckets}} intervals in memory. History starts over after a restart or more than {{seconds}} seconds without a sample. Reconnecting does not backfill gaps.",
+    "totals": "All containers since server start · Samples dropped (capacity {{capacity}}, late or duplicate {{late}}, invalid {{invalid}}) · Series cleared (expired {{expired}}, container restart {{restarted}})",
+    "range": "Samples {{first}} – {{last}}",
+    "gaps_one": "{{count}} interval without samples",
+    "gaps_other": "{{count}} intervals without samples",
+    "missed_one": "{{count}} instance had no sample in its latest report",
+    "missed_other": "{{count}} instances had no sample in their latest report"
+  },
   "page": {
     "title": "Topology",
     "actions": "Topology actions",

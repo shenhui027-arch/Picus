@@ -5,6 +5,13 @@
     "colon": "：",
     "dash": "—"
   },
+  "resourceHistory": {
+    "about": "Edge 採集容器用量，平台記憶體最多保留 {{buckets}} 個取樣週期。超過 {{seconds}} 秒無樣本或重啟後重新積累，重連不補傳。",
+    "totals": "本次平台程序累計（所有容器） · 丟棄樣本（超限 {{capacity}}、亂序或重複 {{late}}、無效 {{invalid}}） · 清除序列（過期 {{expired}}、容器重啟 {{restarted}}）",
+    "range": "取樣 {{first}} – {{last}}",
+    "gaps_other": "{{count}} 個取樣週期無資料",
+    "missed_other": "{{count}} 個實例最近一次上報無取樣"
+  },
   "page": {
     "title": "拓撲",
     "actions": "拓撲操作",

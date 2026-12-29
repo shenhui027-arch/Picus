@@ -16,6 +16,51 @@ import (
 	"picus/internal/logpattern"
 )
 
+func TestLogOverviewDrillsIntoEntryServiceWithinOriginalStream(t *testing.T) {
+	const selector = `{job="fixture"}`
+	const message = "request to upstream failed"
+	// The same message also occurs on an entry without a service. Loki
+	// returns the service on each named entry, but only job indexes these streams.
+	services := []string{"row-alpha", "row-beta", ""}
+	var rows []logeval.Line
+	for i, service := range services {
+		ns := fixedNow.Add(-time.Minute).UnixNano() + int64(i)
+		// The level filter drops the frames, so recovery must keep the service scope too.
+		rows = append(rows,
+			logeval.Line{NS: ns, Service: service, Level: "error", Text: message},
+			logeval.Line{NS: ns + int64(time.Second), Service: service, Level: "info", Text: "  at worker-" + service},
+		)
+	}
+	backend := logeval.NewLoki(rows, map[string]string{"job": "fixture"})
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/loki/api/v1/labels" {
+			fmt.Fprint(w, `{"status":"success","data":["service_name","job"]}`)
+			return
+		}
+		if r.URL.Path == "/loki/api/v1/query_range" && logSampleSelector(r.URL.Query().Get("query")) != selector {
+			// A metadata-only service inside the stream selector matches no streams.
+			fmt.Fprint(w, `{"status":"success","data":{"resultType":"streams","result":[]}}`)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	defer loki.Close()
+	m := newModule("", loki.URL, "")
+	rec := call(m.logOverview, "/?query="+url.QueryEscape(selector)+rangeQuery+"&baseline=1789990000-1789993600")
+	var overview logOverview
+	if err := json.Unmarshal(rec.Body.Bytes(), &overview); err != nil || len(overview.Templates) != len(services) {
+		t.Fatalf("overview: %s, %v", rec.Body.String(), err)
+	}
+	for _, group := range overview.Templates {
+		rec := call(m.logSamples, "/?query="+url.QueryEscape(group.Query)+"&template="+url.QueryEscape(group.Template)+rangeQuery)
+		var samples logSamplesBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &samples); err != nil || len(samples.Items) != 1 ||
+			samples.Items[0].Service != group.Service || samples.Items[0].Line != message+"\n  at worker-"+group.Service {
+			t.Errorf("drill-down %q: %s, %v", group.Query, rec.Body.String(), err)
+		}
+	}
+}
+
 // The baseline holds twenty lines of one error; the read of the fault window fails. Not having
 // read the error there is not the error being gone, and its zero is not a count.
 func TestLogOverviewDoesNotCallGoneWhatItCouldNotRead(t *testing.T) {

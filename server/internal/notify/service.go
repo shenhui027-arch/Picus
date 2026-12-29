@@ -34,9 +34,6 @@ const (
 	secretPurpose = "notify.channel"
 	maxAttempts   = 6
 
-	reconcileInterval = 5 * time.Minute
-	// reconcileGrace keeps reconcile away from deliveries whose job may not be visible yet.
-	reconcileGrace = 2 * time.Minute
 	recordTimeout  = 5 * time.Second
 	receiptReserve = time.Second
 )
@@ -143,6 +140,9 @@ type Service struct {
 
 	emailMu    sync.Mutex
 	emailLocks map[string]*emailLock
+
+	reconcileMu    sync.Mutex
+	reconcileAfter reconcileCursor
 
 	// retryAt overrides the queue's default backoff; tests use it to avoid waiting.
 	retryAt func(attempt int) time.Time
@@ -821,45 +821,6 @@ func (s *Service) saveReceipt(ctx context.Context, id int64, claim sendClaim) {
 	}
 }
 
-// The lease outlives the worker's 60s timeout and the independent 5s write.
-// Even after a restart, a stored receipt can finish bookkeeping without I/O.
-func (s *Service) recoverClaim(ctx context.Context, tx pgx.Tx, id int64) error {
-	var claim sendClaim
-	var expired bool
-	var blocked, outcome string
-	err := tx.QueryRow(ctx, `SELECT d.claimed_at, d.retry_blocked_reason, COALESCE(a.outcome, ''),
-		d.claimed_at < clock_timestamp() - interval '70 seconds'
-		FROM notify_deliveries d LEFT JOIN notify_delivery_attempts a ON a.delivery_id = d.id AND a.number = d.attempts + 1
-		WHERE d.id = $1 AND d.claimed_at IS NOT NULL AND (d.status IN ('pending','retrying')
-			OR (d.status = 'skipped' AND d.error_info->>'code' = 'notify.delivery_unknown'))
-		FOR UPDATE OF d`, id).Scan(&claim.at, &blocked, &outcome, &expired)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	ack, cached := s.pageAcks.Load(id)
-	if outcome == "sent" || cached && ack.(time.Time).Equal(claim.at) {
-		return s.record(ctx, tx, id, claim, nil, true)
-	}
-	if !expired {
-		return nil
-	}
-	if outcome == "" {
-		// A worker still on the previous version may have claimed after migration.
-		if _, err := tx.Exec(ctx, `INSERT INTO notify_delivery_attempts (delivery_id, number, started_at)
-			SELECT id, attempts + 1, claimed_at FROM notify_deliveries WHERE id = $1`, id); err != nil {
-			return err
-		}
-	}
-	unknown := &DeliveryFailure{Code: "notify.delivery_unknown"}
-	if blocked != "" {
-		unknown.Params = map[string]any{"reason": blocked}
-	}
-	return s.record(ctx, tx, id, claim, unknown, true)
-}
-
 // sendTest sends a test message to one channel right away and returns the delivery that records it.
 func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (int64, error) {
 	msg := testMessage()
@@ -1000,82 +961,4 @@ func (s *Service) CheckCredentials(ctx context.Context) {
 			"reason", "security.master_key 与保存凭据时使用的不一致（或密钥文件丢失）",
 			"action", "恢复原来的 security.master_key，或在 设置 > 通知渠道 里重新填写这些渠道的地址")
 	}
-}
-
-type reconcileArgs struct{}
-
-func (reconcileArgs) Kind() string { return "notify_reconcile" }
-
-type reconcileWorker struct {
-	service *Service
-}
-
-func (w *reconcileWorker) Work(ctx context.Context, _ *jobs.Job[reconcileArgs]) error {
-	n, err := w.service.reconcile(ctx)
-	if n > 0 {
-		w.service.log.Warn("reconciled orphaned notification deliveries", "count", n)
-	}
-	return err
-}
-
-// Reconcile lost jobs and claims left behind by a process exit. A cancelled
-// in-flight delivery may still have an accepted receipt awaiting application.
-func (s *Service) reconcile(ctx context.Context) (int64, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	// Lock deliveries before reading jobs. Under READ COMMITTED, the next statement sees any retry
-	// committed while this SELECT waited, and retry/record cannot change the locked deliveries.
-	rows, err := tx.Query(ctx,
-		`SELECT id, claimed_at IS NOT NULL FROM notify_deliveries
-		 WHERE (status IN ('pending', 'retrying') OR
-		    (claimed_at IS NOT NULL AND status = 'skipped' AND error_info->>'code' = 'notify.delivery_unknown'))
-		 AND created_at < $1
-		 AND (claimed_at IS NULL OR claimed_at < $1) ORDER BY id FOR UPDATE`, time.Now().Add(-reconcileGrace))
-	if err != nil {
-		return 0, fmt.Errorf("list waiting deliveries: %w", err)
-	}
-	waiting, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-		ID      int64
-		Claimed bool
-	}])
-	if err != nil || len(waiting) == 0 {
-		return 0, err
-	}
-	unfinished, err := s.queue.UnfinishedArgs(ctx, tx, sendArgs{}.Kind())
-	if err != nil {
-		return 0, err
-	}
-	queued := map[int64]bool{}
-	for _, raw := range unfinished {
-		var args sendArgs
-		if err := json.Unmarshal(raw, &args); err == nil {
-			queued[args.DeliveryID] = true
-		}
-	}
-	var lost []int64
-	var recovered int64
-	for _, d := range waiting {
-		if d.Claimed {
-			if err := s.recoverClaim(ctx, tx, d.ID); err != nil {
-				return 0, err
-			}
-			recovered++
-		} else if !queued[d.ID] {
-			lost = append(lost, d.ID)
-		}
-	}
-	failure := &DeliveryFailure{Code: "notify.delivery_lost"}
-	tag, err := tx.Exec(ctx,
-		`UPDATE notify_deliveries SET status = 'failed', error = $2, error_info = $3
-		  WHERE id = ANY($1) AND claimed_at IS NULL AND status IN ('pending', 'retrying')`, lost, failure.Error(), failure)
-	if err != nil {
-		return 0, fmt.Errorf("fail lost deliveries: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected() + recovered, nil
 }

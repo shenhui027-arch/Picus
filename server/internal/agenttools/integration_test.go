@@ -18,6 +18,97 @@ import (
 	"picus/internal/telemetry"
 )
 
+// Loki 3.4.2 query_range replay for the same five synthetic records with and
+// without categorize-labels, plus their count_over_time vector. Stats omitted.
+func TestLokiLabelsAcrossLogTools(t *testing.T) {
+	const merged = `{"status":"success","data":{"resultType":"streams","result":[
+		{"stream":{"detected_level":"unknown","job":"fixture59478200","qa":"both","service_name":"stream-wins","service_name_extracted":"row-conflict","severity_text":"WARN","severity_text_extracted":"ERROR","trace_id":"55555555555555556666666666666666"},"values":[["1798536688963478200","line 4"]]},
+		{"stream":{"detected_level":"unknown","job":"fixture59478200","qa":"none"},"values":[["1798536688964478200","line 5"]]},
+		{"stream":{"detected_level":"unknown","job":"fixture59478200","qa":"row","service_name":"row-alpha","severity_text":"ERROR","trace_id":"11111111111111112222222222222222"},"values":[["1798536688961478200","line 2"]]},
+		{"stream":{"detected_level":"unknown","job":"fixture59478200","qa":"row","service_name":"row-beta","severity_text":"INFO","trace_id":"33333333333333334444444444444444"},"values":[["1798536688962478200","line 3"]]},
+		{"stream":{"detected_level":"unknown","job":"fixture59478200","qa":"stream","service_name":"stream-only"},"values":[["1798536688960478200","line 1"]]}
+	]}}`
+	const separate = `{"status":"success","data":{"resultType":"streams","encodingFlags":["categorize-labels"],"result":[
+		{"stream":{"job":"fixture59478200","qa":"both","service_name":"stream-wins","severity_text":"WARN"},"values":[["1798536688963478200","line 4",{"structuredMetadata":{"detected_level":"unknown","service_name_extracted":"row-conflict","severity_text_extracted":"ERROR","trace_id":"55555555555555556666666666666666"}}]]},
+		{"stream":{"job":"fixture59478200","qa":"none"},"values":[["1798536688964478200","line 5",{"structuredMetadata":{"detected_level":"unknown"}}]]},
+		{"stream":{"job":"fixture59478200","qa":"row"},"values":[["1798536688961478200","line 2",{"structuredMetadata":{"detected_level":"unknown","service_name":"row-alpha","severity_text":"ERROR","trace_id":"11111111111111112222222222222222"}}],["1798536688962478200","line 3",{"structuredMetadata":{"detected_level":"unknown","service_name":"row-beta","severity_text":"INFO","trace_id":"33333333333333334444444444444444"}}]]},
+		{"stream":{"job":"fixture59478200","qa":"stream","service_name":"stream-only"},"values":[["1798536688960478200","line 1",{"structuredMetadata":{"detected_level":"unknown"}}]]}
+	]}}`
+	const counts = `{"status":"success","data":{"resultType":"vector","result":[
+		{"metric":{"detected_level":"unknown"},"value":[1798536689.959,"1"]},
+		{"metric":{"detected_level":"unknown","service_name":"row-alpha","severity_text":"ERROR"},"value":[1798536689.959,"1"]},
+		{"metric":{"detected_level":"unknown","service_name":"row-beta","severity_text":"INFO"},"value":[1798536689.959,"1"]},
+		{"metric":{"detected_level":"unknown","service_name":"stream-only"},"value":[1798536689.959,"1"]},
+		{"metric":{"detected_level":"unknown","service_name":"stream-wins","severity_text":"WARN"},"value":[1798536689.959,"1"]}
+	]}}`
+	const selector = `{job="fixture59478200"}`
+	const ref = "S0123456789abcdef:T-0a1b2c"
+	want := map[string]struct{ service, level, trace string }{
+		"line 1": {"stream-only", "unknown", ""},
+		"line 2": {"row-alpha", "error", "11111111111111112222222222222222"},
+		"line 3": {"row-beta", "info", "33333333333333334444444444444444"},
+		"line 4": {"stream-wins", "warn", "55555555555555556666666666666666"},
+		"line 5": {"", "unknown", ""},
+	}
+	for name, body := range map[string]string{"default": merged, "categorize-labels": separate} {
+		t.Run(name, func(t *testing.T) {
+			loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/loki/api/v1/labels":
+					io.WriteString(w, `{"status":"success","data":["job","qa","service_name","severity_text"]}`)
+				case r.URL.Path == "/loki/api/v1/query":
+					io.WriteString(w, counts)
+				case r.URL.Query().Has("step"):
+					io.WriteString(w, `{"data":{"resultType":"matrix","result":[]}}`)
+				default:
+					io.WriteString(w, body)
+				}
+			}))
+			defer loki.Close()
+			ts := testToolset()
+			ts.now = func() time.Time { return time.Unix(1798536690, 0) }
+			cfg := config.Config{Components: []config.Component{{Name: "Loki", URL: loki.URL}}}
+			ts.api = httpapi.ReadOnly(telemetry.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))))
+			ts.templates = newTemplateCache()
+			ts.templates.put(templateKey{userID: viewer.ID, ref: ref}, templateEntry{
+				query: selector, inserted: ts.now(), fault: window{ts.now().Add(-2 * time.Minute), ts.now()},
+			})
+			_, stats := callScopeTool(t, ts.logStats(), json.RawMessage(fmt.Sprintf(`{"selector":%q,"lookback_minutes":2}`, selector)))
+			var services []logStatsService
+			if err := json.Unmarshal(stats["services"], &services); err != nil || len(services) != len(want) {
+				t.Fatalf("service counts: %s, %v", stats["services"], err)
+			}
+			byService := make(map[string]logStatsService)
+			for _, s := range services {
+				byService[s.Service] = s
+			}
+			_, query := callScopeTool(t, ts.queryLogQL(), json.RawMessage(fmt.Sprintf(`{"query":%q,"lookback_minutes":2}`, selector)))
+			_, samples := callScopeTool(t, ts.logSamples(), json.RawMessage(fmt.Sprintf(`{"ref":%q}`, ref)))
+			for tool, raw := range map[string]json.RawMessage{"query_logql": query["lines"], "log_samples": samples["lines"]} {
+				var lines []logSampleLine
+				if err := json.Unmarshal(raw, &lines); err != nil || len(lines) != len(want) {
+					t.Fatalf("%s lines: %s, %v", tool, raw, err)
+				}
+				seen := make(map[string]bool)
+				for _, line := range lines {
+					expected, ok := want[line.Line]
+					if !ok || seen[line.Line] || line.Service != expected.service || line.Level != expected.level || line.TraceID != expected.trace {
+						t.Errorf("%s attribution: %+v, want %+v", tool, line, expected)
+					}
+					seen[line.Line] = true
+					service := line.Service
+					if service == "" {
+						service = "(无 service_name)"
+					}
+					if s := byService[service]; s.Count != 1 || s.Levels[line.Level] != 1 {
+						t.Errorf("%s disagrees with log_stats: %+v vs %+v", tool, line, s)
+					}
+				}
+			}
+		})
+	}
+}
+
 // upstreams are fake Prometheus and Loki servers; they record what the real telemetry module sent.
 type upstreams struct {
 	prom, loki *httptest.Server

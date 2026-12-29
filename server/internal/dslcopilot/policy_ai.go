@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"picus/internal/alertpolicy"
 	"picus/internal/llm"
 )
 
@@ -60,7 +59,12 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 		return DraftPolicyResponse{}, invalidInput("dslcopilot.invalid_lookback", "lookback_days 必须在 1 到 30 之间")
 	}
 
-	envCtx := s.buildPolicyDraftContext(ctx, lookback)
+	snapshot := currentPolicySnapshot()
+	s.loadReplayData(ctx, &snapshot, lookback, nil)
+	if err := ctx.Err(); err != nil {
+		return DraftPolicyResponse{}, err
+	}
+	envCtx := buildPolicyDraftContext(snapshot)
 	systemPrompt := buildPolicyDraftSystemPrompt(normalizeLanguage(req.Language))
 	kindConstraint := "Choose the most appropriate kind from policy, inhibit, silence, interval."
 	if kindHint != "auto" {
@@ -82,11 +86,11 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 	if parseErr != nil {
 		repairReason = parseErr.Error()
 	} else {
-		simRes, simErr := s.SimulatePolicy(ctx, SimulatePolicyRequest{
+		simRes, simErr := s.simulatePolicy(ctx, SimulatePolicyRequest{
 			Kind:         draft.Kind,
 			Candidate:    draft.Candidate,
 			LookbackDays: lookback,
-		})
+		}, snapshot)
 		if simErr != nil {
 			return DraftPolicyResponse{}, simErr
 		}
@@ -111,11 +115,13 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 			if repaired, pErr := parsePolicyDraft(repairedText, kindHint); pErr == nil {
 				draft = repaired
 				parseErr = nil
-				if simRes, sErr := s.SimulatePolicy(ctx, SimulatePolicyRequest{
+				if simRes, sErr := s.simulatePolicy(ctx, SimulatePolicyRequest{
 					Kind:         draft.Kind,
 					Candidate:    draft.Candidate,
 					LookbackDays: lookback,
-				}); sErr == nil {
+				}, snapshot); sErr != nil {
+					return DraftPolicyResponse{}, sErr
+				} else {
 					sim = &simRes
 				}
 			} else {
@@ -178,37 +184,46 @@ func parsePolicyDraft(raw, kindHint string) (llmPolicyDraft, error) {
 	return draft, nil
 }
 
-func (s *Service) buildPolicyDraftContext(ctx context.Context, lookbackDays int) string {
+func buildPolicyDraftContext(snapshot policySnapshot) string {
 	var b strings.Builder
-	policies := currentPoliciesSnapshot()
+	policies := snapshot.policies
 	if policies != nil && len(policies.Entries) > 0 {
 		names := make([]string, 0, len(policies.Entries))
 		for _, e := range policies.Entries {
 			names = append(names, e.Name)
+			if len(e.MuteTimeIntervals) > 0 || len(e.ActiveTimeIntervals) > 0 {
+				fmt.Fprintf(&b, "- Policy %q interval references: mute=%q, active=%q\n", e.Name, e.MuteTimeIntervals, e.ActiveTimeIntervals)
+			}
 		}
 		fmt.Fprintf(&b, "- Active policy nodes: %s\n", strings.Join(names, ", "))
 	}
-	if ivs := currentIntervalsSnapshot(); ivs != nil && len(ivs.Entries) > 0 {
+	if ivs := snapshot.intervals; ivs != nil && len(ivs.Entries) > 0 {
 		names := make([]string, 0, len(ivs.Entries))
 		for _, e := range ivs.Entries {
 			names = append(names, e.Name)
 		}
 		fmt.Fprintf(&b, "- Active time intervals: %s\n", strings.Join(names, ", "))
 	}
-	if inhibits := currentInhibitsSnapshot(); len(inhibits) > 0 {
+	if inhibits := snapshot.inhibits; len(inhibits) > 0 {
 		names := make([]string, 0, len(inhibits))
 		for _, r := range inhibits {
-			names = append(names, r.Name)
+			if r.Enabled {
+				names = append(names, r.Name)
+			}
 		}
-		fmt.Fprintf(&b, "- Active inhibit rules: %s\n", strings.Join(names, ", "))
+		fmt.Fprintf(&b, "- Enabled inhibit rules: %q\n", names)
 	}
-	if channels := s.loadChannelNames(ctx); len(channels) > 0 {
-		fmt.Fprintf(&b, "- Available notification channels: %s\n", strings.Join(channels, ", "))
-	} else {
-		b.WriteString("- Available notification channels: * (all enabled channels)\n")
+	fmt.Fprintf(&b, "- Incident notification channel scope: %s. Delivery unverified.\n", snapshot.channels.Status())
+	if snapshot.channels != nil {
+		names := snapshot.channels.EnabledNames()
+		listed := names[:min(len(names), 50)]
+		if snapshot.channels.EnabledCount > 0 {
+			fmt.Fprintf(&b, "- Enabled channel names (%d/%d listed): %q\n", len(listed), snapshot.channels.EnabledCount, listed)
+		}
 	}
 
-	if alerts, coverage, err := s.loadReplayHistory(ctx, lookbackDays, nil); err == nil {
+	if coverage := snapshot.coverage; coverage.HistoryAvailable {
+		alerts := snapshot.recent
 		alertnames := make([]string, 0)
 		services := make([]string, 0)
 		severities := make([]string, 0)
@@ -232,31 +247,6 @@ func (s *Service) buildPolicyDraftContext(ctx context.Context, lookbackDays int)
 	return b.String()
 }
 
-func (s *Service) loadChannelNames(ctx context.Context) []string {
-	if s.channelLoader != nil {
-		names, _ := s.channelLoader(ctx)
-		return names
-	}
-	if s.deps.Pool == nil {
-		return nil
-	}
-	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	rows, err := s.deps.Pool.Query(qCtx, `SELECT name FROM notify_channels WHERE enabled ORDER BY name LIMIT 50`)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if rows.Scan(&name) == nil && name != "" {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
 func buildPolicyDraftSystemPrompt(lang string) string {
 	langNote := "Write explanation in Simplified Chinese (zh-CN)."
 	if lang == "en" {
@@ -272,18 +262,12 @@ func buildPolicyDraftSystemPrompt(lang string) string {
 		"IMPORTANT: For kind=\"silence\", Picus silences ONLY support exact \"=\" and \"!=\" matchers (NEVER \"=~\", \"!~\", or is_regex:true), MUST use unique label names (no duplicate label names), and MUST include at least one \"=\" matcher.",
 		"Never silence, inhibit, or drop P1/critical alerts unless the user explicitly demands it.",
 		"Explain only the draft's intent. Replay runs later. Never infer safety, P1 impact, or the absence of an alert from these limited examples.",
+		"Channel scope describes current configuration only. Unknown means unavailable data, empty means no channels, disabled means none enabled, conclusions_only excludes incident alerts. Never assume a wildcard fallback or claim delivery. Unreferenced intervals are replayed as hypothetical global mutes only.",
 		"Candidate schemas:",
 		`- policy: {"name":"slug","parent":"default","order":10,"matchers":[{"label":"severity","op":"=","value":"warning"}],"channels":["channel-name"],"continue":false,"group_by":["alertname","service"],"group_wait":"30s","group_interval":"5m","repeat_interval":"4h","mute_time_intervals":[]}`,
 		`- inhibit: {"name":"slug","source":[{"label":"severity","op":"=","value":"critical"}],"target":[{"label":"severity","op":"=","value":"warning"}],"equal":["alertname","instance"],"enabled":true}`,
 		`- silence: {"comment":"reason","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]} (ONLY exact "=" or "!=" matchers, unique label names, no regex)`,
 		`- interval: {"name":"slug","location":"Asia/Shanghai","times":[{"weekdays":["sunday"],"times":[{"start_time":"02:00","end_time":"04:00"}]}]}`,
-		fmt.Sprintf("Builtin default root node is %q.", activeRootName()),
+		`Builtin default root node is "default".`,
 	}, "\n")
-}
-
-func activeRootName() string {
-	if p := alertpolicy.Active(); p != nil && len(p.Entries) > 0 {
-		return "default"
-	}
-	return "default"
 }

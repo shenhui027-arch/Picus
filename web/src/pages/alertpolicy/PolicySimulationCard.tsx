@@ -14,6 +14,7 @@ import {
   type Matcher,
   type MatchOp,
   type PolicyEntry,
+  type PolicyKind,
   type PolicySimSample,
   type SilenceMatcherSpec,
   type SimulatePolicyResponse,
@@ -157,21 +158,53 @@ function sampleRuleNote(sample: PolicySimSample, t: TFunction<'alertpolicy'>): s
 }
 
 export function hasCompleteReplay(simulation: SimulatePolicyResponse): boolean {
-  return simulation.valid && simulation.coverage?.complete === true && simulation.unknown_count === 0;
+  return simulation.valid && simulation.coverage?.complete === true && simulation.coverage.history_available !== false && simulation.unknown_count === 0;
+}
+
+/** Older results can have full historical coverage but lack route and channel evidence. */
+export function isLowRiskReplay(simulation: SimulatePolicyResponse, kind?: PolicyKind): boolean {
+  if ((kind === 'interval' || simulation.interval_scope) && simulation.interval_scope?.mode !== 'referenced') return false;
+  return hasCompleteReplay(simulation) && simulation.risk_level === 'low' && !simulation.risk_warnings.length
+    && simulation.p1_affected_count === 0 && simulation.channel_scope?.status === 'enabled';
+}
+
+function ReplayAction({ action, status, className }: {
+  action: string;
+  status?: PolicySimSample['before_channel_status'];
+  className: string;
+}) {
+  const { t } = useTranslation('alertpolicy');
+  return (
+    <span className="inline-flex max-w-[220px] flex-col items-start gap-0.5 whitespace-normal [overflow-wrap:anywhere]">
+      <span className={cx('rounded px-1.5 py-0.5', className)}>{action === 'unknown' ? t('ai.sample.unknown') : action}</span>
+      {status && (
+        <span className={cx('px-1.5 font-sans', status === 'enabled' ? 'text-muted' : 'text-warn')}>
+          {t(`ai.target.${status}`)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** The server caps example rows independently of the historical replay sample. */
-export function SimulationImpactCard({ simulation }: { simulation: SimulatePolicyResponse }) {
-  const { t } = useTranslation('alertpolicy');
+export function SimulationImpactCard({ simulation, kind }: { simulation: SimulatePolicyResponse; kind?: PolicyKind }) {
+  const { t, i18n } = useTranslation('alertpolicy');
   const [filter, setFilter] = useState<'all' | 'changed'>('all');
 
   const timezone = useTimezone();
-  const { coverage, unknown_count: unknown } = simulation;
+  const { coverage, unknown_count: unknown, interval_scope: interval, channel_scope: channels } = simulation;
+  const assumed = interval?.mode === 'global_assumption';
+  const hasInterval = kind === 'interval' || !!interval;
+  const historyUnavailable = coverage?.history_available === false;
+  const noReplay = historyUnavailable && simulation.total_replayed === 0;
+  const title = historyUnavailable && !assumed
+    ? `${t('ai.lookback')} · ${t('ai.lookbackDays', { days: simulation.lookback_days })}`
+    : t(assumed ? 'ai.assumedImpactTitle' : 'ai.impactTitle', { days: simulation.lookback_days });
   const incomplete = !hasCompleteReplay(simulation);
   const highRisk = simulation.p1_affected_count > 0 || simulation.risk_level === 'high';
   const changed = simulation.rerouted_count + simulation.newly_silenced_count + simulation.newly_inhibited_count;
   const rows = filter === 'changed' ? simulation.samples.filter(s => s.changed) : simulation.samples;
-  const showLowRisk = !incomplete && !highRisk && simulation.risk_level === 'low' && simulation.risk_warnings.length === 0;
+  const showLowRisk = isLowRiskReplay(simulation, kind);
 
   const metrics = [
     { key: 'total', label: t('ai.metrics.totalReplayed'), value: simulation.total_replayed, accent: 'neutral' as const },
@@ -182,22 +215,23 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
   ];
 
   return (
-    <section aria-label={t('ai.impactTitle', { days: simulation.lookback_days })} className="ui-reveal flex flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5">
+    <section aria-label={title} className="ui-reveal flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="m-0 text-[13px] font-semibold text-fg">
-            {t('ai.impactTitle', { days: simulation.lookback_days })}
+            {title}
           </h3>
-          {simulation.valid && (
+          {simulation.valid && !noReplay && (
             <span className="text-xs tabular-nums text-muted">
               {t('ai.replayBreakdown', {
-                real: simulation.real_alert_count, total: coverage?.real_alert_total ?? '—',
+                real: historyUnavailable ? '—' : simulation.real_alert_count,
+                total: historyUnavailable ? '—' : coverage?.real_alert_total ?? '—',
                 synthetic: simulation.synthetic_count, unknown: unknown ?? '—',
               })}
             </span>
           )}
         </div>
-        {incomplete && !highRisk ? (
+        {!highRisk && (incomplete || (simulation.risk_level === 'low' && !showLowRisk)) ? (
           <Badge tone="warn">{t('ai.risk.incomplete')}</Badge>
         ) : (
           <Badge tone={riskTone[simulation.risk_level]}>
@@ -215,14 +249,38 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
         </p>
       )}
 
+      {simulation.valid && (
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5 text-fg">
+          {hasInterval && (
+            <>
+              <dt className="text-muted">{t('ai.scope.replay')}</dt>
+              <dd className={cx('m-0', assumed && 'font-medium text-warn')}>
+                {t(`ai.scope.${interval?.mode ?? 'unknown'}`)}
+              </dd>
+              <dt className="text-muted">{t('ai.scope.references')}</dt>
+              <dd className="m-0 [overflow-wrap:anywhere]">
+                {assumed ? t('ai.scope.unreferenced') : interval?.referenced_policies.join(i18n.language.startsWith('zh') ? '、' : ', ') || t('ai.scope.unknown')}
+              </dd>
+            </>
+          )}
+          <dt className="text-muted">{t('ai.scope.channels')}</dt>
+          <dd className={cx('m-0 tabular-nums', channels?.status !== 'enabled' && 'text-warn')}>
+            {channels ? t(`channels.status.${channels.status}`, { count: channels.enabled_count }) : t('ai.scope.unknown')}
+          </dd>
+          <dt className="text-muted">{t('ai.scope.delivery')}</dt>
+          <dd className="m-0">{t('ai.scope.unverified')}</dd>
+        </dl>
+      )}
+
       {simulation.valid && incomplete && (
         <div role="status" className="flex flex-col gap-1 text-xs leading-5 text-warn">
           {!coverage && <span>{t('ai.coverageUnavailable')}</span>}
+          {historyUnavailable && <span>{t('ai.historyUnavailable')}</span>}
           {coverage?.targets_truncated && (
             <span>{t('ai.targetsTruncated', { count: coverage.real_alert_total - simulation.real_alert_count })}</span>
           )}
           {coverage?.sources_truncated && <span>{t('ai.sourcesTruncated')}</span>}
-          {coverage && simulation.real_alert_count === 0 && <span>{t('ai.noHistoricalTargets')}</span>}
+          {coverage && !historyUnavailable && simulation.real_alert_count === 0 && <span>{t('ai.noHistoricalTargets')}</span>}
           {unknown != null && unknown > 0 && <span>{t('ai.unknownSamples', { count: unknown })}</span>}
         </div>
       )}
@@ -249,8 +307,8 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="font-semibold">
               {simulation.p1_affected_count > 0
-                ? t('ai.p1BannerTitle', { count: simulation.p1_affected_count })
-                : t('ai.highRiskBannerTitle')}
+                ? t(assumed ? 'ai.assumedP1' : 'ai.p1BannerTitle', { count: simulation.p1_affected_count })
+                : t(assumed ? 'ai.assumedHighRisk' : 'ai.highRiskBannerTitle')}
             </span>
             {simulation.risk_warnings.length > 0 ? (
               <ul className="m-0 list-disc space-y-0.5 pl-4">
@@ -279,7 +337,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {!noReplay && <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {metrics.map(m => (
           <div
             key={m.key}
@@ -314,9 +372,9 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
             <span className="text-[11px] leading-4 text-dim">{m.label}</span>
           </div>
         ))}
-      </div>
+      </div>}
 
-      <div className="flex flex-col gap-2">
+      {!noReplay && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span aria-live="polite" className="text-xs font-medium tabular-nums text-muted">
             {t('ai.diffTitle', { changed, total: simulation.total_replayed, shown: rows.length })}
@@ -347,7 +405,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
                   <Th>{t('ai.columns.alert')}</Th>
                   <Th>{t('ai.columns.severity')}</Th>
                   <Th>{t('ai.columns.service')}</Th>
-                  <Th>{t('ai.columns.transition')}</Th>
+                  <Th>{t(assumed ? 'ai.columns.assumedTransition' : 'ai.columns.transition')}</Th>
                   <Th>{t('ai.columns.rule')}</Th>
                 </Tr>
               </THead>
@@ -389,22 +447,13 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
                       </Td>
                       <Td className="whitespace-nowrap font-mono text-[11.5px]">
                         <span className="inline-flex items-center gap-1.5">
-                          <span className={cx('rounded bg-panel-2 px-1.5 py-0.5 text-muted', sample.changed && 'line-through decoration-dim/70')}>
-                            {sample.before_action === 'unknown' ? t('ai.sample.unknown') : sample.before_action}
-                          </span>
+                          <ReplayAction action={sample.before_action} status={sample.before_channel_status}
+                            className={cx('bg-panel-2 text-muted', sample.changed && 'line-through decoration-dim/70')} />
                           <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
-                          <span
-                            className={cx(
-                              'rounded px-1.5 py-0.5',
-                              sample.changed
-                                ? p1
-                                  ? 'bg-bad-soft font-semibold text-bad-text'
-                                  : 'bg-accent-soft font-semibold text-accent-text'
-                                : 'bg-panel-2 text-muted',
-                            )}
-                          >
-                            {sample.after_action === 'unknown' ? t('ai.sample.unknown') : sample.after_action}
-                          </span>
+                          <ReplayAction action={sample.after_action} status={sample.after_channel_status}
+                            className={sample.changed
+                              ? p1 ? 'bg-bad-soft font-semibold text-bad-text' : 'bg-accent-soft font-semibold text-accent-text'
+                              : 'bg-panel-2 text-muted'} />
                         </span>
                       </Td>
                       <Td className="max-w-[170px] truncate font-mono text-[11.5px] text-muted" title={sampleRuleNote(sample, t)}>
@@ -417,7 +466,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
             </Table>
           </div>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

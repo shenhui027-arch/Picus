@@ -4,15 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"picus/internal/alertpolicy"
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
 	"picus/internal/llm"
+	"picus/internal/notify"
 	"picus/internal/testdb"
 )
 
@@ -44,22 +50,44 @@ func (f *fakeModels) Default(_ context.Context, _ string) (llm.Client, llm.Model
 	return f.client, llm.Model{ID: 1, Name: "fake-model", ModelID: "fake-model", Enabled: true}, nil
 }
 
+// Rows are streamed oldest first, as in the incident service. A read
+// error can follow rows already seen by the caller.
+type testPolicyHistory struct {
+	rows []incidents.PolicyAlert
+	err  error
+}
+
+func (h *testPolicyHistory) PolicyHistory(_ context.Context, _, _ time.Time, limit int, sources bool, visit func(incidents.PolicyAlert, bool)) (int, error) {
+	for i, row := range h.rows {
+		target := i >= len(h.rows)-limit
+		if target || sources {
+			visit(row, target)
+		}
+	}
+	return len(h.rows), h.err
+}
+
+type testPolicyChannels struct {
+	view  notify.PolicyChannels
+	err   error
+	reads int
+}
+
+func (c *testPolicyChannels) PolicyChannels(context.Context) (notify.PolicyChannels, error) {
+	c.reads++
+	return c.view, c.err
+}
+
 func TestSimulatePolicy_P1SilenceHighRisk(t *testing.T) {
 	svc := New(Deps{}, nil)
-	svc.alertLoader = func(_ context.Context, _ int) ([]replayedAlert, error) {
-		return []replayedAlert{
-			normalizeAlert("CheckoutDown", "P1", "checkout", "pod-1", map[string]string{
-				"alertname": "CheckoutDown",
-				"severity":  "critical",
-				"service":   "checkout",
-			}, time.Now(), false),
-			normalizeAlert("HighLatency", "P3", "checkout", "pod-2", map[string]string{
-				"alertname": "HighLatency",
-				"severity":  "warning",
-				"service":   "checkout",
-			}, time.Now(), false),
-		}, nil
-	}
+	svc.deps.History = &testPolicyHistory{rows: []incidents.PolicyAlert{
+		{Alertname: "CheckoutDown", Severity: "P1", Service: "checkout", Labels: map[string]string{
+			"alertname": "CheckoutDown", "severity": "critical", "service": "checkout", "instance": "pod-1",
+		}, FiredAt: time.Now()},
+		{Alertname: "HighLatency", Severity: "P3", Service: "checkout", Labels: map[string]string{
+			"alertname": "HighLatency", "severity": "warning", "service": "checkout", "instance": "pod-2",
+		}, FiredAt: time.Now()},
+	}}
 
 	res, err := svc.SimulatePolicy(context.Background(), SimulatePolicyRequest{
 		Kind:         "silence",
@@ -100,8 +128,8 @@ func TestSimulatePolicyTargetCoverage(t *testing.T) {
 	end := time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return end }
 	start := end.AddDate(0, 0, -7)
-	history := []replayedAlert{normalizeAlert("OnlyP1", "P1", "billing", "", nil, start, false)}
-	svc.alertLoader = func(context.Context, int) ([]replayedAlert, error) { return history, nil }
+	history := &testPolicyHistory{rows: []incidents.PolicyAlert{{Alertname: "OnlyP1", Severity: "P1", Service: "billing", FiredAt: start}}}
+	svc.deps.History = history
 	check := func(t *testing.T, svc *Service, n int) {
 		t.Helper()
 		res, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{Kind: "policy", Candidate: json.RawMessage(candidate)})
@@ -123,9 +151,9 @@ func TestSimulatePolicyTargetCoverage(t *testing.T) {
 		}
 	}
 	for _, n := range []int{199, 200, 201} {
-		for len(history) < n {
-			at := start.Add(time.Duration(len(history)) * time.Minute)
-			history = append(history, normalizeAlert("Noise", "P3", "demo", "", nil, at, false))
+		for len(history.rows) < n {
+			at := start.Add(time.Duration(len(history.rows)) * time.Minute)
+			history.rows = append(history.rows, incidents.PolicyAlert{Alertname: "Noise", Severity: "P3", Service: "demo", FiredAt: at})
 		}
 		check(t, svc, n)
 	}
@@ -144,7 +172,7 @@ func TestSimulatePolicyTargetCoverage(t *testing.T) {
 		db := testdb.New("dslcopilot")
 		defer db.Close()
 		pool := db.Pool(t)
-		sqlSvc := New(Deps{Pool: pool}, nil)
+		sqlSvc := New(Deps{History: incidents.New(pool, nil, config.Config{}, nil)}, nil)
 		sqlSvc.now = svc.now
 		added := 0
 		for _, n := range []int{199, 200, 201} {
@@ -202,7 +230,7 @@ func TestSimulatePolicy_P1InhibitRegression(t *testing.T) {
 }
 
 func TestSimulatePolicyInhibitAtTargetTime(t *testing.T) {
-	svc := New(Deps{}, nil)
+	svc := New(Deps{History: &testPolicyHistory{}}, nil)
 	at := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
 	stamp := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
 	const hour = time.Hour
@@ -264,7 +292,7 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(Deps{Pool: pool}, nil)
+	svc := New(Deps{History: incidents.New(pool, nil, config.Config{}, nil)}, nil)
 	req := SimulatePolicyRequest{Kind: "inhibit", LookbackDays: 1,
 		Candidate: json.RawMessage(`{"name":"maintenance","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"severity","op":"=","value":"P1"}],"equal":["service"]}`)}
 	for _, h := range []int{18, 12, 6, 3, 1} {
@@ -353,17 +381,13 @@ func TestSimulatePolicySourceLimitPreservesEarlierEvidence(t *testing.T) {
 	svc := New(Deps{}, nil)
 	start := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return start.Add(time.Hour) }
-	svc.alertLoader = func(context.Context, int) ([]replayedAlert, error) {
-		out := make([]replayedAlert, 0, maxSourcesPerRule+1)
-		for i := 0; i <= maxSourcesPerRule; i++ {
-			at := start.Add(time.Duration(i) * time.Second)
-			end := at.Add(time.Second)
-			a := normalizeAlert("Maintenance", "warning", "db", "", nil, at, false)
-			a.EndsAt = &end
-			out = append(out, a)
-		}
-		return out, nil
+	history := &testPolicyHistory{}
+	for i := 0; i <= maxSourcesPerRule; i++ {
+		at := start.Add(time.Duration(i) * time.Second)
+		end := at.Add(time.Second)
+		history.rows = append(history.rows, incidents.PolicyAlert{Alertname: "Maintenance", Severity: "warning", Service: "db", FiredAt: at, EndsAt: &end})
 	}
+	svc.deps.History = history
 	res, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{
 		Kind:      "inhibit",
 		Candidate: json.RawMessage(`{"name":"maint","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"severity","op":"=","value":"P1"}],"equal":["service"]}`),
@@ -466,7 +490,7 @@ func TestSimulatePolicy_IntervalMutesWindow(t *testing.T) {
 		SyntheticAlerts: []SyntheticAlert{
 			{
 				Alertname: "BackupSlow",
-				Severity:  "P3",
+				Severity:  "P1",
 				Service:   "db",
 				Labels:    map[string]string{"severity": "warning"},
 				FiredAt:   "2026-11-22T02:30:00+08:00", // Sunday 02:30 CST
@@ -486,8 +510,11 @@ func TestSimulatePolicy_IntervalMutesWindow(t *testing.T) {
 	if !res.Valid {
 		t.Fatalf("expected valid interval simulation, issues=%v", res.Issues)
 	}
-	if res.NewlySilencedCount != 1 {
-		t.Fatalf("expected 1 muted alert in window, got %d (samples=%+v)", res.NewlySilencedCount, res.Samples)
+	if res.NewlySilencedCount != 1 || res.P1AffectedCount != 1 || res.RiskLevel != "high" ||
+		res.IntervalScope == nil || res.IntervalScope.Mode != "global_assumption" ||
+		res.IntervalScope.ReferencedPolicies == nil || len(res.IntervalScope.ReferencedPolicies) != 0 ||
+		res.Samples[0].BeforeAction != "notify:*" || res.Samples[0].AfterAction != "muted:nightly-window" {
+		t.Fatalf("expected a hypothetical global mute only inside the window: %+v", res)
 	}
 }
 
@@ -501,12 +528,11 @@ func TestDraftPolicy_AutoRepairPass(t *testing.T) {
 		},
 	}
 	svc := New(Deps{Models: &fakeModels{client: fakeClient}}, nil)
-	svc.channelLoader = func(_ context.Context) ([]string, error) { return []string{"feishu-dev", "pagerduty-p1"}, nil }
-	svc.alertLoader = func(_ context.Context, _ int) ([]replayedAlert, error) {
-		return []replayedAlert{
-			normalizeAlert("HighMem", "P3", "orders", "", map[string]string{"env": "staging", "severity": "warning"}, time.Now(), false),
-		}, nil
-	}
+	svc.deps.Notifications = &testPolicyChannels{view: notify.PolicyChannels{EnabledCount: 2,
+		Items: []notify.ChannelRef{{Name: "feishu-dev", Enabled: true}, {Name: "pagerduty-p1", Enabled: true}}}}
+	svc.deps.History = &testPolicyHistory{rows: []incidents.PolicyAlert{
+		{Alertname: "HighMem", Severity: "P3", Service: "orders", Labels: map[string]string{"env": "staging", "severity": "warning"}, FiredAt: time.Now()},
+	}}
 
 	res, err := svc.DraftPolicy(context.Background(), DraftPolicyRequest{
 		Prompt: "把 staging 和 dev 环境的告警路由到 feishu-dev",
@@ -658,11 +684,9 @@ func TestDraftPolicy_EnforcesKindHintAndRepairsDrift(t *testing.T) {
 		},
 	}
 	svc := New(Deps{Models: &fakeModels{client: fakeRepair}}, nil)
-	svc.alertLoader = func(_ context.Context, _ int) ([]replayedAlert, error) {
-		return []replayedAlert{
-			normalizeAlert("CheckoutWarn", "P3", "checkout", "", map[string]string{"service": "checkout", "severity": "warning"}, time.Now(), false),
-		}, nil
-	}
+	svc.deps.History = &testPolicyHistory{rows: []incidents.PolicyAlert{
+		{Alertname: "CheckoutWarn", Severity: "P3", Service: "checkout", Labels: map[string]string{"service": "checkout", "severity": "warning"}, FiredAt: time.Now()},
+	}}
 	res, err := svc.DraftPolicy(context.Background(), DraftPolicyRequest{
 		Prompt: "把 checkout 的告警路由到 slack-ops",
 		Kind:   "policy",
@@ -719,5 +743,142 @@ func TestDraftPolicy_EnforcesKindHintAndRepairsDrift(t *testing.T) {
 	}
 	if res3.Simulation == nil || !res3.Simulation.Valid {
 		t.Fatalf("expected repaired exact silence to be valid, got %+v", res3)
+	}
+}
+
+func TestSimulatePolicyIntervalReferences(t *testing.T) {
+	original, _, issues := compileCandidateInterval(json.RawMessage(`{"name":"quiet","times":[{"times":[{"start_time":"05:00","end_time":"06:00"}]}]}`), &alertpolicy.Intervals{})
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	channels := []string{"ops"}
+	policies, err := alertpolicy.Build([]alertpolicy.PolicyEntry{
+		{Name: "default", Channels: &channels},
+		{Name: "db", Parent: "default", Matchers: []alertpolicy.Matcher{{Label: "service", Op: "=", Value: "db"}}, MuteTimeIntervals: []string{"quiet"}},
+		{Name: "cache", Parent: "default", Matchers: []alertpolicy.Matcher{{Label: "service", Op: "=", Value: "cache"}}, ActiveTimeIntervals: []string{"quiet"}},
+	}, original.Entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Deps{History: &testPolicyHistory{}, Notifications: &testPolicyChannels{view: notify.PolicyChannels{
+		Items: []notify.ChannelRef{{Name: "ops"}, {Name: "other", Enabled: true}}, EnabledCount: 1,
+	}}}, nil)
+	req := SimulatePolicyRequest{Kind: "interval", Candidate: json.RawMessage(`{"name":"quiet","times":[{"times":[{"start_time":"02:00","end_time":"04:00"}]}]}`)}
+	for _, name := range []string{"db", "cache", "api"} {
+		req.SyntheticAlerts = append(req.SyntheticAlerts, SyntheticAlert{Service: name, FiredAt: "2026-11-22T02:30:00Z"})
+	}
+	res, err := svc.simulatePolicy(t.Context(), req, policySnapshot{policies: policies, intervals: original})
+	if err != nil || !res.Valid || res.IntervalScope == nil || res.IntervalScope.Mode != "referenced" ||
+		!slices.Equal(res.IntervalScope.ReferencedPolicies, []string{"db", "cache"}) ||
+		res.NewlySilencedCount != 1 || res.ReroutedCount != 1 || len(res.Samples) != 3 {
+		t.Fatalf("unexpected referenced replay: %+v, %v", res, err)
+	}
+	for _, sample := range res.Samples {
+		switch sample.Service {
+		case "db":
+			if sample.BeforeAction != "notify:ops" || sample.BeforeChannelStatus != "none" || sample.AfterAction != "muted:quiet" || sample.AfterChannelStatus != "" {
+				t.Fatalf("mute reference or disabled channel lost: %+v", sample)
+			}
+		case "cache":
+			if sample.BeforeAction != "muted:outside_active_interval" || sample.AfterAction != "notify:ops" || sample.AfterChannelStatus != "none" {
+				t.Fatalf("active interval lost: %+v", sample)
+			}
+		case "api":
+			if sample.Changed || sample.AfterAction != "notify:ops" || sample.AfterChannelStatus != "none" {
+				t.Fatalf("unreferenced policy was changed: %+v", sample)
+			}
+		}
+	}
+	hits := policies.Route(map[string]string{"service": "db"})
+	if muted, _ := original.Mutes(hits[0], res.Samples[0].FiredAt); muted || !slices.Equal(hits[0].Channels, channels) {
+		t.Fatal("simulation changed the original policy or interval")
+	}
+}
+
+func TestPolicyChannelScopeSharedByReplayAndDraft(t *testing.T) {
+	multiple := notify.PolicyChannels{Items: []notify.ChannelRef{
+		{Name: "chat", Enabled: true}, {Name: "retired"}, {Name: "pager", Enabled: true},
+	}, EnabledCount: 2}
+	for _, tc := range []struct {
+		name                      string
+		view                      notify.PolicyChannels
+		readErr                   error
+		selectors, status, target string
+	}{
+		{"empty", notify.PolicyChannels{}, nil, `["*"]`, "empty", "none"},
+		{"disabled", notify.PolicyChannels{Items: []notify.ChannelRef{{Name: "retired"}}}, nil, `["*"]`, "disabled", "none"},
+		{"error", multiple, errors.New("partial read"), `["*"]`, "unknown", "unknown"},
+		{"enabled", multiple, nil, `["*"]`, "enabled", "enabled"},
+		{"partial", multiple, nil, `["chat","retired"]`, "enabled", "partial"},
+		{"unmatched", multiple, nil, `["absent"]`, "enabled", "none"},
+		{"passthrough", multiple, nil, `[],"passthrough":"relay"`, "enabled", "unknown"},
+		{"conclusion", notify.PolicyChannels{Items: multiple.Items, EnabledCount: 2, ConclusionsOnly: true}, nil, `["*"]`, "conclusions_only", "conclusions_only"},
+		{"truncated", notify.PolicyChannels{Items: multiple.Items, EnabledCount: 3, Truncated: true}, nil, `["outside"]`, "enabled", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := `{"name":"default","channels":` + tc.selectors + `}`
+			reader := &testPolicyChannels{view: tc.view, err: tc.readErr}
+			model := &fakeLLMClient{replies: []string{`{"kind":"policy","explanation":"test intent","candidate":` + candidate + `}`}}
+			svc := New(Deps{Models: &fakeModels{client: model}, Notifications: reader, History: &testPolicyHistory{
+				rows: []incidents.PolicyAlert{{Alertname: "Warn", Severity: "warning", FiredAt: time.Now()}},
+			}}, nil)
+			manual, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{Kind: "policy", Candidate: json.RawMessage(candidate)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			draft, err := svc.DraftPolicy(t.Context(), DraftPolicyRequest{Kind: "policy", Prompt: "route warnings"})
+			if err != nil || draft.Simulation == nil || len(model.reqs) != 1 || reader.reads != 2 {
+				t.Fatalf("draft failed or reread channels: %+v, %v, reads=%d", draft, err, reader.reads)
+			}
+			for _, res := range []*SimulatePolicyResponse{&manual, draft.Simulation} {
+				scope := res.ChannelScope
+				if !res.Valid || !res.Coverage.HistoryAvailable || !res.Coverage.Complete || scope == nil || scope.Status != tc.status ||
+					scope.DeliveryVerified || scope.Truncated != tc.view.Truncated || len(res.Samples) != 1 || res.Samples[0].AfterChannelStatus != tc.target ||
+					(tc.readErr != nil && scope.EnabledCount != nil) || (tc.readErr == nil && (scope.EnabledCount == nil || *scope.EnabledCount != tc.view.EnabledCount)) {
+					t.Fatalf("inconsistent channel scope: %+v, samples=%+v", scope, res.Samples)
+				}
+				if (res.RiskLevel == "low") != (tc.name == "enabled") || (draft.Explanation != "") != (tc.name == "enabled") {
+					t.Fatalf("unexpected risk or pre-replay assurance: %s, %q", res.RiskLevel, draft.Explanation)
+				}
+			}
+			prompt := model.reqs[0].Messages[0].Text
+			if !strings.Contains(prompt, "channel scope: "+tc.status+".") || strings.Contains(prompt, "retired") ||
+				strings.Contains(prompt, "all enabled channels") || strings.Contains(prompt, "partial read") ||
+				strings.Contains(prompt, "pager") != (tc.readErr == nil && tc.view.EnabledCount > 0) {
+				t.Fatalf("inconsistent draft environment: %q", prompt)
+			}
+		})
+	}
+}
+
+func TestPolicyHistoryFailureDiscardsPartialEvidence(t *testing.T) {
+	at := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
+	history := &testPolicyHistory{rows: []incidents.PolicyAlert{{Alertname: "Maintenance", FiredAt: at}}, err: errors.New("interrupted stream")}
+	const candidate = `{"name":"maint","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"alertname","op":"=","value":"Down"}]}`
+	model := &fakeLLMClient{replies: []string{`{"kind":"inhibit","explanation":"safe","candidate":` + candidate + `}`}}
+	svc := New(Deps{History: history, Models: &fakeModels{client: model}}, nil)
+	req := SimulatePolicyRequest{Kind: "inhibit", Candidate: json.RawMessage(candidate),
+		SyntheticAlerts: []SyntheticAlert{{Alertname: "Down", FiredAt: at.Format(time.RFC3339)}}}
+	res, err := svc.SimulatePolicy(t.Context(), req)
+	if err != nil || !res.Valid || res.Coverage.HistoryAvailable || res.Coverage.Complete ||
+		res.RealAlertCount != 0 || res.TotalReplayed != 1 || res.UnknownCount != 1 || res.NewlyInhibitedCount != 0 ||
+		res.Samples[0].AfterAction != "unknown" || res.Samples[0].Changed {
+		t.Fatalf("partial history yielded a definite result: %+v, %v", res, err)
+	}
+	draft, err := svc.DraftPolicy(t.Context(), DraftPolicyRequest{Kind: "inhibit", Prompt: "maintenance test"})
+	if err != nil || draft.Simulation == nil || draft.Simulation.Coverage.HistoryAvailable || draft.Simulation.TotalReplayed != 0 ||
+		draft.Explanation != "" || !strings.Contains(model.reqs[0].Messages[0].Text, "Historical alerts unavailable") ||
+		strings.Contains(model.reqs[0].Messages[0].Text, "Maintenance") {
+		t.Fatalf("partial history reached the model: %+v, %v", draft, err)
+	}
+	raw, _ := json.Marshal(req)
+	out, err := svc.simulateAlertPolicyTool().Run(t.Context(), auth.User{}, raw)
+	if err != nil || !strings.Contains(out.Summary, "历史影响未知") || strings.Contains(out.Summary, "0/0") {
+		t.Fatalf("missing history was reported as empty: %q, %v", out.Summary, err)
+	}
+	history.rows, history.err = nil, nil
+	res, err = svc.SimulatePolicy(t.Context(), req)
+	if err != nil || !res.Coverage.HistoryAvailable || res.Coverage.Complete || res.UnknownCount != 0 || res.Samples[0].AfterAction != "notify:*" {
+		t.Fatalf("a successful empty read was treated as a failure: %+v, %v", res, err)
 	}
 }

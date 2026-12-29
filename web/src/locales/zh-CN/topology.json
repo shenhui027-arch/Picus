@@ -5,6 +5,13 @@
     "colon": "：",
     "dash": "—"
   },
+  "resourceHistory": {
+    "about": "Edge 采集容器用量，平台内存最多保留 {{buckets}} 个采样周期。超过 {{seconds}} 秒无样本或重启后重新积累，重连不补传。",
+    "totals": "本次平台进程累计（所有容器） · 丢弃样本（超限 {{capacity}}、乱序或重复 {{late}}、无效 {{invalid}}） · 清除序列（过期 {{expired}}、容器重启 {{restarted}}）",
+    "range": "采样 {{first}} – {{last}}",
+    "gaps_other": "{{count}} 个采样周期无数据",
+    "missed_other": "{{count}} 个实例最近一次上报无采样"
+  },
   "page": {
     "title": "拓扑",
     "actions": "拓扑操作",

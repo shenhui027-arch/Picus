@@ -272,6 +272,33 @@ func (q *Queue) UnfinishedArgs(ctx context.Context, tx pgx.Tx, kind string) ([]j
 	return args, nil
 }
 
+// Probe at most one job per candidate, even if a restart left duplicates.
+// Match numeric references without casting arbitrary JSON to bigint.
+const missingDeliveryJobsSQL = `SELECT candidate.id FROM unnest($2::bigint[]) AS candidate(id)
+	WHERE (
+		SELECT true FROM jobs WHERE kind = $1 AND attempt <= max_attempts
+			AND jsonb_typeof(args->'delivery_id') = 'number'
+			AND args->>'delivery_id' = candidate.id::text
+		LIMIT 1
+	) IS NULL`
+
+// DeliveriesWithoutJob returns only IDs lacking a queued, leased or retrying
+// job. Call after locking the deliveries in a READ COMMITTED transaction.
+func (q *Queue) DeliveriesWithoutJob(ctx context.Context, tx pgx.Tx, kind string, ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, missingDeliveryJobsSQL, kind, ids)
+	if err != nil {
+		return nil, fmt.Errorf("check unfinished %s deliveries: %w", kind, err)
+	}
+	missing, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("check unfinished %s deliveries: %w", kind, err)
+	}
+	return missing, nil
+}
+
 // kindPriority classifies a job kind into high (0), normal (1), or background (2) priority.
 func kindPriority(kind string) int {
 	switch kind {

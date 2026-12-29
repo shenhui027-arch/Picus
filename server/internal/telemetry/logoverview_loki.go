@@ -153,26 +153,9 @@ func (b *lokiBudget) count(ctx context.Context, m *Module, logq string, tr timeR
 
 // readLokiLines keeps physical lines until pagination and accounting are finished.
 func readLokiLines(ctx context.Context, m *Module, query string, tr timeRange, limit int, forward bool) ([]lokiLine, error) {
-	direction := "backward"
-	if forward {
-		direction = "forward"
-	}
-	kind, raw, _, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
-		"query": {query}, "start": {nanos(tr.start)}, "end": {nanos(tr.end)},
-		"limit": {strconv.Itoa(limit)}, "direction": {direction},
-	})
+	streams, _, err := m.readLokiStreams(ctx, query, tr, limit, forward)
 	if err != nil {
 		return nil, err
-	}
-	if kind != "streams" {
-		return nil, badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana")
-	}
-	var streams []struct {
-		Stream map[string]string `json:"stream"`
-		Values []logEntry        `json:"values"`
-	}
-	if err := json.Unmarshal(raw, &streams); err != nil {
-		return nil, &badResponseError{err}
 	}
 	lines := make([]lokiLine, 0)
 	for _, stream := range streams {
@@ -181,7 +164,12 @@ func readLokiLines(ctx context.Context, m *Module, query string, tr timeRange, l
 		}
 		key := streamKey(stream.Stream)
 		for _, entry := range stream.Values {
-			lines = append(lines, lokiLine{entry.ns, entry.line, stream.Stream, key})
+			labels := entry.labels(stream.Stream)
+			lineKey := key
+			if len(entry.metadata) != 0 {
+				lineKey = streamKey(labels)
+			}
+			lines = append(lines, lokiLine{entry.ns, entry.line, labels, lineKey})
 		}
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].ns < lines[j].ns })

@@ -9,7 +9,7 @@ import { incidentTitle } from '../incidents/parts';
 import { useRecentIncidents } from '../fusion/api';
 import { LabelPairs, labelsOf, pairsOf, type Pair } from '../fusion/parts';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
-import { intervalDir, policyDir, rootPolicy, tryPolicies, useChannelNames, type ChannelName, type Matcher, type PolicyEntry, type PolicyTryResult } from './api';
+import { intervalDir, policyDir, rootPolicy, tryPolicies, useChannelNames, type ChannelList, type Matcher, type PolicyEntry, type PolicyTryResult } from './api';
 import { AlertmanagerBar } from './AlertmanagerBar';
 import { PolicyAiDrawer } from './PolicyAiDrawer';
 import { normalizePolicyCandidate } from './PolicySimulationCard';
@@ -69,7 +69,7 @@ export function PoliciesView() {
 
   const entries = all.data;
   const tree = useMemo(() => (entries ? resolveTree(entries) : null), [entries]);
-  const channelList = channels.data ?? [];
+  const channelList = channels.isSuccess ? channels.data : channels.status;
   const intervalNames = (intervals.data ?? []).map(i => i.key);
 
   if (all.error) {
@@ -166,7 +166,7 @@ export function PoliciesView() {
 function PolicyCard({ entry, resolved, channels, depth, hit, onPath, dimmed, canEdit, first, last, moving, onEdit, onAdd, onMove }: {
   entry: Entry;
   resolved: Resolved;
-  channels: ChannelName[];
+  channels: ChannelList;
   depth: number;
   hit: boolean;
   onPath: boolean;
@@ -222,7 +222,7 @@ function PolicyCard({ entry, resolved, channels, depth, hit, onPath, dimmed, can
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 pb-3 pt-2 text-xs text-muted">
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="text-dim">{t('policy.sendTo')}</span>
           <ChannelChips names={resolved.channels} channels={channels} dim={resolved.inheritedChannels} />
           {resolved.inheritedChannels && <span className="text-dim">{t('policy.inherited')}</span>}
@@ -330,7 +330,7 @@ function PolicyEditor({ open, entry, seed, parent, entries, tree, channels, inte
   parent: string;
   entries: Entry[];
   tree: ReturnType<typeof resolveTree>;
-  channels: ChannelName[];
+  channels: ChannelList;
   intervals: string[];
   canEdit: boolean;
   onDraft: (draft: PolicyEntry | null) => void;
@@ -533,7 +533,7 @@ function MatcherPreview({ matchers, incidents }: { matchers: Matcher[]; incident
 
 function PolicyTry({ candidate, channels, pending, onResult }: {
   candidate: { key: string; value: PolicyEntry };
-  channels: ChannelName[];
+  channels: ChannelList;
   pending: boolean;
   onResult: (r: PolicyTryResult | null) => void;
 }) {
@@ -566,7 +566,7 @@ function PolicyTry({ candidate, channels, pending, onResult }: {
     return () => clearTimeout(timer);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const expand = (names: string[]) => (names.includes('*') ? channels.filter(c => c.enabled).map(c => c.name) : names);
+  const enabled = typeof channels === 'object' ? channels.items.filter(c => c.enabled).map(c => c.name) : [];
   return (
     <TryPanel
       className="lg:sticky lg:top-5"
@@ -593,7 +593,7 @@ function PolicyTry({ candidate, channels, pending, onResult }: {
         <div className="flex flex-col gap-3 rounded-lg border border-line bg-panel/60 p-3">
           {result.hits.length === 0 && <p className="m-0 text-[13px] text-muted">{t('try.noHit')}</p>}
           {result.hits.map((h, i) => {
-            const names = expand(h.channels);
+            const names = h.channels.includes('*') && typeof channels === 'object' && channels.complete && enabled.length ? enabled : h.channels;
             const silenced = h.muted || result.inhibited_by.length > 0;
             return (
               <div key={h.name + i} className="ui-reveal flex flex-col gap-2" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
@@ -602,16 +602,19 @@ function PolicyTry({ candidate, channels, pending, onResult }: {
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
                   <span className={cx(silenced && 'text-dim line-through')}>{t('try.sendsTo')}</span>
-                  {names.length ? <ChannelChips names={names} channels={channels} dim={silenced} /> : <span className="text-muted">{t('channels.none')}</span>}
+                  <ChannelChips names={names} channels={channels} dim={silenced} />
                 </div>
                 {h.passthrough && <span className="text-xs text-muted">{t('policy.passthrough', { name: h.passthrough })}</span>}
                 {h.muted && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-warn"><BellOff size={12} aria-hidden />{h.outside_active ? t('try.outsideActive') : t('try.mutedBy', { name: h.muted_by })}</span>
                 )}
-                {!h.muted && names.length > 0 && h.repeat_interval && <span className="text-xs text-dim">{t('try.repeat', { duration: h.repeat_interval })}</span>}
+                {!h.muted && names.some(name => enabled.includes(name)) && h.repeat_interval && <span className="text-xs text-dim">{t('try.repeat', { duration: h.repeat_interval })}</span>}
               </div>
             );
           })}
+          {result.hits.some(h => h.channels.length || h.passthrough) && (
+            <p className="m-0 text-xs text-muted">{t('try.deliveryUnverified')}</p>
+          )}
           {result.inhibited_by.length > 0 && (
             <div className="ui-reveal flex flex-col gap-1 border-t border-line pt-2.5">
               <span className="text-xs text-warn">{t('try.inhibitedIf')}</span>

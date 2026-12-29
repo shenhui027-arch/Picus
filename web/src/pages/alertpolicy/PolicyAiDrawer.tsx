@@ -8,7 +8,7 @@ import {
   type PolicyKind,
   type SimulatePolicyResponse,
 } from './api';
-import { hasCompleteReplay, SimulationImpactCard } from './PolicySimulationCard';
+import { isLowRiskReplay, SimulationImpactCard } from './PolicySimulationCard';
 
 const LOOKBACK_OPTIONS = [7, 14, 30] as const;
 
@@ -447,7 +447,7 @@ export function PolicyAiDrawer({
           </div>
         )}
 
-        {explanation && simulation && hasCompleteReplay(simulation) && simulation.risk_level === 'low' && (
+        {explanation && simulation && isLowRiskReplay(simulation, resultKind) && (
           <div className="ui-reveal rounded-xl border border-line bg-panel/60 px-3.5 py-2.5 text-xs leading-5 text-fg">
             <span className="mr-1.5 font-semibold text-accent-text">{t('ai.explanationLabel')}</span>
             <span>{explanation}</span>
@@ -462,7 +462,7 @@ export function PolicyAiDrawer({
           </div>
         )}
 
-        {simulation && <SimulationImpactCard simulation={simulation} />}
+        {simulation && <SimulationImpactCard simulation={simulation} kind={resultKind} />}
 
         {candidate && mode === 'ai' && (
           <section className="ui-reveal flex flex-col gap-2 rounded-xl border border-line bg-bg/40 p-3.5">

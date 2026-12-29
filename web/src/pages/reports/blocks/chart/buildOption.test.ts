@@ -18,7 +18,7 @@ it('maps rendered marks to their original rows through grouping, filtering and a
     { label: 'api', series: 'west', value: 2 }, { label: 'api', series: 'east', value: 4 },
     { label: 'api', series: 'west', value: 6 }, { label: 'web', series: 'east', value: 0 },
   ] }, readChartTheme(), { resolveSliceLabel: () => '' });
-  expect(bars?.option.series).toMatchObject([{ name: 'west', data: [8, 0] }, { name: 'east', data: [4, 0] }]);
+  expect(bars?.option.series).toMatchObject([{ name: 'west', data: [8, null] }, { name: 'east', data: [4, 0] }]);
   expect(bars?.sourceRows?.(0, 0)).toEqual([0, 2]);
   expect(bars?.sourceRows?.(0, 1)).toEqual([]); // padding for a missing group
   expect(bars?.sourceRows?.(1, 1)).toEqual([3]); // a real zero

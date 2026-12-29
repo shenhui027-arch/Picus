@@ -7,6 +7,7 @@ import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
 import { chartSampling } from '../../../../ui/chart/seriesSampling';
+import { groupBars } from '../../../../ui/chart/buildBarOption';
 import {
   isEpochMsValues,
   isPercentWaterlineChart,
@@ -391,53 +392,11 @@ export function PreviewChartSvg({
     const rawCats = data.categories ?? [];
     if (rawCats.length === 0) return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
 
-    const labels: string[] = [];
-    const seriesNames: string[] = [];
-    const matrix = new Map<string, Map<string, number>>();
-    const cellSemantic = new Map<string, Map<string, string>>();
-    const seriesRowSemantics = new Map<string, Set<string>>();
-
-    for (const c of rawCats) {
-      if (!labels.includes(c.label)) labels.push(c.label);
-      const sName = c.series || 'value';
-      if (!seriesNames.includes(sName)) seriesNames.push(sName);
-      const row = matrix.get(c.label) ?? new Map<string, number>();
-      row.set(sName, (row.get(sName) ?? 0) + c.value);
-      matrix.set(c.label, row);
-      if (c.semantic) {
-        const semRow = cellSemantic.get(c.label) ?? new Map<string, string>();
-        semRow.set(sName, c.semantic);
-        cellSemantic.set(c.label, semRow);
-      }
-      const semSet = seriesRowSemantics.get(sName) ?? new Set<string>();
-      semSet.add(c.semantic ?? '');
-      seriesRowSemantics.set(sName, semSet);
-    }
-
-    const seriesSemantic = new Map<string, string>();
-    if (seriesNames.length > 1) {
-      for (const [sName, semSet] of seriesRowSemantics.entries()) {
-        if (semSet.size === 1) {
-          const [only] = semSet;
-          if (only) seriesSemantic.set(sName, only);
-        }
-      }
-    }
-
     const isStacked = kind === 'stacked_bar' || Boolean(data.stack);
+    const { labels, seriesNames, matrix, seriesSemantic, allValues: values, sparse, slotNote } = groupBars(rawCats, isStacked);
     const unit = data.unit || rawCats[0]?.unit || '';
-    const allValues: number[] = [];
-    for (const label of labels) {
-      const row = matrix.get(label);
-      if (!row) continue;
-      if (isStacked) {
-        let sum = 0;
-        for (const v of row.values()) sum += Math.max(0, v);
-        allValues.push(sum);
-      } else {
-        for (const v of row.values()) allValues.push(v);
-      }
-    }
+    const allValues = isStacked ? [...matrix.values()].map(row =>
+      [...row.values()].reduce((sum, cell) => sum + Math.max(0, cell.value), 0)) : values;
 
     const scale = pickScale(allValues, unit);
     const isPercentWaterline = isPercentWaterlineChart(data, unit, allValues, isStacked, seriesNames.length);
@@ -468,7 +427,7 @@ export function PreviewChartSvg({
         if (warnThreshold !== undefined && val >= warnThreshold) return rt.colors.warn;
       }
       if (!seriesSemantic.has(sName)) {
-        const cellSem = resolveBarSemanticColor(cellSemantic.get(label)?.get(sName), rt);
+        const cellSem = resolveBarSemanticColor(matrix.get(label)?.get(sName)?.semantic, rt);
         if (cellSem) return cellSem;
       }
       if (isPercentWaterline) {
@@ -487,7 +446,8 @@ export function PreviewChartSvg({
       const padL = 44;
       const padR = 12;
       const padT = scale.unit ? 22 : 12;
-      const padB = 26;
+      const noteHeight = sparse ? 14 : 0;
+      const padB = 26 + noteHeight;
       const innerW = Math.max(80, svgW - padL - padR);
       const innerH = Math.max(60, svgH - padT - padB);
       const slotW = innerW / Math.max(1, labels.length);
@@ -535,8 +495,8 @@ export function PreviewChartSvg({
                 return (
                   <g key={`${label}-${li}`}>
                     {seriesNames.map(sName => {
-                      const val = Math.max(0, row?.get(sName) ?? 0);
-                      if (val <= 0) return null;
+                      const val = row?.get(sName)?.value;
+                      if (val == null || val <= 0) return null;
                       const bh = Math.max(1, (val / maxV) * innerH);
                       const y = cumY - bh;
                       cumY = y;
@@ -556,8 +516,8 @@ export function PreviewChartSvg({
               }
               if (seriesNames.length === 1) {
                 const sName = seriesNames[0];
-                const val = row?.get(sName) ?? 0;
-                if (val <= 0) return null;
+                const val = row?.get(sName)?.value;
+                if (val == null || val <= 0) return null;
                 const bh = Math.max(2, (Math.abs(val) / maxV) * innerH);
                 const y = padT + innerH - bh;
                 return (
@@ -580,8 +540,8 @@ export function PreviewChartSvg({
               return (
                 <g key={`${label}-${li}`}>
                   {seriesNames.map((sName, si) => {
-                    const val = row?.get(sName) ?? 0;
-                    if (val <= 0) return null;
+                    const val = row?.get(sName)?.value;
+                    if (val == null || val <= 0) return null;
                     const bh = Math.max(2, (Math.abs(val) / maxV) * innerH);
                     return (
                       <rect
@@ -600,17 +560,20 @@ export function PreviewChartSvg({
             {labels.map((label, li) => {
               const showTick = li % step === 0 || (li === labels.length - 1 && labels.length - 1 - Math.floor((labels.length - 1) / step) * step >= step * 0.6);
               if (!showTick && !(li === labels.length - 1 && labels.length <= 4)) return null;
+              const note = slotNote(label);
+              const x = padL + (li + 0.5) * slotW;
               return (
                 <text
                   key={`${label}-x-${li}`}
-                  x={padL + (li + 0.5) * slotW}
-                  y={svgH - 6}
+                  x={x}
+                  y={svgH - 6 - noteHeight}
                   textAnchor="middle"
                   fill={rt.colors.muted}
                   fontSize={11}
                   fontFamily={rt.fontFamily}
                 >
                   {middleEllipsis(label, 12)}
+                  {note && <tspan x={x} dy={noteHeight}>{note}</tspan>}
                 </text>
               );
             })}
@@ -629,16 +592,14 @@ export function PreviewChartSvg({
       );
     }
 
-    const maxPreviewRows = 12;
+    const maxPreviewRows = isStacked ? 12 : Math.max(1, Math.floor(12 / seriesNames.length));
     const visibleLabels = staticMode ? labels : labels.slice(0, maxPreviewRows);
     const hiddenCount = labels.length - visibleLabels.length;
 
     if (isStacked && seriesNames.length > 1) {
-      const rows = visibleLabels.map(label => {
-        const rowMap = matrix.get(label) ?? new Map<string, number>();
-        const total = [...rowMap.values()].reduce((acc, n) => acc + Math.max(0, n), 0);
-        return { label, map: rowMap, total };
-      });
+      const rows = visibleLabels.map((label, i) => ({
+        label, map: matrix.get(label)!, total: allValues[i], note: slotNote(label),
+      }));
       const maxTotal = Math.max(1e-6, ...allValues);
 
       return (
@@ -646,13 +607,14 @@ export function PreviewChartSvg({
           <div className="flex flex-col gap-2">
             {rows.map((row, rIdx) => (
               <div key={`${row.label}-${rIdx}`} className="flex items-center gap-2.5 text-xs">
-                <span className="w-32 shrink-0 truncate text-muted" title={row.label}>
-                  {middleEllipsis(row.label, 20)}
+                <span className="w-32 shrink-0 text-muted" title={row.label}>
+                  <span className="block truncate">{middleEllipsis(row.label, 20)}</span>
+                  {row.note && <span className="block">{row.note}</span>}
                 </span>
                 <div className="flex h-2.5 flex-1 overflow-hidden bg-panel-2">
                   {seriesNames.map(sName => {
-                    const val = row.map.get(sName) ?? 0;
-                    if (val <= 0) return null;
+                    const val = row.map.get(sName)?.value;
+                    if (val == null || val <= 0) return null;
                     const pct = (val / maxTotal) * 100;
                     return (
                       <div
@@ -664,7 +626,7 @@ export function PreviewChartSvg({
                   })}
                 </div>
                 <span className="w-16 shrink-0 text-right font-semibold tabular-nums text-fg">
-                  {formatScaledValue(row.total, scale, true)}
+                  {row.map.size < seriesNames.length ? '—' : formatScaledValue(row.total, scale, true)}
                 </span>
               </div>
             ))}
@@ -688,31 +650,31 @@ export function PreviewChartSvg({
       );
     }
 
-    const primarySeries = seriesNames[0] ?? 'value';
     return (
       <div className="flex flex-col gap-2">
-        {visibleLabels.map((label, idx) => {
-          const val = matrix.get(label)?.get(primarySeries) ?? 0;
-          const pct = val === 0 ? 0 : Math.max(2, Math.min(100, Math.round((Math.abs(val) / maxV) * 100)));
+        {visibleLabels.flatMap((label, idx) => seriesNames.map((name, si) => {
+          const title = seriesNames.length > 1 ? `${label} · ${name}` : label;
+          const val = matrix.get(label)?.get(name)?.value;
+          const pct = val == null || val === 0 ? 0 : Math.max(2, Math.min(100, Math.round((Math.abs(val) / maxV) * 100)));
           return (
-            <div key={`${label}-${idx}`} className="flex items-center gap-2.5 text-xs">
-              <span className="w-32 shrink-0 truncate text-muted" title={label}>
-                {middleEllipsis(label, 20)}
+            <div key={`${idx}-${si}`} className="flex items-center gap-2.5 text-xs">
+              <span className="w-32 shrink-0 truncate text-muted" title={title}>
+                {middleEllipsis(title, 20)}
               </span>
               <div className="h-2.5 flex-1 overflow-hidden bg-panel-2">
-                {pct > 0 && (
+                {val != null && pct > 0 && (
                   <div
                     className="h-full"
-                    style={{ width: `${pct}%`, background: barColorFor(label, primarySeries, val) }}
+                    style={{ width: `${pct}%`, background: barColorFor(label, name, val) }}
                   />
                 )}
               </div>
               <span className="w-16 shrink-0 text-right font-semibold tabular-nums text-fg">
-                {formatScaledValue(val, scale, true)}
+                {val == null ? '—' : formatScaledValue(val, scale, true)}
               </span>
             </div>
           );
-        })}
+        }))}
         {hiddenCount > 0 && (
           <p className="m-0 text-right text-[11px] tabular-nums text-dim">+{hiddenCount}</p>
         )}

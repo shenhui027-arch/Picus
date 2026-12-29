@@ -153,7 +153,12 @@ export function resolveChartHighlightTargets(
 
   if (hasCategories && rawSeries.length > 0) {
     categories.forEach((label, dataIndex) => {
-      if (matchesCrossHighlightEntity(highlightEntity, label)) {
+      if (!matchesCrossHighlightEntity(highlightEntity, label)) return;
+      if (rawSeries[0]?.type === 'bar') {
+        rawSeries.forEach((series, seriesIndex) => {
+          if (series.data?.[dataIndex] != null) targets.push({ seriesIndex, dataIndex });
+        });
+      } else {
         targets.push({ seriesIndex: 0, dataIndex });
       }
     });

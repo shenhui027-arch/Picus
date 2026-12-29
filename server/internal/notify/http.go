@@ -37,12 +37,12 @@ func (s *Service) Register(r *httpapi.Router) {
 }
 
 func (s *Service) listChannelNames(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	items, err := s.Channels(r.Context())
+	view, err := s.PolicyChannels(r.Context())
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": view.Items, "truncated": view.Truncated})
 }
 
 func (s *Service) listChannels(w http.ResponseWriter, r *http.Request, _ auth.User) {
