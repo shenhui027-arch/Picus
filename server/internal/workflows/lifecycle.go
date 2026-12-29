@@ -119,7 +119,7 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 	if err != nil {
 		return fmt.Errorf("lock workflow run to cancel: %w", err)
 	}
-	if err := m.cancelNotifications(ctx, tx, runID); err != nil {
+	if err := m.stopNotifications(ctx, tx, runID, "workflow_cancelled"); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET
@@ -146,8 +146,8 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 }
 
 // The run lock excludes concurrent enqueue and settlement. Keep each branch's
-// receipt before the general cancellation update clears the remaining waits.
-func (m *Module) cancelNotifications(ctx context.Context, tx pgx.Tx, runID int64) error {
+// receipt before cancellation or interruption clears the remaining waits.
+func (m *Module) stopNotifications(ctx context.Context, tx pgx.Tx, runID int64, reason string) error {
 	rows, err := tx.Query(ctx, `SELECT step_id, wait FROM workflow_run_steps
 		WHERE run_id = $1 AND type = 'notify' AND status = 'running' AND wait->>'kind' = 'delivery'
 		ORDER BY seq`, runID)
@@ -164,7 +164,7 @@ func (m *Module) cancelNotifications(ctx context.Context, tx pgx.Tx, runID int64
 	}
 	if m.deps.Notifier == nil {
 		if len(branches) > 0 {
-			return errors.New("cannot cancel workflow deliveries without notifier")
+			return errors.New("cannot stop workflow deliveries without notifier")
 		}
 		return nil
 	}
@@ -172,10 +172,18 @@ func (m *Module) cancelNotifications(ctx context.Context, tx pgx.Tx, runID int64
 	for _, b := range branches {
 		ids = append(ids, b.Wait.Deliveries...)
 	}
-	// Include retries of previously failed steps even when no branch is waiting.
-	deliveries, err := m.deps.Notifier.Abandon(ctx, tx, runID, ids, "workflow_cancelled")
+	// Explicit cancellation also stops manual retries of completed steps.
+	// A lost driver owns only the deliveries it was still waiting for.
+	owner := runID
+	if reason == "workflow_run_interrupted" {
+		if len(ids) == 0 {
+			return nil
+		}
+		owner = 0
+	}
+	deliveries, err := m.deps.Notifier.Abandon(ctx, tx, owner, ids, reason)
 	if err != nil {
-		return fmt.Errorf("cancel workflow deliveries: %w", err)
+		return fmt.Errorf("stop workflow deliveries: %w", err)
 	}
 	byID := indexDeliveries(deliveries)
 	for _, b := range branches {
