@@ -39,7 +39,8 @@ version=9.8.7-rc.1
 archive=$PICUS_EDGE_DIST/picus-$version-linux-amd64.tar.gz
 platform=${archive%.tar.gz}
 record=$platform.release.json
-mkdir -p "$platform/edge"
+mkdir -p "$platform/edge" "$platform/images"
+printf '%s\n' 'locked image fixture' > "$platform/images/LOCK"
 edge_tar=picus-edge-$version-oci.tar
 printf '%s\n' 'edge OCI fixture' > "$platform/edge/$edge_tar"
 printf '%s\n' "$version" > "$platform/VERSION"
@@ -56,7 +57,7 @@ bundle=$(basename "$3")
 sha256sum "$bundle" > "$bundle.sha256"
 sha256sum "$edge" > "$edge.sha256"
 SH
-(cd "$platform" && sha256sum VERSION install.sh "edge/$edge_tar" > SHA256SUMS)
+(cd "$platform" && sha256sum VERSION install.sh images/LOCK "edge/$edge_tar" > SHA256SUMS)
 tar -C "$PICUS_EDGE_DIST" -czf - "${platform##*/}" > "$archive"
 digest() {
   sum=$(sha256sum < "$1")
@@ -64,9 +65,9 @@ digest() {
 }
 jq -n --arg version "$version" --arg commit "$TEST_COMMIT" --arg arch "$TEST_ARCH" \
   --arg image_id "$(digest "$platform/VERSION")" --arg archive_digest "$(digest "$archive")" \
-  --arg manifest_digest "$(digest "$platform/SHA256SUMS")" \
+  --arg manifest_digest "$(digest "$platform/SHA256SUMS")" --arg image_lock_digest "$(digest "$platform/images/LOCK")" \
   '{version: $version, arch: $arch, commit: $commit, image_id: $image_id,
-    archive_digest: $archive_digest, manifest_digest: $manifest_digest}' > "$record"
+    archive_digest: $archive_digest, manifest_digest: $manifest_digest, image_lock_digest: $image_lock_digest}' > "$record"
 original=$(digest "$archive")
 
 run_release() { sh "$repo/tools/release.sh" "$version" "$@" > "$work/out" 2>&1; }
@@ -124,3 +125,46 @@ if TEST_ARCH=arm64 run_release; then fail 'the mock build must fail'; fi
 [ "$(grep -c '^archive$' "$TEST_CALLS")" -eq 2 ] || fail 'force and the other architecture should reach the build'
 [ "$(digest "$archive")" = "$original" ] || fail 'a failed build changed the released archive'
 printf '%s\n' '通过：同版本复用、拒绝覆盖、预发布版、架构隔离及强制重建入口'
+
+# Resolve indexes and single-architecture manifests without touching a registry or local tags.
+export TEST_PLATFORM_ID="$(digest "$platform/VERSION")" TEST_AMD="$(digest "$platform/images/LOCK")"
+export TEST_ARM="$(digest "$platform/edge/$edge_tar")" TEST_CONFIG="$(digest "$platform/SHA256SUMS")"
+cat > "$work/bin/docker" <<'SH'
+#!/bin/sh
+set -eu
+case "$1 $2" in
+  'compose -f')
+    printf '%s\n' "picus/picus:$IMAGE_TAG" pgvector/pgvector:pg17 "picus/picus:$IMAGE_TAG"
+    case $* in *external-observability*) ;; *) echo alpine:3.21 ;; esac ;;
+  'image inspect')
+    case $5 in picus/picus:*) printf 'linux/%s %s\n' "$TEST_ARCH" "$TEST_PLATFORM_ID" ;; *) exit 1 ;; esac ;;
+  'buildx imagetools')
+    case "$4 $5" in
+      '--format {{json .Manifest}}')
+        case $6 in
+          pgvector/pgvector:pg17)
+            printf '{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}},{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}}]}\n' "$TEST_AMD" "$TEST_ARM" ;;
+          alpine:3.21) printf '{"digest":"%s"}\n' "$TEST_AMD" ;;
+          *) exit 1 ;;
+        esac ;;
+      '--format {{json .Image}}') printf '{"os":"%s","architecture":"%s"}\n' "${TEST_OS:-linux}" "$TEST_ARCH" ;;
+      '--raw docker.io/'*'@sha256:'*) printf '{"config":{"digest":"%s"}}\n' "$TEST_CONFIG" ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+SH
+for arch in amd64 arm64; do
+  TEST_ARCH=$arch sh "$repo/tools/image-inputs.sh" "$platform" "$arch" "$version" "$TEST_PLATFORM_ID" > "$work/inputs"
+  selected=$TEST_AMD
+  [ "$arch" != arm64 ] || selected=$TEST_ARM
+  [ "$(wc -l < "$work/inputs")" -eq 3 ] || fail '镜像清单未去重'
+  grep -Fxq "linux/$arch core pgvector/pgvector:pg17 $TEST_CONFIG docker.io/pgvector/pgvector@$selected" "$work/inputs" ||
+    fail '镜像清单没有使用对应平台的来源和配置摘要'
+  grep -Fxq "linux/$arch obs alpine:3.21 $TEST_CONFIG docker.io/library/alpine@$TEST_AMD" "$work/inputs" ||
+    fail '单架构镜像来源不匹配'
+done
+if TEST_OS=windows sh "$repo/tools/image-inputs.sh" "$platform" amd64 "$version" "$TEST_PLATFORM_ID" > "$work/inputs"; then
+  fail '单架构镜像未检查操作系统'
+fi
+printf '%s\n' '通过：按架构解析第三方来源和镜像 ID，拒绝非 Linux 配置'

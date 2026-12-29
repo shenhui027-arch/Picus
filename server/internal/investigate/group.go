@@ -431,14 +431,20 @@ type noFaultReport struct {
 	finishedAt time.Time
 }
 
-// recentNoFault is the latest report on the incident, finished within noFaultQuiet, that concluded no
-// fault and was not rejected; nil when there is none.
+// EffectiveVerdictSQL keeps candidates and confirmed conclusions. Apply it after
+// choosing the latest finished AI report so rejection cannot revive an older verdict.
+const EffectiveVerdictSQL = `status IN ('awaiting_review', 'confirmed')`
+
+// recentNoFault returns the incident's latest finished AI report only if its
+// no-fault finding is still effective and within noFaultQuiet.
 func recentNoFault(ctx context.Context, tx pgx.Tx, incidentID int64) (*noFaultReport, error) {
 	var r noFaultReport
-	err := tx.QueryRow(ctx, `SELECT id, finished_at FROM investigation_reports
-		WHERE incident_id = $1 AND no_fault <> '' AND status IN ('awaiting_review', 'confirmed')
-		  AND finished_at > now() - make_interval(secs => $2)
-		ORDER BY finished_at DESC LIMIT 1`, incidentID, noFaultQuiet.Seconds()).Scan(&r.id, &r.finishedAt)
+	err := tx.QueryRow(ctx, `SELECT id, finished_at FROM (
+		SELECT id, finished_at, status, no_fault FROM investigation_reports
+		WHERE incident_id = $1 AND manual_review IS NULL
+		  AND finished_at > now() - make_interval(secs => $2) AND finished_at <= now()
+		ORDER BY finished_at DESC, id DESC LIMIT 1
+	) latest WHERE `+EffectiveVerdictSQL+` AND no_fault <> ''`, incidentID, noFaultQuiet.Seconds()).Scan(&r.id, &r.finishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -43,7 +43,8 @@ case " $* " in
   *' logs '*) echo 'docker output' ;;
   *' ps --status running --services '*) echo grafana ;;
   *' ps -aq '*) echo grafana-id ;;
-  *' exec -T picus wget '*|*' exec -T picus picus users reset-password '*) exit 0 ;;
+  *' exec -T picus wget '*'/readyz '*) printf '%s\n' '{"status":"ready"}' ;;
+  *' exec -T picus picus users reset-password '*) exit 0 ;;
   *' exec -T '*|*' ps -q '*) exit 1 ;;
 esac
 DOCKER

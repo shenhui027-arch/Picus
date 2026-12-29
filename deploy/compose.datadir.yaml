@@ -1,6 +1,44 @@
 # Layered over compose.yaml by install.sh --data-dir: each volume lives in a directory under
 # DATA_ROOT (deploy.data_dir in application.yaml), which install.sh creates beforehand. Docker does not relabel such a volume for SELinux,
 # so install.sh gives the directories a label all containers share before it starts them (share_data_labels).
+services:
+  postgres:
+    # Docker can restart this container without install.sh. Never let the
+    # image's normal entrypoint turn a missing PGDATA into a second cluster.
+    volumes:
+      - type: bind
+        source: ./.picus-data
+        target: /run/picus-install
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${DATA_ROOT:?由 application.yaml 的 deploy.data_dir 生成}/.picus-volume
+        target: /run/picus-volume
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        read -r volume expected pending < /run/picus-install
+        [ -n "$$volume" ] && [ "$$volume" = "$$(cat /run/picus-volume)" ] ||
+          { echo 'Picus 数据盘标识不匹配，拒绝启动 PostgreSQL。' >&2; exit 1; }
+        if [ "$$expected" = initialize ]; then
+          [ "$${#pending}" -eq 64 ] || exit 1
+          # The previous attempt may have run initdb but failed before the
+          # installer recorded the ID. Never initialize over partial data.
+          if [ -s "$$PGDATA/PG_VERSION" ]; then
+            pg_controldata "$$PGDATA" >/dev/null
+          else
+            entries=$$(ls -A "$$PGDATA")
+            [ -z "$$entries" ] || { echo '首次安装的 PostgreSQL 数据目录非空。' >&2; exit 1; }
+          fi
+        else
+          actual=$$(LC_ALL=C pg_controldata "$$PGDATA" | awk '/^Database system identifier:/ {print $$NF}')
+          [ -s "$$PGDATA/PG_VERSION" ] && [ -n "$$actual" ] && [ "$$actual" = "$$expected" ] ||
+            { echo 'Picus 数据库身份缺失或不匹配，拒绝初始化。' >&2; exit 1; }
+        fi
+        exec docker-entrypoint.sh postgres
 volumes:
   picus-data:
     driver: local

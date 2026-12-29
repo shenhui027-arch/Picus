@@ -55,6 +55,9 @@ def verify_build(archive, commit, version, *, native_arch=None, expected=None):
         wanted["NATIVE"] = native_arch
     executable = "bin/picus-server" if native_arch else "images/picus-" + version + ".tar.gz"
     required = {"install.sh", "bin/picus", executable, "SHA256SUMS", *wanted}
+    # Only the new candidate carries the lock. The previous original has its own installer.
+    if expected:
+        required.update(("images/LOCK", "images/verify.sh"))
     declared, actual = {}, {}
     with tarfile.open(archive, "r|gz") as files:
         for member in files:
@@ -68,6 +71,8 @@ def verify_build(archive, commit, version, *, native_arch=None, expected=None):
                 continue
             if not member.isfile() or name in actual:
                 raise ValueError(archive.name + " 内存在异常或重名文件")
+            if expected and name.startswith("images/") and name not in required:
+                raise ValueError(archive.name + " 的公开平台包不应包含额外镜像 " + name)
             if name in required and member.size == 0:
                 raise ValueError(archive.name + " 内缺少有效的 " + name)
             source = files.extractfile(member)
@@ -131,11 +136,12 @@ def verify_assets(record, commit):
         assets[name] = sha
         assets[sidecar.name] = digest(sidecar)
     manifest_digest = data["manifest_digest"]
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_digest):
-        raise ValueError("缺少平台清单摘要")
+    image_lock = data.get("image_lock_digest", "")
+    if not all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in (manifest_digest, image_lock)):
+        raise ValueError("缺少平台或镜像清单摘要")
     # Check the bytes that will be published, not a mutable unpacked directory.
     verify_build(dist / (platform + ".tar.gz"), commit, version, expected={
-        "SHA256SUMS": manifest_digest[7:], "edge/" + edge: assets[edge],
+        "SHA256SUMS": manifest_digest[7:], "edge/" + edge: assets[edge], "images/LOCK": image_lock[7:],
     })
     verify_build(dist / native, commit, version, native_arch=arch)
     return {"tag": "v" + version, "commit": commit, "assets": assets}
@@ -172,6 +178,7 @@ def sources(record, manifest):
     previous = release_source(prior, run("git", "rev-parse", "refs/tags/" + prior + "^{commit}"), data["arch"])
     candidate = release_source(manifest["tag"], manifest["commit"], data["arch"])
     candidate["image_id"] = data["image_id"]
+    candidate["image_lock_digest"] = data["image_lock_digest"]
     candidate["platform_sha256"] = manifest["assets"][candidate["platform"]]
     candidate["bundle_sha256"] = checked_digest(record.parent / candidate["bundle"])
     if data["bundle_digest"] != "sha256:" + candidate["bundle_sha256"]:
@@ -219,7 +226,7 @@ def run_offline(record, args):
                previous["version"], candidate["version"], previous["platform_sha256"], previous["bundle_sha256"],
                candidate["platform_sha256"], candidate["bundle_sha256"], previous["probe"]]
     transcript = subprocess.check_output(command, cwd=ROOT, encoding="utf-8")
-    fields = ["stage", "version", "image", "state", "fixture", "delivery", "migrations"]
+    fields = ["stage", "version", "image", "state", "fixture", "delivery", "migrations", "image_lock_digest"]
     rows = []
     for line in transcript.splitlines():
         parts = line.split("\t")

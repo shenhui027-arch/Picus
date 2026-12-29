@@ -55,6 +55,7 @@ class ReleaseCheck(unittest.TestCase):
             asset("picus-0.1.6-images-amd64.tar.gz")
             bundle = asset("picus-0.1.7-images-amd64.tar.gz")
             record.write_text(json.dumps({"arch": "amd64", "bundle_digest": "sha256:" + bundle,
+                                          "image_lock_digest": "sha256:" + "d" * 64,
                                           "image_id": "sha256:" + "2" * 64}))
             manifest = {"tag": "v0.1.7", "commit": "b" * 40, "assets": {"picus-0.1.7-linux-amd64.tar.gz": "c" * 64}}
 
@@ -68,7 +69,7 @@ class ReleaseCheck(unittest.TestCase):
                 return "\t".join((name, "0.1.6" if prior else "0.1.7", "sha256:" + ("1" if prior else "2") * 64,
                                   "legacy" if prior else "ready", "release-" + marker + "|fixture|2026-01-02 03:04:05",
                                   "" if name == "fresh" else "release-" + marker + "|failed|f|" + ("legacy" if prior else "-1"),
-                                  "1" if prior else "1,20261228110400"))
+                                  "1" if prior else "1,20261228110400", "-" if prior else "sha256:" + "d" * 64))
 
             transcript = "\n".join((stage("fresh", "clean"), stage("previous", "before", True),
                                     stage("upgrade", "before"), stage("changed", "changed"),
@@ -85,6 +86,7 @@ class ReleaseCheck(unittest.TestCase):
                 for bad in (transcript.rsplit("\n", 1)[0], transcript.replace("ready", "legacy"),
                             transcript.replace("ready", "degraded"),
                             transcript.replace("2" * 64, "3" * 64),
+                            transcript.replace("d" * 64, "e" * 64),
                             transcript.replace("release-changed", "release-before"),
                             transcript.replace(stage("rollback", "before", True), stage("rollback", "changed", True)),
                             transcript.replace("1,20261228110400", "1"),
@@ -232,7 +234,8 @@ class ReleaseCheck(unittest.TestCase):
                 files = {"VERSION": "1.2.3", "EDGE_VERSION": "1.2.3", "BUILD_COMMIT": revision,
                          "install.sh": "installer", "bin/picus": "cli"}
                 if p == platform:
-                    files.update({"images/picus-1.2.3.tar.gz": "image", "edge/" + edge.name: "edge"})
+                    files.update({"images/picus-1.2.3.tar.gz": "image", "edge/" + edge.name: "edge",
+                                  "images/LOCK": "locked inputs", "images/verify.sh": "check inputs"})
                 else:
                     files["NATIVE"] = arch
                     if not missing:
@@ -259,8 +262,12 @@ class ReleaseCheck(unittest.TestCase):
             checksum(notices)
             data = {"version": "1.2.3", "arch": "amd64", "commit": commit,
                     "archive_digest": "sha256:" + digest(platform),
+                    "image_lock_digest": "sha256:" + hashlib.sha256(b"locked inputs").hexdigest(),
                     "manifest_digest": "sha256:" + hashlib.sha256(sums.encode()).hexdigest()}
             record.write_text(json.dumps({**data, "manifest_digest": "sha256:" + "c" * 64}))
+            with self.assertRaisesRegex(ValueError, "清单"):
+                verify_assets(record, commit)
+            record.write_text(json.dumps({**data, "image_lock_digest": "sha256:" + "c" * 64}))
             with self.assertRaisesRegex(ValueError, "清单"):
                 verify_assets(record, commit)
             record.write_text(json.dumps(data))

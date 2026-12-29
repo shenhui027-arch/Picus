@@ -87,7 +87,11 @@ case $(uname -m) in
   aarch64 | arm64) VERIFY_ARCH=arm64 ;;
   *) VERIFY_ARCH=$(uname -m) ;;
 esac
-export VERIFY_VERSION VERIFY_REGISTRY VERIFY_ARCH
+printf '{"os":"linux","architecture":"%s","label":"platform"}' "$VERIFY_ARCH" > "$work/platform.json"
+printf '{"os":"linux","architecture":"%s","label":"dependency"}' "$VERIFY_ARCH" > "$work/dependency.json"
+VERIFY_PACKAGE_ID=sha256:$(sha256sum < "$work/platform.json" | awk '{print $1}')
+VERIFY_DEP_ID=sha256:$(sha256sum < "$work/dependency.json" | awk '{print $1}')
+export VERIFY_VERSION VERIFY_REGISTRY VERIFY_ARCH VERIFY_PACKAGE_ID VERIFY_DEP_ID
 setup_package() {
   pkg=$work/picus-$VERIFY_VERSION-linux-$VERIFY_ARCH
   mkdir -p "$pkg/images"
@@ -99,6 +103,15 @@ setup_package() {
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/VERSION"
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/EDGE_VERSION"
   printf '假镜像，仅供 docker load 替身读取\n' > "$pkg/images/picus-$VERIFY_VERSION.tar.gz"
+  cp "$repo/deploy/verify-images.sh" "$pkg/images/verify.sh"
+  # The Docker double has one platform build and one tiny shared dependency.
+  printf 'linux/%s core picus/picus:%s %s package\n' "$VERIFY_ARCH" "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID" > "$pkg/images/LOCK"
+  awk -v arch="$VERIFY_ARCH" -v digest="$VERIFY_DEP_ID" '
+    $1 == "image:" && !seen[$2]++ {
+      sub(/^.*[}]/, "", $2); repo = $2; sub(/:[^:]+$/, "", repo)
+      if (!index(repo, "/")) repo = "library/" repo
+      print "linux/" arch, (repo == "pgvector/pgvector" ? "core" : "obs"), $2, digest, "docker.io/" repo "@" digest
+    }' "$pkg/compose.yaml" >> "$pkg/images/LOCK"
   (cd "$pkg" && find . -type f ! -path ./SHA256SUMS -exec sha256sum {} \; > SHA256SUMS)
 }
 setup_package
@@ -157,7 +170,9 @@ case $1 in
         printf '%s\n' picus-config postgres prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana
         [ -z "${VERIFY_EXTRA_SERVICE:-}" ] || printf '%s\n' "$VERIFY_EXTRA_SERVICE" ;;
       'config --images')
-        printf '%s\n' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" "${VERIFY_REGISTRY}alpine:3.21" ;;
+        printf '%s\n' "${VERIFY_REGISTRY}picus/picus:$(env_value IMAGE_TAG)"
+        [ -z "${VERIFY_INCOMPLETE_SET:-}" ] || exit 0
+        awk -v reg="$VERIFY_REGISTRY" '$1 == "image:" {sub(/^.*[}]/, "", $2); print reg $2}' compose.yaml ;;
       'ps ' | 'ps -a') ;;
       'ps --status')
         [ -z "${VERIFY_PS_ERROR:-}" ] || exit 1
@@ -166,8 +181,10 @@ case $1 in
           case " ${VERIFY_MISSING_SERVICES:-} " in *" $service "*) continue ;; esac
           printf '%s\n' "$service"
         done ;;
-      'ps -aq') [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
-      'ps -q') printf '%s\n' postgres-id ;;
+      'ps -aq')
+        [ "$#" != 2 ] || printf '%s\n' dependency-id
+        [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
+      'ps -q') [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ] || printf '%s\n' postgres-id ;;
       'exec -T')
         case "$3 $4 ${5:-} ${6:-}" in
           'postgres sh -c pg_dump '*)
@@ -218,9 +235,12 @@ case $1 in
             [ ! -e "$VERIFY_IMAGES/scratch" ] || fail '重复创建临时库'
             printf '%s\n' "$8" > "$VERIFY_IMAGES/scratch"
             printf '%s\n' 'createdb picus_restore' >> "$VERIFY_EVENTS" ;;
-          'postgres sh -c psql '*)
+          'postgres sh -c psql '* | 'postgres sh -c PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h postgres '*)
             query=$(cat)
             case $query in
+              'SELECT system_identifier FROM pg_control_system();')
+                case $6 in PGPASSWORD=*) [ -z "${VERIFY_WRONG_STATION:-}" ] || exit 1 ;; esac
+                printf '%s\n' "${VERIFY_DATABASE_ID:-5787213827046133840}" ;;
               *"VALUES ('database_restore_pending', '{}', 1, 'infinity');")
                 [ "$8" = "$(cat "$VERIFY_IMAGES/scratch")" ] || fail '恢复标记未写入恢复出来的库'
                 printf '%s\n' 'restore marker' >> "$VERIFY_EVENTS"
@@ -249,7 +269,7 @@ case $1 in
                     printf '%s\n' "${VERIFY_RESTORE_LINEAGE:-ok}" ;;
                   *)
                     printf '%s\n' 'lineage picus' >> "$VERIFY_EVENTS"
-                    printf '%s\n' "${VERIFY_LINEAGE:-ok}" ;;
+                    if [ -e "$VERIFY_IMAGES/unmigrated" ]; then printf 'empty\n'; else printf '%s\n' "${VERIFY_LINEAGE:-ok}"; fi ;;
                 esac ;;
               *goose_db_version*)
                 printf '%s\n' 'count rows' >> "$VERIFY_EVENTS"
@@ -293,11 +313,25 @@ case $1 in
           *) fail "未模拟的 compose run：$*" ;;
         esac ;;
       'up --no-start' | 'up -d')
-        if [ "$2" = -d ] && [ -n "${VERIFY_FAIL_PLATFORM_START:-}" ]; then exit 1; fi
+        if [ "$2" = --no-start ] && [ -n "${VERIFY_FAIL_CREATE:-}" ]; then exit 1; fi
         grep -Fxq "DATA_ROOT='$VERIFY_DATA_ROOT'" "$compose_env" || fail "升级没有使用带数据目录的新配置"
         for dir in picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana; do
           [ -d "$VERIFY_DATA_ROOT/$dir" ] || fail "$1 $2 前缺少数据目录 $VERIFY_DATA_ROOT/$dir"
         done
+        if [ "$*" = 'up -d --pull never --no-build --no-deps postgres' ]; then
+          if [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ]; then
+            read -r volume expected pending < "${compose_env%/*}/.picus-data"
+            [ "$expected" = initialize ] && [ "${#pending}" -eq 64 ] && [ "$volume" = "$(cat "$VERIFY_DATA_ROOT/.picus-volume")" ] ||
+              fail '没有首次安装授权就启动了空数据库'
+            mkdir "$VERIFY_DATA_ROOT/postgres/global"
+            printf '%s\n' 17 > "$VERIFY_DATA_ROOT/postgres/PG_VERSION"
+            printf PPPPPPPP > "$VERIFY_DATA_ROOT/postgres/global/pg_control"
+            : > "$VERIFY_IMAGES/unmigrated"
+            printf '%s\n' initdb >> "$VERIFY_EVENTS"
+          fi
+          exit 0
+        fi
+        if [ "$2" = -d ] && [ -n "${VERIFY_FAIL_PLATFORM_START:-}" ]; then exit 1; fi
         printf '%s\n' "$1 $2" >> "$VERIFY_EVENTS"
         if [ "$2" = -d ] && [ -n "${VERIFY_LOKI_AT_START:-}" ]; then
           cp "${compose_env%/*}/config/loki.yaml" "$VERIFY_LOKI_AT_START"
@@ -305,6 +339,7 @@ case $1 in
         # Compose creates the picus container from the image its tag names, unless the test makes it keep
         # the running one.
         if [ "$2" = -d ] && [ -z "${VERIFY_KEEP_CONTAINER:-}" ]; then
+          rm -f "$VERIFY_IMAGES/unmigrated"
           ref="$(env_value IMAGE_REGISTRY)picus/picus:$(env_value IMAGE_TAG)"
           resolve "$ref" > "$VERIFY_IMAGES/container" || fail "compose 要启动的镜像 $ref 不存在"
           cp "${compose_env%/*}/application.yaml" "$VERIFY_IMAGES/applied.yaml"
@@ -350,6 +385,10 @@ case $1 in
     esac ;;
   image)
     case "$2 ${3:-} ${4:-}" in
+      'inspect -f {{.Os}}/{{.Architecture}} {{.Id}}')
+        if [ "$5" = "$VERIFY_DEP_ID" ] && [ -n "${VERIFY_DEP_GONE:-}" ]; then exit 1; fi
+        case $5 in *picus/picus:*) id=$(resolve "$5") ;; *) id=$VERIFY_DEP_ID ;; esac
+        printf 'linux/%s %s\n' "$VERIFY_ARCH" "$id" ;;
       'inspect -f {{.Architecture}}') printf '%s\n' "$VERIFY_ARCH" ;;
       'inspect -f {{.Id}}') resolve "$5" ;;
       'inspect '*)
@@ -361,6 +400,9 @@ case $1 in
     esac ;;
   inspect)
     case "$2 $3 $4" in
+      '-f {{.Config.Image}} {{.Image}} dependency-id')
+        awk -v reg="$VERIFY_REGISTRY" -v id="$VERIFY_DEP_ID" '
+          $1 == "image:" {sub(/^.*[}]/, "", $2); print reg $2, id}' "$VERIFY_IMAGES/../install/compose.yaml" ;;
       '-f {{.MountLabel}} picus-id') printf '%s\n' labels >> "$VERIFY_EVENTS" ;;
       '-f {{.Image}} picus-id') cat "$VERIFY_IMAGES/container" ;;
       '-f {{.State.Health.Status}} postgres-id') printf '%s\n' healthy ;;
@@ -368,7 +410,7 @@ case $1 in
     esac ;;
   load)
     [ "$2" = -i ] && [ -s "$3" ] || fail "镜像包不存在：$*"
-    set_tag "picus/picus:$VERIFY_VERSION" "${VERIFY_PACKAGE_ID:-sha256:package}"
+    set_tag "picus/picus:$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
     printf '%s\n' load >> "$VERIFY_EVENTS" ;;
   tag)
     [ "$#" -eq 3 ] || fail "镜像标签参数错误：$*"
@@ -387,6 +429,10 @@ case $1 in
       exit 0
     fi
     [ "$2" = inspect ] || fail "未模拟的卷调用：$*"
+    if [ "$3" = -f ] && [ "$4" = '{{.Options.device}}' ]; then
+      printf '%s\n' "${VERIFY_VOLUME_DEVICE:-$VERIFY_DATA_ROOT/postgres}"
+      exit 0
+    fi
     printf '%s\n' "${VERIFY_VOLUMES:-}" | grep -Fxq "$3" ;;
   *) fail "未模拟的 Docker 调用：$*" ;;
 esac
@@ -395,6 +441,10 @@ cat > "$work/bin/df" <<'DF'
 #!/bin/sh
 [ "$1" = -Pk ] || exit 1
 printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+if [ "$2" = "$VERIFY_DATA_ROOT" ] && [ -n "${VERIFY_DATA_KIB:-}" ]; then
+  printf 'private-device 8388608 4194304 %s 60%% /private-mount\n' "$VERIFY_DATA_KIB"
+  exit 0
+fi
 case "${VERIFY_FREE_KIB:-4194304}" in
   error) exit 1 ;;
   *) printf 'fixture 8388608 4194304 %s 50%% /\n' "${VERIFY_FREE_KIB:-4194304}" ;;
@@ -417,7 +467,7 @@ POSTGRES_PASSWORD=fake-password
 EOF
 }
 
-setup_install() {  # setup_install <scenario name> <installed version>
+setup_install() {  # setup_install <scenario name> <installed version> [installed image ID]
   scenario=$work/$1
   install=$scenario/install
   output=$scenario/install.out
@@ -430,17 +480,22 @@ setup_install() {  # setup_install <scenario name> <installed version>
   mkdir "$scenario"
   # The installed version runs from its own build, tagged under both names.
   mkdir -p "$VERIFY_IMAGES/tags"
-  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/ids"
-  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/container"
-  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/tags/picus_picus_$2"
-  printf '%s\n' sha256:installed > "$VERIFY_IMAGES/tags/$(printf '%s' "$VERIFY_REGISTRY" | tr '/:' '__')picus_picus_$2"
+  printf '%s\n' "${3:-sha256:installed}" > "$VERIFY_IMAGES/ids"
+  cp "$VERIFY_IMAGES/ids" "$VERIFY_IMAGES/container"
+  cp "$VERIFY_IMAGES/ids" "$VERIFY_IMAGES/tags/picus_picus_$2"
+  cp "$VERIFY_IMAGES/ids" "$VERIFY_IMAGES/tags/$(printf '%s' "$VERIFY_REGISTRY" | tr '/:' '__')picus_picus_$2"
   : > "$VERIFY_LOG"
   : > "$VERIFY_EVENTS"
   mkdir -m 700 "$install" "$VERIFY_DATA_ROOT"
-  # Leave a required data directory missing so the upgrade must create it before Compose starts.
-  for dir in picus postgres prometheus prometheus-rules alertmanager loki tempo grafana; do
+  for dir in picus postgres prometheus prometheus-rules alertmanager-config alertmanager loki tempo grafana; do
     mkdir "$VERIFY_DATA_ROOT/$dir"
   done
+  mkdir "$VERIFY_DATA_ROOT/postgres/global"
+  printf '%s\n' 17 > "$VERIFY_DATA_ROOT/postgres/PG_VERSION"
+  # Eight identical bytes stand for the native uint64 system identifier.
+  printf PPPPPPPP > "$VERIFY_DATA_ROOT/postgres/global/pg_control"
+  printf '%s\n' 0123456789abcdef0123456789abcdef > "$VERIFY_DATA_ROOT/.picus-volume"
+  printf '%s %s\n' 0123456789abcdef0123456789abcdef 5787213827046133840 > "$install/.picus-data"
   cp "$pkg/install.sh" "$pkg"/compose*.yaml "$install/"
   cp -R "$pkg/config" "$pkg/catalog.d" "$install/"
   # Make replacement by the package observable even in the same-version reinstall case.
@@ -490,11 +545,21 @@ check_files() {
   sh "$pkg/install.sh" upgrade-check --dir "$install" --bundle "$scenario/platform.tar.gz" "$@" > "$output" 2>&1
 }
 make_bundle() {
-  printf '[{"RepoTags":["picus/picus:%s"]}]\n' "$1" > "$scenario/manifest.json"
-  (cd "$scenario" && tar -czf platform.tar.gz manifest.json && sha256sum platform.tar.gz > platform.tar.gz.sha256)
+  p=${VERIFY_PACKAGE_ID#sha256:}.json d=${VERIFY_DEP_ID#sha256:}.json
+  cp "$work/platform.json" "$scenario/$p"
+  cp "$work/dependency.json" "$scenario/$d"
+  printf layer > "$scenario/layer.tar"
+  tags=$(awk '$5 != "package" {printf "%s\"%s\"", sep, $3; sep=","}' "$pkg/images/LOCK")
+  printf '[{"Config":"%s","RepoTags":["picus/picus:%s"],"Layers":["layer.tar"]},{"Config":"%s","RepoTags":[%s],"Layers":["layer.tar"]}]\n' \
+    "$p" "$1" "$d" "$tags" > "$scenario/manifest.json"
+  (cd "$scenario" && tar -czf platform.tar.gz manifest.json "$p" "$d" layer.tar && sha256sum platform.tar.gz > platform.tar.gz.sha256)
 }
 make_bundle "$VERIFY_VERSION"
 check_files || fail '完整匹配的镜像包应通过文件预检'
+mv "$pkg/SHA256SUMS" "$scenario/complete-sums"
+grep -v 'images/LOCK$' "$scenario/complete-sums" > "$pkg/SHA256SUMS"
+if check_files; then fail '镜像锁不在发布包校验清单内仍通过预检'; fi
+mv "$scenario/complete-sums" "$pkg/SHA256SUMS"
 VERIFY_FREE_KIB=2048 check_files --min-free-mib 2 || fail '可用空间刚好达到下限时应通过'
 if VERIFY_FREE_KIB=2047 check_files --min-free-mib 2; then fail '少 1 KiB 仍通过空间预检'; fi
 if VERIFY_FREE_KIB=error check_files; then fail '无法读取空间仍通过预检'; fi
@@ -618,8 +683,8 @@ printf '%s\n' sha256:stale >> "$VERIFY_IMAGES/ids"
 if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '本机留有同版本旧镜像标签时升级失败'
 fi
-[ "$(tag_id "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION")" = sha256:package ] || fail '升级没有把仓库名标签指向发布包里的镜像'
-grep -Fq 'sha256:package' "$output" || fail '升级没有报告所用平台镜像的 ID'
+[ "$(tag_id "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION")" = "$VERIFY_PACKAGE_ID" ] || fail '升级没有把仓库名标签指向发布包里的镜像'
+grep -Fq "$VERIFY_PACKAGE_ID" "$output" || fail '升级没有报告所用平台镜像的 ID'
 printf '%s\n' '通过：本机同版本旧镜像标签被发布包镜像替换'
 
 # A reinstall of the same version with another build is refused before anything changes: the tags go back to
@@ -629,7 +694,7 @@ cp -R "$install" "$scenario/before"
 if VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '同版本、不同镜像的重装应被拒绝'
 fi
-grep -Fq "同版本 $VERIFY_VERSION 的这次构建（sha256:package）与已安装的（sha256:installed）不同" "$output" ||
+grep -Fq "同版本 $VERIFY_VERSION 的这次构建（$VERIFY_PACKAGE_ID）与已安装的（sha256:installed）不同" "$output" ||
   fail '同版本不同镜像的拒绝缺少说明'
 grep -Fq '请用新的版本号' "$output" || fail '同版本不同镜像的拒绝没有给出处理办法'
 assert_unchanged
@@ -637,13 +702,13 @@ assert_tags "$VERIFY_VERSION" sha256:installed
 assert_events "$(printf '%s\n' 'lineage picus' load)"
 printf '%s\n' '通过：同版本、不同镜像的重装在改动之前被拒绝，标签改回已安装的构建'
 
-setup_install reinstall-same-build "$VERIFY_VERSION"
-if ! VERIFY_LINEAGE=ok VERIFY_PACKAGE_ID=sha256:installed sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+setup_install reinstall-same-build "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
+if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '同版本、同一镜像的重装失败'
 fi
 assert_events "$upgrade_events"
-[ "$(cat "$install/previous/IMAGE_ID")" = sha256:installed ] || fail '重装没有在 previous/ 记下运行中的镜像 ID'
-assert_tags "$VERIFY_VERSION" sha256:installed
+[ "$(cat "$install/previous/IMAGE_ID")" = "$VERIFY_PACKAGE_ID" ] || fail '重装没有在 previous/ 记下运行中的镜像 ID'
+assert_tags "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
 printf '%s\n' '通过：同版本、同一镜像的重装照常完成'
 
 upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old version, then its tags pointed elsewhere
@@ -680,8 +745,11 @@ rollback_check() {
   [ ! -e "$snapshot/docker.log.mkdir" ] || fail '回退预检尝试创建目录或获取恢复锁'
   diff -r "$snapshot/before" "$install" || fail '回退预检更改了安装目录'
   if [ -s "$snapshot/docker.log" ]; then
-    awk -F '\t' 'NF != 6 || $1 != "docker" || $2 != "image" || $3 != "inspect" || $4 != "-f" ||
-               $5 != "{{.Id}}" || $6 != "sha256:installed" {exit 1}' "$snapshot/docker.log" ||
+    awk -F '\t' -v dep="$VERIFY_DEP_ID" -v reg="$VERIFY_REGISTRY" '
+      NF != 6 || $1 != "docker" || $2 != "image" || $3 != "inspect" || $4 != "-f" {exit 1}
+      $5 == "{{.Id}}" && $6 == "sha256:installed" {next}
+      $5 == "{{.Os}}/{{.Architecture}} {{.Id}}" && ($6 == dep || index($6, reg) == 1) {next}
+      {exit 1}' "$snapshot/docker.log" ||
       fail '回退预检调用了原镜像检查以外的 Docker 命令'
   fi
   [ "$rc" = "$expected" ] || fail "回退预检退出码 $rc，预期 $expected"
@@ -695,6 +763,8 @@ rollback_check() {
 upgrade_then rollback-image
 pre_upgrade=$(cat "$install/previous/BACKUP")
 [ -s "$install/previous/BACKUP.sha256" ] || fail '升级未保存回退校验清单'
+[ -s "$pre_upgrade/DEPENDENCY_IMAGES" ] || fail '升级未保存旧站实际使用的依赖镜像'
+VERIFY_DEP_GONE=1 rollback_check 1
 rollback_check 0
 grep -Fq '内置' "$output" && grep -Fq 'SHA-256' "$output" || fail '未说明内置库和备份校验结果'
 rollback_check 2 --yes
@@ -1002,7 +1072,7 @@ if VERIFY_KEEP_CONTAINER=1 sh "$install/install.sh" rollback --yes --wait-timeou
   fail '启动后容器镜像不符时回退应报失败'
 fi
 grep -Fq '回退失败：' "$output" || fail '容器镜像不符时缺少回退失败说明'
-grep -Fq 'sha256:package' "$output" || fail '回退失败说明没有列出实际运行的镜像'
+grep -Fq "$VERIFY_PACKAGE_ID" "$output" || fail '回退失败说明没有列出实际运行的镜像'
 ! grep -Fq '已回退到' "$output" || fail '容器镜像不符时仍报告回退成功'
 [ -d "$install/previous" ] || fail '回退失败后 previous/ 不应被删掉'
 [ -f "$VERIFY_IMAGES/retained" ] || fail '回退未验证通过却删除了原库'
@@ -1228,6 +1298,8 @@ printf '%s\n' '通过：预发布版升级到正式版'
 setup_placed() {  # setup_placed <scenario name>: only the application.yaml in the install directory
   setup_install "$1" "$VERIFY_VERSION"
   find "$install" -mindepth 1 ! -name application.yaml -exec rm -rf {} +
+  rm "$VERIFY_DATA_ROOT/.picus-volume" "$VERIFY_DATA_ROOT/postgres/PG_VERSION" "$VERIFY_DATA_ROOT/postgres/global/pg_control"
+  rmdir "$VERIFY_DATA_ROOT/postgres/global"
   rm "$VERIFY_IMAGES/container"
 }
 
@@ -1238,7 +1310,7 @@ fi
 [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '新机器安装后版本不对'
 grep -Fq '沿用已有的' "$output" || fail '新机器安装没有沿用放进来的 application.yaml'
 [ "$(grep -c '^load$' "$VERIFY_EVENTS")" = 1 ] || fail "新机器安装重复加载了平台镜像：$(cat "$VERIFY_EVENTS")"
-grep -Fq 'sha256:package' "$output" || fail '新机器安装没有报告所用平台镜像的 ID'
+grep -Fq "$VERIFY_PACKAGE_ID" "$output" || fail '新机器安装没有报告所用平台镜像的 ID'
 grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '新机器安装没有启动平台'
 diff -u "$pkg/config/loki.yaml" "$install/config/loki.yaml" || fail '新安装的 Loki 配置应沿用包内默认值'
 printf '%s\n' '通过：新机器沿用备份里的 application.yaml 安装，不要求版本记录'
@@ -1289,17 +1361,127 @@ cp -R "$install" "$scenario/before"
 if sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
   fail '已装同版本时 install 重跑不同镜像的包应被拒绝'
 fi
-grep -Fq "同版本 $VERIFY_VERSION 的这次构建（sha256:package）与已安装的（sha256:installed）不同" "$output" ||
+grep -Fq "同版本 $VERIFY_VERSION 的这次构建（$VERIFY_PACKAGE_ID）与已安装的（sha256:installed）不同" "$output" ||
   fail 'install 重跑不同镜像的拒绝缺少说明'
 assert_unchanged
 assert_tags "$VERIFY_VERSION" sha256:installed
 ! grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail 'install 重跑拒绝前启动了平台'
 printf '%s\n' '通过：已装同版本时 install 重跑不同镜像的包被拒绝，标签改回已安装的构建'
 
-setup_install install-same-build "$VERIFY_VERSION"
-if ! VERIFY_PACKAGE_ID=sha256:installed sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+setup_install install-same-build "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
+if ! sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
   fail '已装同版本时 install 重跑同一镜像的包失败'
 fi
-assert_tags "$VERIFY_VERSION" sha256:installed
+assert_tags "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
 grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail 'install 重跑同一镜像没有启动平台'
 printf '%s\n' '通过：已装同版本时 install 重跑同一镜像的包照常完成'
+
+(
+  VERIFY_VERSION=0.1.7
+  setup_package
+  setup_install legacy-disk 0.1.6
+  rm "$install/.picus-data" "$VERIFY_DATA_ROOT/.picus-volume"
+  rmdir "$VERIFY_DATA_ROOT/alertmanager-config"
+  cp -R "$install" "$scenario/before"
+  upgrade_disk() { sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; }
+  mv "$VERIFY_DATA_ROOT/postgres" "$scenario/real-pg"
+  mkdir "$VERIFY_DATA_ROOT/postgres"
+  if upgrade_disk; then fail '旧版空数据目录被接管'; fi
+  [ ! -s "$VERIFY_LOG" ] && [ -z "$(ls -A "$VERIFY_DATA_ROOT/postgres")" ] || fail '旧站空目录触发了 Docker 或初始化'
+  rmdir "$VERIFY_DATA_ROOT/postgres"
+  mv "$scenario/real-pg" "$VERIFY_DATA_ROOT/postgres"
+  if VERIFY_VOLUME_DEVICE=/wrong upgrade_disk; then fail '旧站登记了指向别处的数据库卷'; fi
+  if VERIFY_WRONG_STATION=1 upgrade_disk; then fail '旧站通过本地免密连接误登记了另一站的数据库'; fi
+  if VERIFY_DATABASE_ID=123 upgrade_disk; then fail '旧站登记了与运行中数据库身份不符的磁盘'; fi
+  if VERIFY_LINEAGE=empty upgrade_disk; then fail '旧站登记了无 Picus 数据的空库'; fi
+  [ ! -e "$VERIFY_DATA_ROOT/.picus-volume" ] && [ ! -e "$VERIFY_DATA_ROOT/alertmanager-config" ] ||
+    fail '未确认旧数据库前更改了数据盘'
+  assert_unchanged
+  upgrade_disk || fail '原 0.1.6 数据盘未能升级'
+  [ -s "$install/.picus-data" ] && [ -s "$VERIFY_DATA_ROOT/.picus-volume" ] &&
+    [ -d "$VERIFY_DATA_ROOT/alertmanager-config" ] || fail '已验证旧站未登记身份或补齐辅助卷'
+  printf '%s\n' '通过：0.1.6 只接管已初始化、卷路径与运行数据库身份相符且有 Picus 谱系的原盘'
+
+  setup_placed disk-retry
+  if VERIFY_INCOMPLETE_SET=1 sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; then
+    fail '首次安装在镜像不全时仍继续启动'
+  fi
+  [ ! -e "$install/VERSION" ] && [ ! -e "$install/.compose.env" ] && [ ! -e "$VERIFY_DATA_ROOT/.picus-volume" ] ||
+    fail '镜像预检失败留下了误导重试的安装记录'
+  retry_install() { sh "$1/install.sh" install --dir "$install" --skip-checks --wait-timeout 1 > "$output" 2>&1; }
+  if VERIFY_FAIL_CREATE=1 retry_install "$pkg"; then fail '未模拟创建容器失败'; fi
+  [ -s "$install/.picus-data" ] && [ ! -s "$VERIFY_DATA_ROOT/postgres/PG_VERSION" ] || fail '创建失败未保留待初始化状态'
+  if sh "$install/install.sh" start > "$output" 2>&1; then fail 'start 接管了未完成的安装'; fi
+  cp "$install/application.yaml" "$scenario/original.yaml"
+  printf '\n# changed\n' >> "$install/application.yaml"
+  if retry_install "$install"; then fail '改变原配置后仍可续装'; fi
+  cp "$scenario/original.yaml" "$install/application.yaml"
+  cp "$install/lib/images/verify.sh" "$scenario/verified-helper"
+  printf 'echo unsafe > "%s"\n' "$scenario/untrusted" >> "$install/lib/images/verify.sh"
+  if retry_install "$install"; then fail '安装目录重装执行了被修改的镜像校验程序'; fi
+  [ ! -e "$scenario/untrusted" ] || fail '校验完成前加载了被修改的镜像校验程序'
+  cp "$scenario/verified-helper" "$install/lib/images/verify.sh"
+  if VERIFY_FAIL_PLATFORM_START=1 retry_install "$install"; then fail '未模拟平台首次启动失败'; fi
+  [ -f "$VERIFY_IMAGES/unmigrated" ] || fail '未模拟已有 PostgreSQL、平台尚未迁移的站点'
+  retry_install "$install" || fail '同盘同配置缺少首次迁移时不能续装'
+  [ "$(grep -c '^initdb$' "$VERIFY_EVENTS")" = 1 ] || fail '安装重试重复初始化了数据库'
+  if VERIFY_LINEAGE=empty retry_install "$install"; then fail '完成站点被当作待初始化的空库'; fi
+  printf '%s\n' '通过：首次安装中断后仅原盘原配置可续装，重装复核本地镜像校验程序，完成后拒绝空库'
+
+  setup_placed disk-first
+  rm "$install/application.yaml"
+  mv "$VERIFY_DATA_ROOT" "$scenario/unused"
+  sh "$pkg/install.sh" install --dir "$install" --data-dir "$VERIFY_DATA_ROOT" --registry "$VERIFY_REGISTRY" --skip-checks --wait-timeout 1 > "$output" 2>&1 ||
+    fail '全新独立数据盘安装失败'
+  [ "$(grep -c '^initdb$' "$VERIFY_EVENTS")" = 1 ] || fail '首次安装没有恰好初始化一次'
+  printf '%s\n' 'site record' > "$VERIFY_DATA_ROOT/postgres/record"
+  cp -R "$install" "$scenario/before"
+  cp -R "$VERIFY_DATA_ROOT" "$scenario/data-before"
+  : > "$VERIFY_LOG"
+  # A failure discovered only while removing the lock would leave the operator
+  # with an unsuccessful uninstall and an already deleted database.
+  printf '\n' >> "$install/lib/images/LOCK"
+  project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$install/.compose.env")
+  if sh "$install/install.sh" uninstall --dir "$install" --purge --confirm-purge "$project" > "$output" 2>&1; then
+    fail '站点镜像清单损坏仍允许删除数据'
+  fi
+  grep -q '镜像清单或校验程序已改变' "$output" && [ ! -s "$VERIFY_LOG" ] &&
+    diff -r "$scenario/data-before" "$VERIFY_DATA_ROOT" || fail '清理在镜像清单预检前已发生副作用'
+  cp "$scenario/before/lib/images/LOCK" "$install/lib/images/LOCK"
+  assert_unchanged
+  reject_disk() {
+    if sh "$@" --dir "$install" > "$output" 2>&1; then fail "数据盘失效后仍执行了 $*"; fi
+    grep -Eq '数据盘|独立数据目录|数据库身份' "$output" && [ ! -s "$VERIFY_LOG" ] ||
+      fail "数据盘失效后 $* 未在调用 Docker 前明确拒绝"
+    assert_unchanged
+  }
+  mv "$VERIFY_DATA_ROOT" "$scenario/detached"
+  mkdir "$VERIFY_DATA_ROOT"
+  for action in start restart apply; do reject_disk "$install/install.sh" "$action"; done
+  reject_disk "$install/install.sh" start postgres
+  reject_disk "$install/install.sh" restart picus
+  reject_disk "$pkg/install.sh" upgrade-check
+  reject_disk "$pkg/install.sh" upgrade --yes
+  reject_disk "$pkg/install.sh" install --skip-checks
+  [ -z "$(ls -A "$VERIFY_DATA_ROOT")" ] || fail '卸载后底层空目录被写入'
+  mkdir "$VERIFY_DATA_ROOT/picus" "$VERIFY_DATA_ROOT/postgres"
+  printf '%s\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$VERIFY_DATA_ROOT/.picus-volume"
+  reject_disk "$install/install.sh" start
+  mv "$VERIFY_DATA_ROOT" "$scenario/wrong"
+  mv "$scenario/detached" "$VERIFY_DATA_ROOT"
+  printf QQQQQQQQ > "$VERIFY_DATA_ROOT/postgres/global/pg_control"
+  reject_disk "$install/install.sh" restart
+  reject_disk "$pkg/install.sh" upgrade --yes
+  cp "$scenario/data-before/postgres/global/pg_control" "$VERIFY_DATA_ROOT/postgres/global/pg_control"
+  if VERIFY_DATA_KIB=1023 sh "$pkg/install.sh" upgrade-check --dir "$install" --min-free-mib 1 > "$output" 2>&1; then
+    fail '升级预检忽略了独立数据盘空间不足'
+  fi
+  [ ! -s "$VERIFY_LOG" ] || fail '独立数据盘空间预检调用了 Docker'
+  sh "$install/install.sh" start --wait-timeout 1 > "$output" 2>&1 || fail '挂回原盘后不能启动'
+  diff -r "$scenario/data-before" "$VERIFY_DATA_ROOT" && cmp "$scenario/before/.picus-data" "$install/.picus-data" &&
+    [ "$(grep -c '^initdb$' "$VERIFY_EVENTS")" = 1 ] || fail '挂回原数据盘后记录、身份或初始化次数发生变化'
+  VERIFY_DATA_KIB=345678 sh "$install/bin/picus" doctor > "$output" 2>&1 || fail '数据盘诊断失败'
+  grep -Fxq 'data filesystem: free KiB=345678, used=60%' "$output" &&
+    ! grep -Eq 'private-device|private-mount|fake-password' "$output" || fail '诊断容量有误或泄露了挂载信息'
+  printf '%s\n' '通过：独立盘首次安装只初始化一次，空挂载点、错盘与错库均在启动前拦截，挂回原盘保留站点和记录'
+)

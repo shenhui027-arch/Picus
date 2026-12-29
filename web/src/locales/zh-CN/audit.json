@@ -76,7 +76,7 @@
     "workflow_delete": "删除工作流",
     "inspection_task_create": "创建巡检任务",
     "inspection_task_update": "更新巡检任务",
-    "inspection_task_delete": "删除巡检任务",
+    "inspection_task_delete": "移除巡检任务",
     "device_enroll": "主机接入",
     "device_remove": "移除主机",
     "topology_node_create": "添加拓扑节点",
@@ -281,7 +281,11 @@
     "config_proposal_create": "提交配置提案",
     "config_proposal_approve": "批准配置提案",
     "config_proposal_execute": "执行配置提案",
-    "config_proposal_reject": "驳回配置提案"
+    "config_proposal_reject": "驳回配置提案",
+    "config_proposal_claim": "认领配置提案执行",
+    "config_proposal_reconcile": "核对提案执行回执",
+    "notify_delivery_unknown": "通知送达待核对",
+    "inspection_purge": "清理到期巡检记录"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
@@ -313,7 +317,8 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能",
-    "config_proposal": "配置提案"
+    "config_proposal": "配置提案",
+    "inspections": "巡检记录"
   },
   "summary": {
     "title": "操作分布与趋势",

@@ -195,7 +195,7 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
   -f deploy/compose.release.yaml -f deploy/compose.external-observability.yaml -f deploy/compose.datadir.yaml config -q
 
 # These exercise the installer with a Docker double, not an installed release.
-step deploy/upgrade-mock env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
+step deploy/upgrade-mock env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/verify-upgrade-offline.sh && sh tools/test-image-inputs.sh'
 step deploy/operations env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/test_ops_cli.sh && sh tools/test_layout015.sh'
 step deploy/native "$python_bin" -B tools/test_native_release.py
 step release/identity "$python_bin" -B tools/test_verify_release.py

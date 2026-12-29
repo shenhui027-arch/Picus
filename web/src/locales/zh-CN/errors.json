@@ -230,7 +230,10 @@
     "ruler_restore_failed": "规则没有保存，也没能恢复 Ruler 中的上一份规则组（{{detail}}）；Ruler 里的规则可能与已保存的不一致",
     "ruler_unreachable": "规则未保存。连接 Ruler 异常（$t(errors:connection.{{reason}})）",
     "ruler_url_invalid": "规则没有保存：Ruler 配置接口地址不合法",
-    "anomaly_invalid": "异常检测规则无法生成：{{detail}}"
+    "anomaly_invalid": "异常检测规则无法生成：{{detail}}",
+    "proposal_reconcile_invalid": "请提供执行编号。人工确认未执行时需填写不超过 500 字的核对依据。",
+    "proposal_reconcile_stale": "执行编号或状态已变化，请刷新后再核对。",
+    "forbidden": "当前账号没有处理这条提案的权限。"
   },
   "knowledge": {
     "repo_name_invalid": "名称不能为空，不能含控制字符，也不能太长",
@@ -372,5 +375,8 @@
     "apm_scope_required": "同名服务来自多个采集来源，请指定命名空间和环境后重试。",
     "selector_required": "日志流选择器格式不正确",
     "selector_too_long": "日志流选择器过长"
+  },
+  "devices": {
+    "invalid_page": "选机列表的分页参数无效，请刷新后重试。"
   }
 }

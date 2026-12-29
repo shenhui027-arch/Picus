@@ -142,8 +142,8 @@ func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 	ctx := t.Context()
 	const activeKey, shadowKey, quietKey = "test_noise_active", "test_noise_shadow", "test_noise_quiet"
 	activeName, shadowName := anomaly.AlertName(activeKey), anomaly.AlertName(shadowKey)
-	var first, second, manualOnly int64
-	for i, id := range []*int64{&first, &second, &manualOnly} {
+	var first, second, manualOnly, inconclusive int64
+	for i, id := range []*int64{&first, &second, &manualOnly, &inconclusive} {
 		if err := testPool.QueryRow(ctx, `INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, rule)
 			VALUES ($1 || $2::int::text, 'Noise test', 'P3', 'resolved', now() - interval '32 days', now(), $1) RETURNING id`, activeName, i).
 			Scan(id); err != nil {
@@ -157,11 +157,12 @@ func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, finished_at, no_fault) VALUES
-		($1, 'auto', 'confirmed', now() - interval '4 days', ''),
+		($1, 'auto', 'confirmed', now() - interval '4 days', 'older noise'),
 		($1, 'auto', 'awaiting_review', now() - interval '2 days', 'noise'),
 		($1, 'auto', 'investigating', NULL, ''),
 		($2, 'auto', 'rejected', now() - interval '35 days', 'noise'),
-		($2, 'auto', 'confirmed', now() - interval '1 day', '')`, first, second); err != nil {
+		($2, 'auto', 'confirmed', now() - interval '1 day', ''),
+		($3, 'auto', 'inconclusive', now() - interval '1 day', '')`, first, second, inconclusive); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, finished_at, manual_review) VALUES
@@ -198,5 +199,35 @@ func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 	}
 	if got, ok := stats[quietKey]; !ok || got != (AnomalyNoise{}) {
 		t.Fatalf("quiet rule: %+v, present=%v", got, ok)
+	}
+
+	// Only the latest finding can push this rule over the recommendation threshold.
+	// Rejecting it must not fall back to the older confirmed no-fault report.
+	for _, tc := range []struct {
+		status                           string
+		investigated, noFault, confirmed int
+	}{
+		{"confirmed", 2, 1, 2},
+		{"awaiting_review", 2, 1, 1},
+		{"rejected", 1, 0, 1},
+		{"awaiting_review", 2, 1, 1},
+	} {
+		if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET status = $2
+			WHERE incident_id = $1 AND no_fault = 'noise'`, first, tc.status); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := anomalyNoise(ctx, testPool, map[string]string{activeKey: activeName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := stats[activeKey]
+		if got.Investigated30d != tc.investigated || got.NoFault30d != tc.noFault || got.Confirmed30d != tc.confirmed {
+			t.Fatalf("%s: unexpected sample %+v", tc.status, got)
+		}
+		item, noisy := diagnoseAnomalyRule(anomaly.Resolved{Rule: anomaly.Rule{Name: activeKey}}, got)
+		if noisy != (tc.noFault > 0) || noisy && (item.FalseAlarmRatio != 0.5 ||
+			len(item.Recommendations) != 1 || item.Recommendations[0].Action != "shadow_mode") {
+			t.Fatalf("%s: noisy=%v, diagnosis=%+v", tc.status, noisy, item)
+		}
 	}
 }

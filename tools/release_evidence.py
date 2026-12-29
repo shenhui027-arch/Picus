@@ -33,6 +33,7 @@ def check_cycle(rows, previous, candidate):
         if (row["stage"] != stage or row["version"] != version or row["state"] != required
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image)
                 or (source is candidate and image != candidate["image_id"])
+                or row.get("image_lock_digest") != source.get("image_lock_digest", "-")
                 or images.setdefault(version, image) != image
                 or row["fixture"] != "release-" + value + "|fixture|2026-01-02 03:04:05"
                 or row["delivery"] != delivery

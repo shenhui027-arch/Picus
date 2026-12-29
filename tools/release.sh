@@ -121,6 +121,8 @@ verify_platform() {
     platform_conflict "发布记录缺少平台包摘要"
   manifest_digest=$(jq -er '.manifest_digest | strings' "$PLATFORM_RECORD") ||
     platform_conflict "发布记录缺少平台目录摘要"
+  image_lock_digest=$(jq -er '.image_lock_digest | strings' "$PLATFORM_RECORD") ||
+    platform_conflict "发布记录缺少镜像清单摘要"
   assert_digest "$PLATFORM_ARCHIVE" "$archive_digest" ||
     platform_conflict "平台包缺失或摘要与发布记录不符"
   # Older local builds predate this companion file. Never replace a conflicting one on reuse.
@@ -132,6 +134,7 @@ verify_platform() {
   fi
   [ -d "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ] &&
     [ -z "$(find "$PLATFORM_DIR" -type l -print -quit)" ] &&
+    assert_digest "$PLATFORM_DIR/images/LOCK" "$image_lock_digest" &&
     assert_digest "$PLATFORM_DIR/SHA256SUMS" "$manifest_digest" &&
     (cd "$PLATFORM_DIR" && sha256sum -c SHA256SUMS > /dev/null &&
       [ "$(find . -type f ! -path './SHA256SUMS' | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]) ||
@@ -456,6 +459,8 @@ echo "$V" > "$OUT/VERSION"
 printf '%s\n' "$BUILD_COMMIT" > "$OUT/BUILD_COMMIT"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
+cp deploy/verify-images.sh "$OUT/images/verify.sh"
+sh tools/image-inputs.sh "$OUT" "$ARCH" "$V" "$image_id" > "$OUT/images/LOCK"
 { docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
 [ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
 checksums "$OUT"
@@ -475,9 +480,9 @@ archive_digest=$(file_digest "$WORK/$NAME.tar.gz")
 printf '%s  %s\n' "${archive_digest#sha256:}" "$NAME.tar.gz" > "$WORK/$NAME.tar.gz.sha256"
 jq -n --arg version "$V" --arg arch "$ARCH" --arg commit "$BUILD_COMMIT" --arg image_id "$image_id" \
   --arg archive_digest "$archive_digest" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
-  --arg bundle_digest "$bundle_digest" \
+  --arg image_lock_digest "$(file_digest "$OUT/images/LOCK")" --arg bundle_digest "$bundle_digest" \
   '{version: $version, arch: $arch, commit: $commit, image_id: $image_id, archive_digest: $archive_digest,
-    manifest_digest: $manifest_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
+    manifest_digest: $manifest_digest, image_lock_digest: $image_lock_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
 
 if [ -n "$BUNDLE" ]; then publish_bundle; fi
 if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi

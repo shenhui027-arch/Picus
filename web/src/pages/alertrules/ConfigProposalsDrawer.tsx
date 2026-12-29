@@ -3,11 +3,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
-import { Badge, Button, Drawer, EmptyState, Input, Segmented, SkeletonRows, Spinner, toast, Tooltip, type Tone } from '../../ui';
+import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, Drawer, EmptyState, Input, Segmented, SkeletonRows, Spinner, toast, Tooltip, type Tone } from '../../ui';
 import {
   useApproveConfigProposal,
   useConfigProposals,
   useRejectConfigProposal,
+  useReconcileConfigProposal,
+  type ProposalFilter,
   type ConfigProposal,
 } from './copilotApi';
 
@@ -50,6 +52,64 @@ function EvidenceBlock({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+/** A receipt lookup never repeats the approved write. A missing receipt needs independent evidence. */
+function ProposalReconciliation({ proposal }: { proposal: ConfigProposal }) {
+  const { t } = useTranslation('alertrules');
+  const lookup = useReconcileConfigProposal();
+  const [confirm, setConfirm] = useState(false);
+  const [note, setNote] = useState('');
+  const { id, execution_id = '' } = proposal;
+  const mayConfirm = !!execution_id && lookup.data?.execution_id === execution_id && lookup.data.can_confirm_missing;
+
+  function reconcile(evidence?: string) {
+    lookup.mutate({ id, execution_id, note: evidence }, {
+      onSuccess: updated => {
+        const status = t(`proposals.status.${updated.status}`, { defaultValue: updated.status });
+        toast({ title: t('proposals.reviewResult', { id, status }), tone: statusTone(updated.status) });
+        setConfirm(false);
+        setNote('');
+      },
+      onError: error => {
+        setConfirm(false);
+        toast({ title: error.message, tone: 'bad' });
+      },
+    });
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
+      <Button size="sm" disabled={lookup.isPending} onClick={() => reconcile()}>
+        {lookup.isPending ? <Spinner size={13} /> : <RefreshCw size={13} aria-hidden />}
+        {t('proposals.recheck')}
+      </Button>
+      <span role="status" className="min-w-36 flex-1 text-xs leading-5 text-muted">
+        {mayConfirm ? t('proposals.missingReceipt')
+          : lookup.data?.status === 'uncertain' ? t('proposals.inconclusive') : t('proposals.recheckHint')}
+      </span>
+      {mayConfirm && (
+        <Button size="sm" onClick={() => setConfirm(true)}>{t('proposals.reviewMissing')}</Button>
+      )}
+      <Dialog open={confirm} onOpenChange={open => { setConfirm(open); if (!open) setNote(''); }}>
+        <DialogContent title={t('proposals.confirmTitle', { id })} description={t('proposals.confirmHint')}>
+          <label className="flex flex-col gap-2 text-sm">
+            {t('proposals.reviewEvidence')}
+            <Input data-autofocus required value={note} maxLength={500} disabled={lookup.isPending}
+              onChange={event => setNote(event.target.value)} />
+          </label>
+          <DialogFooter>
+            <DialogClose asChild><Button>{t('ui:dialog.cancel')}</Button></DialogClose>
+            <Button variant="danger" disabled={!mayConfirm || lookup.isPending || !note.trim()}
+              onClick={() => reconcile(note.trim())}>
+              {lookup.isPending && <Spinner size={13} />}
+              {t('proposals.confirmMissing')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 /** Single proposal card (exported for focused unit testing). */
 export function ProposalItemCard({
   proposal,
@@ -77,7 +137,9 @@ export function ProposalItemCard({
   const { conflict } = proposal;
   const legacy = !proposal.payload_sha256;
   const needsAdmin = requiresAdminForProposal(proposal.domain);
-  const canReview = isPending && (needsAdmin ? isAdmin : canOperate);
+  const uncertain = proposal.status === 'uncertain';
+  const authorized = needsAdmin ? isAdmin : canOperate;
+  const canReview = isPending && authorized;
   const busy = approving || rejecting;
   const domainLabel = t(`proposals.domain.${proposal.domain}`, { defaultValue: proposal.domain });
   const adminRequiredHint = t('proposals.adminRequired', { domain: domainLabel });
@@ -124,6 +186,9 @@ export function ProposalItemCard({
         {proposal.execution_id && (
           <span className="break-all">{t('proposals.executionId', { id: proposal.execution_id })}</span>
         )}
+        {proposal.execution_started_at && (
+          <span>{t('proposals.executionStarted', { at: formatRecent(proposal.execution_started_at, timezone) })}</span>
+        )}
         {proposal.receipt && (
           <span className="break-all">{t('proposals.receipt', { receipt: proposal.receipt })}</span>
         )}
@@ -149,7 +214,12 @@ export function ProposalItemCard({
         <p role="status" className="m-0 text-xs leading-5 text-warn">{t('proposals.legacyPending')}</p>
       )}
 
-      {conflict ? (
+      {uncertain ? (
+        <p role="status" className="m-0 break-words rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs leading-5 text-fg">
+          {t('proposals.uncertainHint')}
+          {proposal.apply_error && <span className="block text-muted">{proposal.apply_error}</span>}
+        </p>
+      ) : conflict ? (
         <div role="alert" className="break-words rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs leading-5 text-fg">
           {conflict.reload_required
             ? t('proposals.reloadRequired')
@@ -194,6 +264,10 @@ export function ProposalItemCard({
           </div>
         )}
       </div>
+
+      {uncertain && authorized && (proposal.execution_id || isAdmin) && (
+        <ProposalReconciliation key={proposal.execution_id} proposal={proposal} />
+      )}
 
       {isPending && (
         <div className="flex flex-col gap-2 border-t border-panel-2 pt-2.5">
@@ -244,7 +318,7 @@ export function ProposalItemCard({
 /** Config Proposals approval inbox drawer (used from AlertRulesPage and McpPage). */
 export function ConfigProposalsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation('alertrules');
-  const [filter, setFilter] = useState<'pending' | ''>('pending');
+  const [filter, setFilter] = useState<ProposalFilter>('pending');
   const proposals = useConfigProposals(filter, open);
   const approve = useApproveConfigProposal();
   const reject = useRejectConfigProposal();
@@ -309,13 +383,14 @@ export function ConfigProposalsDrawer({ open, onClose }: { open: boolean; onClos
       }
     >
       <div className="flex flex-col gap-4 px-5 py-4">
-        <div className="flex items-center justify-between gap-2">
-          <Segmented<'pending' | ''>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Segmented<ProposalFilter>
             value={filter}
             onChange={setFilter}
             label={t('proposals.title')}
             options={[
               { value: 'pending', label: t('proposals.filterPending') },
+              { value: 'uncertain', label: t('proposals.filterUncertain') },
               { value: '', label: t('proposals.filterAll') },
             ]}
           />
@@ -337,7 +412,7 @@ export function ConfigProposalsDrawer({ open, onClose }: { open: boolean; onClos
         {proposals.data && items.length === 0 && (
           <EmptyState
             icon={<Inbox size={18} />}
-            title={t(filter === 'pending' ? 'proposals.emptyPending' : 'proposals.emptyAll')}
+            title={t(filter === 'pending' ? 'proposals.emptyPending' : filter === 'uncertain' ? 'proposals.emptyUncertain' : 'proposals.emptyAll')}
           />
         )}
         {items.length > 0 && (

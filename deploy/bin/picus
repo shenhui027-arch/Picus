@@ -47,9 +47,16 @@ doctor() {
       printf '[FAIL] %s\n' "$check"
       result=1
     fi
+    if [ "$mode" = compose ] && [ "$check" = status ]; then
+      # Only copy the two numeric fields from a verified data mount.
+      printf '%s\n' "$summary" | awk '
+        /^数据盘：可用 -?[0-9]+ KiB，已用 [0-9]+%$/ {print "data filesystem: free KiB=" $2 ", used=" $4}'
+    fi
   done
   # Do not expose paths, hostnames or the mount source in support bundles.
-  df -Pk "$home" | awk 'END {print "installation filesystem: free KiB=" $(NF-2) ", used=" $(NF-1)}'
+  LC_ALL=C df -Pk "$home" 2>/dev/null | awk '
+    NR == 2 && $4 ~ /^-?[0-9]+$/ && $5 ~ /^[0-9]+%$/ {print "installation filesystem: free KiB=" $4 ", used=" $5; ok=1}
+    END {exit !ok}' || { printf '[FAIL] installation filesystem\n'; result=1; }
   return "$result"
 }
 bundle() (

@@ -40,10 +40,12 @@ const (
 	ProposalSourceMCP     = "mcp"
 	ProposalSourceCopilot = "copilot"
 
-	AuditConfigProposalCreate  = "config.proposal.create"
-	AuditConfigProposalApprove = "config.proposal.approve"
-	AuditConfigProposalReject  = "config.proposal.reject"
-	AuditConfigProposalExecute = "config.proposal.execute"
+	AuditConfigProposalCreate    = "config.proposal.create"
+	AuditConfigProposalApprove   = "config.proposal.approve"
+	AuditConfigProposalReject    = "config.proposal.reject"
+	AuditConfigProposalClaim     = "config.proposal.claim"
+	AuditConfigProposalExecute   = "config.proposal.execute"
+	AuditConfigProposalReconcile = "config.proposal.reconcile"
 )
 
 // ConfigProposal is one pending/reviewed/applied configuration change proposal stored in config_proposals.
@@ -69,7 +71,8 @@ type ConfigProposal struct {
 	ReviewNote         string            `json:"review_note"`
 	ApplyError         string            `json:"apply_error"`
 	ExecutionID        string            `json:"execution_id,omitempty"`
-	ExecutionStartedAt *time.Time        `json:"-"`
+	ExecutionStartedAt *time.Time        `json:"execution_started_at,omitempty"`
+	CanConfirmMissing  bool              `json:"can_confirm_missing,omitempty"` // Only the current reconciliation response.
 	Receipt            string            `json:"receipt,omitempty"`
 	Conflict           *proposalConflict `json:"conflict,omitempty"`
 	CreatedAt          time.Time         `json:"created_at"`
@@ -334,7 +337,7 @@ func (s *Service) approveProposalHandler(w http.ResponseWriter, r *http.Request,
 	}
 	// The approval and its audit have committed. Client disconnects must not
 	// cancel execution or the separate transaction recording its outcome.
-	updated, err := s.executeProposal(context.WithoutCancel(r.Context()), p)
+	updated, err := s.executeProposal(context.WithoutCancel(r.Context()), p, user.Username)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -346,6 +349,74 @@ func (s *Service) rejectProposalHandler(w http.ResponseWriter, r *http.Request, 
 	if p, ok := s.reviewProposal(w, r, user, ProposalStatusRejected); ok {
 		httpapi.WriteJSON(w, http.StatusOK, p)
 	}
+}
+
+// Reconciliation can observe an existing receipt or record a reviewer's
+// independent evidence of non-delivery. It never starts or retries a write.
+func (s *Service) reconcileProposalHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := httpapi.PathID(w, r, "id", "alertrules.proposal_not_found", "配置提案不存在")
+	if !ok {
+		return
+	}
+	var body struct {
+		ExecutionID *string `json:"execution_id"`
+		Resolution  string  `json:"resolution"`
+		Note        string  `json:"note"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	body.Note = strings.TrimSpace(body.Note)
+	manualFailure := body.Resolution == ProposalStatusFailed
+	if body.ExecutionID == nil || (body.Resolution != "" && !manualFailure) ||
+		manualFailure != (body.Note != "") || utf8.RuneCountInString(body.Note) > 500 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "alertrules.proposal_reconcile_invalid", "请提供执行编号，人工确认未执行时须填写不超过 500 字的核对依据")
+		return
+	}
+	ctx := r.Context()
+	p, err := s.readProposal(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "alertrules.proposal_not_found", "配置提案不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	if code, msg := authorizeProposalReview(p.Domain, user); code != "" {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, code, msg)
+		return
+	}
+	if p.ExecutionID == "" && !user.Can("admin") {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "alertrules.forbidden", "旧版提案缺少执行编号，需要管理员核对")
+		return
+	}
+	if p.ExecutionID != *body.ExecutionID || p.Status != ProposalStatusUncertain {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "alertrules.proposal_reconcile_stale", "该提案的执行编号或状态已变化，请刷新后核对")
+		return
+	}
+	check, cancel := context.WithTimeout(ctx, 12*time.Second)
+	out := s.checkProposalReceipt(check, p, s.silenceReceipts(check))
+	cancel()
+	out.resolution, out.note = body.Resolution, body.Note
+	if out.status == ProposalStatusUncertain {
+		// Absence alone proves nothing. Errors, conflicting markers and old
+		// approvals without a verifiable identity stay open even after review.
+		if out.check == "missing" && manualFailure {
+			out.status = ProposalStatusFailed
+			out.problem = "人工核对确认未执行，核对依据已记入审计日志"
+		} else {
+			out.problem, out.receipt, out.conflict = p.ApplyError, p.Receipt, p.Conflict
+		}
+	}
+	updated, err := s.finishProposal(ctx, p, out, user.Username)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	updated.CanConfirmMissing = updated.Status == ProposalStatusUncertain && out.check == "missing" &&
+		updated.ExecutionID != "" && updated.ExecutionID == p.ExecutionID
+	httpapi.WriteJSON(w, http.StatusOK, updated)
 }
 
 // reviewProposal serializes both decisions. The reviewer, execution intent and

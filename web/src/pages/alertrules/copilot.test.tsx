@@ -344,14 +344,14 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
       created_at: '2026-12-25T15:00:00Z',
     };
 
-    const renderApproval = (status: string, verified: boolean) => renderToStaticMarkup(
+    const renderApproval = (status: string, verified: boolean, role = 'admin', domain = 'alert_rule', execution_id?: string) => renderToStaticMarkup(
       wrap(i18n, <ProposalItemCard
         proposal={{
-          ...baseProposal, id: 45, domain: 'alert_rule', status,
+          ...baseProposal, id: 45, domain, status, execution_id,
           payload_sha256: verified ? baseProposal.payload_sha256 : undefined,
           conflict: status === 'failed' ? { base_version: 0, latest_version: 2, changed_fields: ['threshold'] } : undefined,
         }}
-        canOperate isAdmin approving={false} rejecting={false} onApprove={() => {}} onReject={() => {}}
+        canOperate={role !== 'viewer'} isAdmin={role === 'admin'} approving={false} rejecting={false} onApprove={() => {}} onReject={() => {}}
       />),
     );
     const legacyHtml = renderApproval('pending', false);
@@ -362,6 +362,13 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
     const uncertain = renderApproval('uncertain', true);
     expect(uncertain).toContain(alertrules.proposals.status.uncertain);
     expect(uncertain).not.toContain(alertrules.proposals.status.applied);
+    const { recheck, reviewMissing } = alertrules.proposals;
+    expect(uncertain).toContain(recheck);
+    expect(uncertain).not.toContain(reviewMissing);
+    expect(renderApproval('uncertain', true, 'operator', 'alert_rule', 'run')).not.toContain(recheck);
+    expect(renderApproval('uncertain', true, 'operator', 'silence')).not.toContain(recheck);
+    expect(renderApproval('uncertain', true, 'viewer', 'silence', 'run')).not.toContain(recheck);
+    expect(renderApproval('uncertain', true, 'operator', 'silence', 'run')).toContain(recheck);
 
     for (const domain of ['alert_rule', 'anomaly_rule', 'redaction'] as const) {
       const operatorHtml = renderToStaticMarkup(

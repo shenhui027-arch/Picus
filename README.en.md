@@ -44,7 +44,7 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 
 | Discover | Correlate | Investigate | Act |
 |---|---|---|---|
-| **A topology that maps itself**<br>Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused into one graph. A service that goes away shows as disconnected immediately, so the blast radius is visible at a glance. No hand-drawn diagrams, no CMDB to maintain. | **One incident, one investigation**<br>Related alerts are **fused into an incident group** by topology, call dependency and shared host, and each group is investigated once. The report names the root-cause object, ranks the candidates and explains how concurrent alerts relate. | **Conclusions need evidence**<br>Every piece of evidence carries a reference number and expands to the raw result. The AI first tries to **refute** the top candidate; when evidence is insufficient it says "cannot determine" and lists the gaps. | **Every change needs manual approval**<br>Cleaning files, restarting services and remote terminals are approval requests. Terminals open in time windows with **full recording and replay**, and a terminal that asks for root can never be self-approved. |
+| **A topology that maps itself**<br>Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused into one graph. Check dependency status and see which services a failure could affect. No hand-drawn diagrams, no CMDB to maintain. | **One incident, one investigation**<br>Related alerts are **fused into an incident group** by topology, call dependency and shared host, and each group is investigated once. The report names the root-cause object, ranks the candidates and explains how concurrent alerts relate. | **Conclusions need evidence**<br>Every piece of evidence carries a reference number and expands to the raw result. The AI first tries to **refute** the top candidate; when evidence is insufficient it says "cannot determine" and lists the gaps. | **Every change needs manual approval**<br>Cleaning files, restarting services and remote terminals are approval requests. Terminals open in time windows with **full recording and replay**, and a terminal that asks for root can never be self-approved. |
 
 ![Incident investigation](docs/images/en/incident.png)
 
@@ -61,12 +61,12 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 
 ## Features
 
-### Topology: automatic discovery, disconnects shown immediately
+### Topology discovery and connection status
 
 ![Service topology with request rate, CPU and memory trends in the detail panel](docs/images/en/topology.png)
 
 - **Four sources, fused automatically**: the trace service graph, Edge reports (processes, listening ports, connections, LLDP, ARP, containers), SNMP and Kubernetes. When traces and the Edge see the same middleware, it becomes one node.
-- **Disconnects show immediately**: a link not seen within its source's freshness window turns into a grey dashed line marked offline. When the source itself cannot be read (Edge offline, query failed) it is marked "cannot confirm", not falsely disconnected.
+- **Disconnected or unconfirmed?** A link turns grey and dashed when it ages out and the source confirms its absence. A missing record alone cannot establish a disconnect if the Edge is offline, a query failed or the relevant inventory is incomplete.
 - **Blast radius**: look at upstream and downstream from any node; the node panel jumps to metrics, logs and traces, and links that carry traffic show the "last traffic" time.
 - **Multiple views, one data set**: offers Architecture (with edit mode to drag, rename, hide, merge, and group into apps), Call-path, and Deployment views. Health has three levels (healthy, abnormal, cannot confirm), and isolated components with no calls can be folded away. Every view draws the impact path from the same computation, so switching views never gives two answers.
 - **Vendor profiles**: devices found by SNMP / LLDP are classified by built-in vendor profiles, extensible on site under `catalog.d/snmp-profiles/`.
@@ -144,12 +144,13 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 
 - The Edge scans hosts read-only by rule in four categories (security, fault, anomaly, malware), covering OOM kills, sensitive ports listening externally, end-of-life operating systems, SSH permitting direct root login and more. Every finding carries evidence and a baseline and can be marked normal, ignored or rechecked.
 - Reporting thresholds and grading can be changed in the UI or under `catalog.d/host-checks/`.
-- Scheduled inspections with reports, workflows (manual, event or scheduled triggers, with actions going through approval), IM bots (DingTalk, Feishu, WeCom) and MCP (connect external servers; this platform's read-only tools are also exposed as MCP).
+- Scheduled inspections and reports, workflows with manual, event or scheduled triggers and approval for actions, and IM bots for DingTalk, Feishu and WeCom.
 
 ![Workflows](docs/images/en/workflows.png)
 
 ### Proposals, access, and rollback
 
+- **External MCP write tools (development build)**. The chat assistant and workflows with a predefined proposal step can request a call. Investigations need permission both to use MCP and to propose actions. Each call requires approval in the console. Admins and operators can review the arguments and reason. Viewers cannot see those details. Keep secrets out of workflow trigger inputs.
 - **[Inbound MCP tokens](docs/使用手册.md#入站令牌)** default to `read_only`. Existing tokens stay read-only after upgrade. Admins can add `propose_rules` when issuing a token to let a client submit changes for review. To revoke access, delete the token and issue a read-only replacement if needed.
 - **[Configuration proposals](docs/使用手册.md#配置提案)** require human review under **Alert rules → Pending proposals**. Approval (`approved`) starts execution. Only `applied` confirms the change. For `failed`, check the error. Resolve version conflicts against the latest configuration and resubmit for review. For `uncertain`, use the execution ID to verify the outcome before taking further action.
 - **[Noise triage](docs/使用手册.md#噪声治理)** computes statistics in Picus by default. Choosing **Interpret with AI** (`use_ai=true`) sends the default chat model temporary numbers, firing counts, average durations, investigation and no-fault counts, and noise scores. The console includes up to 20 candidates and the API allows up to 50. Picus excludes rule names, expressions, patches and raw records from the request.
@@ -314,7 +315,7 @@ The following limitations apply to **0.1.6**.
 - Concurrent skill-tool calls to the same host are rejected; the model retries by itself.
 - P4 incidents (for example a Pod restarting continuously) do not trigger automatic investigation by default.
 - Incident titles produced by host checks are currently in Chinese only.
-- In Kubernetes, after the Pod of a Deployment is recreated the topology shows a new node and the old one goes offline; their history is not joined.
+- When Kubernetes recreates a Pod, the topology can associate the old and new Pods with the same workload. Check each instance separately when reviewing Pod history.
 - Components and versions that were not tested have no native read-only operations, and outside the verified range the model falls back to a diagnostic query. Doris is not covered because the test host did not meet its requirements.
 - The product documents are currently in Simplified Chinese only; the UI and this page are available in three languages.
 - The platform does not do on-call scheduling and does not bundle a metrics collection suite for managed hosts; see [docs/蓝图.md](docs/蓝图.md).
@@ -341,7 +342,7 @@ Planned work for future releases, with no dates assigned.
 
 - **Investigation cost**. Reduce repeated context and redundant tool output to reserve more of the budget for key evidence.
 - **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).
-- **Platform history & MCP write integration**: record Kubernetes workload version transitions under recent changes, and support approval-gated external MCP write tools in workflows and incident investigations.
+- **Recent changes on the home page**. Include Kubernetes workload version changes.
 
 ## License
 

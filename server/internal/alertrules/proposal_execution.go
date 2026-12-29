@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,18 +36,40 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
 type proposalOutcome struct {
 	status, receipt, problem string
 	conflict                 *proposalConflict
+	check, resolution, note  string
 }
 
-func (s *Service) executeProposal(ctx context.Context, intent ConfigProposal) (ConfigProposal, error) {
+// Each approval's unique execution_id authorizes exactly one attempt. Persist
+// its start and actor together, including when a worker takes over the intent.
+func (s *Service) claimProposal(ctx context.Context, intent ConfigProposal, actor string) (ConfigProposal, error) {
+	var p ConfigProposal
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		p, err = scanConfigProposal(tx.QueryRow(ctx, `UPDATE config_proposals
+			SET execution_started_at = clock_timestamp()
+			WHERE id = $1 AND status = 'approved' AND execution_id = $2::uuid AND execution_started_at IS NULL
+			RETURNING `+proposalCols, intent.ID, intent.ExecutionID))
+		if err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(ctx, tx, actor, AuditConfigProposalClaim, fmt.Sprintf("config_proposal:%d", p.ID),
+			map[string]any{
+				"domain": p.Domain, "entry_key": p.EntryKey, "execution_id": p.ExecutionID,
+				"execution_started_at": p.ExecutionStartedAt, "reviewed_by": p.ReviewedBy,
+				"payload_sha256": p.PayloadSHA256, "base_version": p.BaseVersion,
+			})
+	})
+	if err != nil {
+		return ConfigProposal{}, err
+	}
+	return p, nil
+}
+
+func (s *Service) executeProposal(ctx context.Context, intent ConfigProposal, actor string) (ConfigProposal, error) {
 	execCtx, cancel := context.WithTimeout(ctx, proposalExecutionTimeout)
 	defer cancel()
 
-	// Claim in an independent commit. Neither a second process nor a restarted
-	// worker may send another write after execution_started_at has been set.
-	p, err := scanConfigProposal(s.pool.QueryRow(execCtx, `UPDATE config_proposals
-		SET execution_started_at = clock_timestamp()
-		WHERE id = $1 AND status = 'approved' AND execution_id = $2::uuid AND execution_started_at IS NULL
-		RETURNING `+proposalCols, intent.ID, intent.ExecutionID))
+	p, err := s.claimProposal(execCtx, intent, actor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.readProposal(execCtx, intent.ID)
 	}
@@ -53,7 +77,7 @@ func (s *Service) executeProposal(ctx context.Context, intent ConfigProposal) (C
 		return ConfigProposal{}, err
 	}
 	out := s.applyApprovedProposal(execCtx, p)
-	return s.finishProposal(ctx, p, out)
+	return s.finishProposal(ctx, p, out, actor)
 }
 
 func (s *Service) applyApprovedProposal(ctx context.Context, p ConfigProposal) proposalOutcome {
@@ -76,7 +100,7 @@ func (s *Service) applyApprovedProposal(ctx context.Context, p ConfigProposal) p
 			return proposalOutcome{status: ProposalStatusFailed, problem: err.Error()}
 		}
 		// A transport error may mean only the reply was lost.
-		return s.checkProposalReceipt(ctx, p)
+		return s.checkProposalReceipt(ctx, p, s.silenceReceipts(ctx))
 	}
 	if s.catalog == nil {
 		return proposalOutcome{status: ProposalStatusFailed, problem: "未配置目录编辑器"}
@@ -120,7 +144,7 @@ func (s *Service) applyApprovedProposal(ctx context.Context, p ConfigProposal) p
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || catalog.IsPublishFailure(err) ||
 		(refusal != nil && refusal.Code == "catalog.outcome_unknown") {
-		return s.checkProposalReceipt(ctx, p)
+		return s.checkProposalReceipt(ctx, p, nil)
 	}
 	return proposalOutcome{status: ProposalStatusFailed, problem: err.Error()}
 }
@@ -154,8 +178,18 @@ func sameSilence(actual alertmanager.Silence, expected alertmanager.NewSilence) 
 	return true
 }
 
-func (s *Service) checkProposalReceipt(ctx context.Context, p ConfigProposal) proposalOutcome {
-	unknown := proposalOutcome{status: ProposalStatusUncertain, problem: "执行结果待核对，请按执行标识检查目录版本或静默记录，勿重复下发"}
+// Share a single read of Alertmanager across one recovery pass. A stale or
+// incomplete list can never authorize another POST.
+func (s *Service) silenceReceipts(ctx context.Context) func() ([]alertmanager.Silence, error) {
+	return sync.OnceValues(func() ([]alertmanager.Silence, error) {
+		check, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		return s.silences.Silences(check)
+	})
+}
+
+func (s *Service) checkProposalReceipt(ctx context.Context, p ConfigProposal, silences func() ([]alertmanager.Silence, error)) proposalOutcome {
+	unknown := proposalOutcome{status: ProposalStatusUncertain, check: "unverified", problem: "执行结果待核对，请按执行标识检查目录版本或静默记录，勿重复下发"}
 	if p.ExecutionID == "" {
 		unknown.problem = "旧版审批缺少执行标识，请人工核对目录版本或静默记录，勿重复下发"
 		return unknown
@@ -163,6 +197,7 @@ func (s *Service) checkProposalReceipt(ctx context.Context, p ConfigProposal) pr
 	if p.PayloadSHA256 == "" || p.ReviewedBy == nil || p.ExecutionStartedAt == nil {
 		return unknown
 	}
+	unknown.check = "unavailable"
 	if p.Domain == ProposalDomainSilence {
 		if s.silences == nil {
 			return unknown
@@ -171,22 +206,25 @@ func (s *Service) checkProposalReceipt(ctx context.Context, p ConfigProposal) pr
 		if err != nil {
 			return unknown
 		}
-		items, err := s.silences.Silences(ctx)
+		items, err := silences()
 		if err != nil {
 			return unknown
 		}
 		var id string
 		for _, item := range items {
-			if sameSilence(item, expected) {
-				if id != "" {
-					return unknown
-				}
-				id = item.ID
+			if !strings.Contains(item.Comment, p.ExecutionID) {
+				continue
 			}
+			if id != "" || !sameSilence(item, expected) {
+				unknown.check = "ambiguous"
+				return unknown
+			}
+			id = item.ID
 		}
 		if id != "" {
-			return proposalOutcome{status: ProposalStatusApplied, receipt: id}
+			return proposalOutcome{status: ProposalStatusApplied, receipt: id, check: "confirmed"}
 		}
+		unknown.check = "missing"
 		return unknown
 	}
 	dir, key, _, err := catalogTargetForProposal(p)
@@ -195,17 +233,21 @@ func (s *Service) checkProposalReceipt(ctx context.Context, p ConfigProposal) pr
 	}
 	version := *p.BaseVersion + 1
 	found, err := s.catalog.ConfirmEntry(ctx, p.ExecutionID, dir, key, version, *p.ReviewedBy)
-	if err != nil || !found {
+	if err != nil {
 		return unknown
 	}
-	return proposalOutcome{status: ProposalStatusApplied, receipt: catalogReceipt(dir, key, version)}
+	if !found {
+		unknown.check = "missing"
+		return unknown
+	}
+	return proposalOutcome{status: ProposalStatusApplied, receipt: catalogReceipt(dir, key, version), check: "confirmed"}
 }
 
 func (s *Service) readProposal(ctx context.Context, id int64) (ConfigProposal, error) {
 	return scanConfigProposal(s.pool.QueryRow(ctx, `SELECT `+proposalCols+` FROM config_proposals WHERE id=$1`, id))
 }
 
-func (s *Service) finishProposal(parent context.Context, p ConfigProposal, out proposalOutcome) (ConfigProposal, error) {
+func (s *Service) finishProposal(parent context.Context, p ConfigProposal, out proposalOutcome, actor string) (ConfigProposal, error) {
 	// A timed-out publisher still needs a separate, bounded window for its audit.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
@@ -217,9 +259,10 @@ func (s *Service) finishProposal(parent context.Context, p ConfigProposal, out p
 	updated, err := scanConfigProposal(tx.QueryRow(ctx,
 		`UPDATE config_proposals SET status = $3, apply_error = $4, receipt = $5, conflict = $6
 		WHERE id = $1 AND execution_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid
-		  AND (status = 'approved' OR (status = 'uncertain' AND $3 = 'applied'))
+		  AND execution_started_at IS NOT DISTINCT FROM $7::timestamptz
+		  AND (status = $8 OR (status = 'uncertain' AND $3 = 'applied'))
 		RETURNING `+proposalCols,
-		p.ID, p.ExecutionID, out.status, textutil.ClipRunes(out.problem, 500), out.receipt, out.conflict))
+		p.ID, p.ExecutionID, out.status, textutil.ClipRunes(out.problem, 500), out.receipt, out.conflict, p.ExecutionStartedAt, p.Status))
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Rollback(ctx)
 		return s.readProposal(ctx, p.ID)
@@ -227,16 +270,23 @@ func (s *Service) finishProposal(parent context.Context, p ConfigProposal, out p
 	if err != nil {
 		return ConfigProposal{}, err
 	}
-	actor := "system"
-	if p.ReviewedBy != nil {
-		actor = *p.ReviewedBy
-	}
 	detail := map[string]any{
 		"domain": p.Domain, "entry_key": p.EntryKey, "execution_id": p.ExecutionID,
+		"execution_started_at": p.ExecutionStartedAt, "reviewed_by": p.ReviewedBy,
 		"status": updated.Status, "receipt": updated.Receipt, "apply_error": updated.ApplyError,
 		"conflict": updated.Conflict,
 	}
-	if err := auth.AuditDetailIn(ctx, tx, actor, AuditConfigProposalExecute, fmt.Sprintf("config_proposal:%d", p.ID), detail); err != nil {
+	if out.check != "" {
+		detail["check"] = out.check
+	}
+	action := AuditConfigProposalExecute
+	if p.Status == ProposalStatusUncertain {
+		action = AuditConfigProposalReconcile
+		if out.resolution != "" {
+			detail["requested_resolution"], detail["note"] = out.resolution, out.note
+		}
+	}
+	if err := auth.AuditDetailIn(ctx, tx, actor, action, fmt.Sprintf("config_proposal:%d", p.ID), detail); err != nil {
 		return ConfigProposal{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -264,8 +314,8 @@ func (s *Service) RunProposalRecovery(ctx context.Context) {
 
 func (s *Service) recoverProposals(ctx context.Context, startup bool) error {
 	rows, err := s.pool.Query(ctx, `SELECT `+proposalCols+` FROM config_proposals
-		WHERE status = 'approved' OR ($1 AND status = 'uncertain' AND execution_id IS NOT NULL)
-		ORDER BY id`, startup)
+		WHERE status = 'approved' OR (status = 'uncertain' AND execution_id IS NOT NULL AND execution_started_at IS NOT NULL)
+		ORDER BY status, id`)
 	if err != nil {
 		return err
 	}
@@ -274,24 +324,30 @@ func (s *Service) recoverProposals(ctx context.Context, startup bool) error {
 		return err
 	}
 	var problems error
+	silences := s.silenceReceipts(ctx)
 	for _, p := range items {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if p.ExecutionID != "" && p.ExecutionStartedAt == nil && p.Status == ProposalStatusApproved {
 			// The decision committed but no worker ever claimed it.
-			_, err = s.executeProposal(ctx, p)
+			_, err = s.executeProposal(ctx, p, "system")
 		} else {
+			// At startup a receipt can close a freshly interrupted attempt.
+			// Routine polls leave enough time for the original worker to finish.
+			inFlight := p.Status == ProposalStatusApproved && p.ExecutionStartedAt != nil && time.Since(*p.ExecutionStartedAt) < 2*proposalExecutionTimeout
+			if inFlight && !startup {
+				continue
+			}
 			checkCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			out := s.checkProposalReceipt(checkCtx, p)
+			out := s.checkProposalReceipt(checkCtx, p, silences)
 			cancel()
 			// Another replica may still be publishing. Absence of a receipt is
 			// never permission to replay a write that might have been sent.
-			if out.status == ProposalStatusUncertain && (p.Status == ProposalStatusUncertain ||
-				(p.ExecutionStartedAt != nil && time.Since(*p.ExecutionStartedAt) < 2*proposalExecutionTimeout)) {
+			if out.status == ProposalStatusUncertain && (p.Status == ProposalStatusUncertain || inFlight) {
 				continue
 			}
-			_, err = s.finishProposal(ctx, p, out)
+			_, err = s.finishProposal(ctx, p, out, "system")
 		}
 		problems = errors.Join(problems, err)
 	}

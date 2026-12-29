@@ -3,6 +3,7 @@ package investigate
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -22,12 +23,14 @@ func TestRecentNoFaultSkipsTheSameAlert(t *testing.T) {
 	id := alert(t, "ServiceHighErrorRate", start, false, "service", service, "severity", "critical")
 	settled(t, id)
 	// The alerts below are dated back; so is what was written before them.
-	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET created_at = now() - interval '20 minutes' WHERE incident_id = $1`, id); err != nil {
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET created_at = now() - interval '20 minutes',
+		finished_at = now() - interval '18 minutes' WHERE incident_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	var reportID int64
-	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, no_fault, created_at, finished_at)
-		VALUES ($1, 'auto', 'awaiting_review', '低流量下的比值放大', now() - interval '13 minutes', now() - interval '10 minutes') RETURNING id`, id).Scan(&reportID); err != nil {
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, no_fault, evidence, created_at, finished_at)
+		VALUES ($1, 'auto', 'awaiting_review', '低流量下的比值放大', '[{"finding":"请求量低"}]',
+			now() - interval '13 minutes', now() - interval '10 minutes') RETURNING id`, id).Scan(&reportID); err != nil {
 		t.Fatal(err)
 	}
 	round := 0
@@ -70,14 +73,33 @@ func TestRecentNoFaultSkipsTheSameAlert(t *testing.T) {
 		}
 		return r != nil
 	}
-	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'rejected' WHERE id = $1`, reportID); err != nil {
+	// An older finding must not take over when the latest report is rejected.
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status, no_fault, created_at, finished_at)
+		VALUES ($1, 'manual', 'confirmed', '旧判断', now() - interval '17 minutes', now() - interval '15 minutes')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if found() {
-		t.Fatal("a rejected no-fault finding still holds the alert back")
+	for _, tc := range []struct {
+		action, status string
+		effective      bool
+	}{
+		{"confirm", StatusConfirmed, true},
+		{"unreview", StatusAwaitingReview, true},
+		{"reject", StatusRejected, false},
+		{"unreview", StatusAwaitingReview, true},
+	} {
+		path := fmt.Sprintf("/api/v1/investigations/%d/%s", reportID, tc.action)
+		status, raw := api(t, "operator", "POST", path, map[string]string{})
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.action, status, raw)
+		}
+		report := decode[Report](t, raw)
+		if report.Status != tc.status || report.NoFault != "低流量下的比值放大" ||
+			len(report.Evidence) != 1 || report.Evidence[0].Finding != "请求量低" || found() != tc.effective {
+			t.Fatalf("%s: wrong verdict or lost evidence: %+v", tc.action, report)
+		}
 	}
-	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET status = 'confirmed', finished_at = now() - $2::interval WHERE id = $1`,
-		reportID, fmt.Sprintf("%d seconds", int((noFaultQuiet+time.Minute).Seconds()))); err != nil {
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_reports SET finished_at = now() - $2::interval WHERE incident_id = $1`,
+		id, fmt.Sprintf("%d seconds", int((noFaultQuiet+time.Minute).Seconds()))); err != nil {
 		t.Fatal(err)
 	}
 	if found() {

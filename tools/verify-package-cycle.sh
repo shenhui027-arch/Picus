@@ -86,13 +86,31 @@ checkpoint() {
   actual=$(docker inspect -f '{{.Image}}' picus)
   test "$actual" = "$(docker image inspect -f '{{.Id}}' "picus/picus:$version")"
   wait_stack "$probe" 5280 full
+  inputs=-
+  # Compare actual containers, including short-lived setup services. The
+  # previous original may predate image locks, so keep its before/after pair.
+  docker inspect --type container -f '{{.Config.Image}} {{.Image}}' picus picus-config postgres \
+    prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana >/tmp/images
+  if [ "$version" = "$new" ]; then
+    lock=/packages/picus-$version-linux-$arch/images/LOCK
+    awk 'NR == FNR {want[$3]=$4; next}
+      !($1 in want) || $2 != want[$1] {exit 1}
+      {seen[$1]=1}
+      END {for (name in want) if (!seen[name]) exit 1}' "$lock" /tmp/images
+    inputs=$(sha256sum < "$lock")
+    inputs=sha256:${inputs%% *}
+  elif [ "$stage" = previous ]; then
+    cp /tmp/images /tmp/original-images
+  else
+    cmp /tmp/original-images /tmp/images
+  fi
   row=$(sql "SELECT content,updated_by,updated_at AT TIME ZONE 'UTC' FROM site_notes WHERE id=1")
   delivery=$(sql "SELECT d.title,d.status,c.enabled,COALESCE(to_jsonb(d)->>'target_revision','legacy')
                   FROM notify_deliveries d JOIN notify_channels c ON c.id=d.channel_id
                   WHERE c.name='picus-release-check'")
   migrations=$(sql "SELECT string_agg(version_id::text, ',' ORDER BY version_id)
                     FROM goose_db_version WHERE is_applied AND version_id>0")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stage" "$version" "$actual" "$state" "$row" "$delivery" "$migrations"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stage" "$version" "$actual" "$state" "$row" "$delivery" "$migrations" "$inputs"
 }
 
 unpack "$new" "$7" "$8"
@@ -112,7 +130,12 @@ checkpoint upgrade "$new" readyz
 # Without the mutation a no-op rollback could appear to have restored the old data.
 seed changed
 checkpoint changed "$new" readyz
+# Preserve one dependency by ID while its usual tag is moved in the isolated daemon.
+dependency=$(awk '$2 == "obs" {print $3; exit}' "$lock")
+docker tag "$dependency" picus-verify:cached
 sh /opt/picus/install.sh rollback --yes </dev/null >&2
 checkpoint rollback "$old" "$old_probe"
-operate "$new" upgrade --yes
+# Reuse the verified local baseline without loading the full archive again.
+docker tag "picus/picus:$old" "$dependency"
+sh "/packages/picus-$new-linux-$arch/install.sh" upgrade --yes </dev/null >&2
 checkpoint reupgrade "$new" readyz

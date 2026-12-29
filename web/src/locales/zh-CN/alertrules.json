@@ -548,6 +548,19 @@
     "baseVersion": "基准版本 {{version}}",
     "executionId": "执行编号 {{id}}",
     "receipt": "回执 {{receipt}}",
-    "reloadRequired": "目录文件已更新。请先重新加载目录，核对最新内容后再提交。"
+    "reloadRequired": "目录文件已更新。请先重新加载目录，核对最新内容后再提交。",
+    "executionStarted": "开始执行于 {{at}}",
+    "filterUncertain": "待核对",
+    "emptyUncertain": "没有待核对的执行记录",
+    "uncertainHint": "尚未确认是否生效，请先核对执行回执，避免重复提交。",
+    "recheck": "核对回执",
+    "recheckHint": "只读取当前结果，不会再次下发。",
+    "inconclusive": "本次仍无法确认，请核查执行记录后再试。",
+    "missingReceipt": "未找到回执。请核查目标端记录，无法确认时保留待核对状态。",
+    "reviewMissing": "登记未执行",
+    "confirmTitle": "确认提案 #{{id}} 未执行",
+    "confirmHint": "系统将再次核对回执。若仍未找到，将依据你的确认标记为失败，并写入审计。",
+    "reviewEvidence": "核对依据（必填，最多 500 字）",
+    "confirmMissing": "确认未执行"
   }
 }

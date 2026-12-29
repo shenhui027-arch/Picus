@@ -220,6 +220,19 @@ func buildSite(root string) (func(), error) {
 	return func() { SetDefault(r) }, nil
 }
 
+// SiteActive checks a verified catalog snapshot without installing it or
+// exposing any pattern. Site rules cannot reuse a built-in rule's name.
+func SiteActive(root string) bool {
+	expected, _, err := resolveSite(root)
+	if err != nil {
+		return false
+	}
+	active := Default()
+	return active != nil && slices.EqualFunc(active.rules, expected.rules, func(a, b rule) bool {
+		return a.name == b.name && a.re.String() == b.re.String()
+	})
+}
+
 func resolveSite(root string) (*Redactor, []SiteEntry, error) {
 	items, err := catalog.LoadSite[SiteEntry](root, siteDir)
 	if err != nil {

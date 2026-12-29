@@ -230,7 +230,10 @@
     "ruler_restore_failed": "規則沒有儲存，也沒能恢復 Ruler 中的上一份規則組（{{detail}}）；Ruler 裡的規則可能與已儲存的不一致",
     "ruler_unreachable": "規則未儲存。連線 Ruler 異常（$t(errors:connection.{{reason}})）",
     "ruler_url_invalid": "規則沒有儲存：Ruler 配置介面地址不合法",
-    "anomaly_invalid": "異常檢測規則無法生成：{{detail}}"
+    "anomaly_invalid": "異常檢測規則無法生成：{{detail}}",
+    "proposal_reconcile_invalid": "請提供執行編號。人工確認未執行時需填寫不超過 500 字的核對依據。",
+    "proposal_reconcile_stale": "執行編號或狀態已變化，請重新整理後再核對。",
+    "forbidden": "當前帳號沒有處理這條提案的權限。"
   },
   "knowledge": {
     "repo_name_invalid": "名稱不能為空，不能含控制字元，也不能太長",
@@ -372,5 +375,8 @@
     "apm_scope_required": "同名服務來自多個採集來源，請指定名稱空間和環境後重試。",
     "selector_required": "日誌流選擇器格式不正確",
     "selector_too_long": "日誌流選擇器過長"
+  },
+  "devices": {
+    "invalid_page": "選機列表的分頁參數無效，請重新整理後重試。"
   }
 }

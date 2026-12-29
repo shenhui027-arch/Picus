@@ -76,7 +76,7 @@
     "workflow_delete": "Deleted workflow",
     "inspection_task_create": "Created inspection task",
     "inspection_task_update": "Updated inspection task",
-    "inspection_task_delete": "Deleted inspection task",
+    "inspection_task_delete": "Removed inspection task",
     "device_enroll": "Host enrolled",
     "device_remove": "Removed host",
     "topology_node_create": "Added topology node",
@@ -281,7 +281,11 @@
     "config_proposal_create": "Create config proposal",
     "config_proposal_approve": "Approve config proposal",
     "config_proposal_execute": "Execute config proposal",
-    "config_proposal_reject": "Reject config proposal"
+    "config_proposal_reject": "Reject config proposal",
+    "config_proposal_claim": "Claimed proposal for execution",
+    "config_proposal_reconcile": "Checked proposal receipt",
+    "notify_delivery_unknown": "Delivery unconfirmed",
+    "inspection_purge": "Purged expired inspection records"
   },
   "errors": {
     "invalid_time": "Invalid time range"
@@ -313,7 +317,8 @@
     "llm_model": "Model",
     "skill": "Skill",
     "skills": "Skill",
-    "config_proposal": "Config proposal"
+    "config_proposal": "Config proposal",
+    "inspections": "Inspection records"
   },
   "summary": {
     "title": "Activity & distribution",
