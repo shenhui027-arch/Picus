@@ -18,12 +18,13 @@ import (
 	"picus/internal/jobs"
 )
 
-// Keep this payload in sync with managed_queue_config_change in 20261203100000_managed_reconciliation.sql.
+// Keep this payload in sync with managed_queue_config_change.
 type reconcileArgs struct {
-	TargetID int64  `json:"target_id"`
-	Version  int64  `json:"version"`
-	Actor    string `json:"actor"`
-	ActorID  int64  `json:"actor_id,omitempty"`
+	TargetID        int64  `json:"target_id"`
+	Version         int64  `json:"version"`
+	Actor           string `json:"actor"`
+	ActorID         int64  `json:"actor_id,omitempty"`
+	DelegationEpoch int64  `json:"delegation_epoch,omitempty"`
 }
 
 func (reconcileArgs) Kind() string { return "managed_reconcile" }
@@ -36,7 +37,7 @@ func (w reconcileWorker) Work(ctx context.Context, job *jobs.Job[reconcileArgs])
 	if err := w.supersedeStalePending(ctx, a); err != nil {
 		return err
 	}
-	_, err := w.m.proposeVersion(ctx, a.TargetID, auth.User{Username: a.Actor, ID: a.ActorID}, false, &a.Version)
+	_, err := w.m.proposeVersion(ctx, a.TargetID, auth.User{Username: a.Actor, ID: a.ActorID, DelegationEpoch: a.DelegationEpoch}, false, &a.Version)
 	var refusal *Error
 	if errors.As(err, &refusal) && refusal.Code != "managed.import_pending" && refusal.Code != "managed.unavailable" {
 		w.m.log.Warn("managed source is not ready", "target_id", a.TargetID, "code", refusal.Code)

@@ -186,10 +186,11 @@ type Run struct {
 	Definition *Definition `json:"definition,omitempty"`
 	Steps      []RunStep   `json:"steps,omitempty"`
 
-	onBehalfOf   string
-	onBehalfOfID *int64
-	author       string
-	authorID     *int64
+	onBehalfOf      string
+	onBehalfOfID    *int64
+	delegationEpoch int64
+	author          string
+	authorID        *int64
 }
 
 // RunStep is the record of one step of a run: what it was given and what it produced.

@@ -82,23 +82,24 @@ type newRun struct {
 	dedupeKey   string // "" = never deduplicated (manual)
 	triggeredBy string // username, "" for automatic runs
 	// Whom proposals are filed for: the person who ran it by hand, else whoever enabled the workflow.
-	onBehalfOf   string
-	onBehalfOfID *int64
+	onBehalfOf      string
+	onBehalfOfID    *int64
+	delegationEpoch int64
 }
 
-func delegateRestricted(ctx context.Context, db querier, userID *int64) (bool, error) {
-	if userID == nil {
-		return false, nil
-	}
-	var restricted bool
-	err := db.QueryRow(ctx, `SELECT disabled OR must_change_password FROM users WHERE id = $1`, *userID).Scan(&restricted)
+// A trigger holds its workflow row until admission commits. Revocation disables
+// that row under the user lock, so do not take those locks in reverse order here.
+func enablerEpoch(ctx context.Context, db querier, w Workflow) (int64, bool, error) {
+	var epoch int64
+	err := db.QueryRow(ctx, `SELECT delegation_epoch FROM users WHERE id = $1 AND username = $2
+		AND NOT disabled AND NOT must_change_password AND role = 'admin'`, w.enabledByID, w.EnabledBy).Scan(&epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read workflow delegate: %w", err)
+		return 0, false, fmt.Errorf("read workflow enabler: %w", err)
 	}
-	return restricted, nil
+	return epoch, true, nil
 }
 
 // createRun files a run in tx. Under an advisory transaction lock on the workflow:
@@ -159,10 +160,10 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, n newRun) (run Run, c
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO workflow_runs (workflow_id, version, trigger_kind, trigger, dedupe_key, status, reason_code,
-		triggered_by, on_behalf_of, on_behalf_of_id, author, author_id, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $6 = 'skipped' THEN now() END) RETURNING id`,
+		triggered_by, on_behalf_of, on_behalf_of_id, author, author_id, delegation_epoch, finished_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CASE WHEN $6 = 'skipped' THEN now() END) RETURNING id`,
 		n.workflow.ID, n.workflow.Version, n.trigger.Type, payload, n.dedupeKey, status, reason, n.triggeredBy,
-		n.onBehalfOf, n.onBehalfOfID, version.CreatedBy, version.createdByID).Scan(&id)
+		n.onBehalfOf, n.onBehalfOfID, version.CreatedBy, version.createdByID, n.delegationEpoch).Scan(&id)
 	if err != nil {
 		return Run{}, false, fmt.Errorf("create workflow run: %w", err)
 	}

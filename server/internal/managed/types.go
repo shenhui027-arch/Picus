@@ -27,7 +27,7 @@ const (
 	StatusUnknown    = actions.StatusUnknown // no confirmed outcome from the Edge
 	StatusRejected   = "rejected"            // a person said no
 	StatusSuperseded = "superseded"          // a newer delivery of the same target replaced it before it ran
-	StatusCancelled  = "cancelled"           // the target was disabled before it ran
+	StatusCancelled  = "cancelled"           // the target or the user's grant was revoked before dispatch
 )
 
 // Source produces the file a kind of target should hold.

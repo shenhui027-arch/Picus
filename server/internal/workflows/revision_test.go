@@ -555,7 +555,7 @@ func TestNotifyChannelRequiredAndReferencesNeutralised(t *testing.T) {
 func TestDisableEnabledBy(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	root := auth.User{Username: "root", Role: "admin"}
+	root := auth.User{ID: 3, Username: "root", Role: "admin"}
 	mine := e.create(incidentQueryDef(map[string]any{"a": "1"}))
 	theirs := e.create(incidentQueryDef(map[string]any{"a": "2"}))
 	for user, w := range map[auth.User]Workflow{adminUser: mine, root: theirs} {
@@ -576,6 +576,107 @@ func TestDisableEnabledBy(t *testing.T) {
 	var detail map[string]any
 	if err := testPool.QueryRow(ctx, `SELECT detail FROM audit_log WHERE action = 'workflow.disable' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil || detail["reason"] != "enabler_revoked" {
 		t.Errorf("audit detail %v %v", detail, err)
+	}
+}
+
+func TestWaitingRunCannotReuseRevokedDelegation(t *testing.T) {
+	e := newRealEnv(t)
+	ctx := t.Context()
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(DisableEnabledBy, actions.WithdrawRequestsOf(nil))
+	runner, _ := e.user("runner", "operator")
+	def := incidentProposeDef("verify")
+	def.Steps = append(def.Steps,
+		Step{ID: "pause", Type: StepWait, Config: cfg(WaitConfig{Seconds: 60})},
+		Step{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "get_stat"})})
+	def.Edges = []Edge{{From: TriggerNode, To: "pause"}, {From: "pause", To: "q"}, {From: "q", To: "p"}}
+	w := e.create(def)
+	park := func(user auth.User) Run {
+		t.Helper()
+		run, err := e.m.runManually(ctx, user, w.ID, w.Version, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.start(run.ID, RunWaiting)
+		return run
+	}
+	resume := func(run Run, status string) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, `UPDATE workflow_run_steps SET wait = '{"kind":"sleep"}'
+			WHERE run_id = $1 AND step_id = 'pause'`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.tick()
+		e.start(run.ID, status)
+	}
+	old := park(runner)
+	viewer := "viewer"
+	if _, err := service.UpdateUser(ctx, adminUser, runner.ID, auth.UserChange{Role: &viewer}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := service.UpdateUser(ctx, adminUser, runner.ID, auth.UserChange{Role: &runner.Role})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resume(old, RunFailed)
+	steps := e.steps(old.ID)
+	expectStep(t, steps, "q", StepSucceeded, "")
+	expectStep(t, steps, "p", StepFailed, "on_behalf_restricted")
+	var requests, denied int
+	if err := testPool.QueryRow(ctx, `SELECT (SELECT count(*) FROM action_requests), count(*) FROM audit_log
+		WHERE action = 'workflow.step' AND target = $1 AND detail->>'reason_code' = 'on_behalf_restricted'`,
+		runTarget(old.ID)).Scan(&requests, &denied); err != nil || requests != 0 || denied != 1 {
+		t.Fatalf("old run requests=%d denied audits=%d err=%v", requests, denied, err)
+	}
+	// A stale request already authenticated before the downgrade cannot mint a new run.
+	if _, err := e.m.runManually(ctx, runner, w.ID, w.Version, nil, 0); requestCode(err) != "on_behalf_restricted" {
+		t.Fatalf("stale requester accepted: %v", err)
+	}
+	fresh := park(restored.User)
+	resume(fresh, RunWaiting)
+	expectStep(t, e.steps(fresh.ID), "p", StepWaitingApproval, "")
+	if req, err := e.m.deps.Actions.Request(ctx, e.requestOf(fresh.ID)); err != nil || req.Status != actions.StatusPending || req.RequestedBy != runner.Username {
+		t.Fatalf("fresh run must still require approval: %+v %v", req, err)
+	}
+}
+
+func TestPasswordResetRevokesAutomaticTriggersAndParkedWrites(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(DisableEnabledBy)
+	root := auth.User{ID: 3, Username: "root", Role: "admin"}
+	w := e.create(incidentQueryDef(nil))
+	if _, err := e.m.setEnabled(ctx, adminUser, w.ID, true, w.Version); err != nil {
+		t.Fatal(err)
+	}
+	notify := e.create(Definition{Trigger: Trigger{Type: TriggerManual},
+		Steps: []Step{{ID: "send", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "test", Text: "test"})}},
+		Edges: []Edge{{From: TriggerNode, To: "send"}}})
+	run := e.runManually(notify)
+	if err := service.ResetPassword(ctx, root, adminUser.ID, "test-temporary"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ChangePassword(ctx, adminUser, "", "test-temporary", "test-chosen"); err != nil {
+		t.Fatal(err)
+	}
+	e.start(run.ID, RunFailed)
+	expectStep(t, e.steps(run.ID), "send", StepFailed, "on_behalf_restricted")
+	if e.notifier.calls() != 0 {
+		t.Fatal("old run enqueued a notification")
+	}
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		return e.m.onIncidentChange(ctx, tx, incidents.Change{Kind: incidents.ChangeCreated, Incident: incidents.Incident{ID: 9}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var enabled bool
+	var runs, audits int
+	if err := testPool.QueryRow(ctx, `SELECT enabled, (SELECT count(*) FROM workflow_runs WHERE workflow_id = $1),
+		(SELECT count(*) FROM audit_log WHERE action = 'workflow.disable' AND actor = 'root' AND target = $2
+		 AND detail->>'reason' = 'enabler_revoked') FROM workflows WHERE id = $1`, w.ID, workflowTarget(w.ID)).
+		Scan(&enabled, &runs, &audits); err != nil || enabled || runs != 0 || audits != 1 {
+		t.Fatalf("workflow enabled=%v runs=%d revocation audits=%d err=%v", enabled, runs, audits, err)
 	}
 }
 

@@ -76,7 +76,7 @@ func TestAPITokenEmptyScopesFailClosedAndRevokeOnDisableOrDemote(t *testing.T) {
 	}
 	// Registering RevokeAPITokensOf on both hooks must stay idempotent with no duplicate audit rows.
 	service.OnUserDisabled(RevokeAPITokensOf)
-	service.OnAdminRevoked(RevokeAPITokensOf)
+	service.OnDelegationRevoked(RevokeAPITokensOf)
 	disabled := true
 	if _, err := service.UpdateUser(ctx, actor, ops.ID, UserChange{Disabled: &disabled}); err != nil {
 		t.Fatal(err)

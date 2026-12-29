@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"picus/internal/config"
 )
 
@@ -56,31 +54,19 @@ func TestPurgeExpiredBatchReleasesFusionLockBeforeRelated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	called := false
-	removed, _, err := svc.PurgeExpiredBatch(ctx, time.Now().UTC().AddDate(0, 0, -30), func(_ pgx.Tx, ids, cycleIDs []int64) error {
-		called = true
-		if len(ids) != 1 || ids[0] != incID {
-			return fmt.Errorf("unexpected ids %v, want [%d]", ids, incID)
-		}
-		if len(cycleIDs) != 1 || cycleIDs[0] != cycleID {
-			return fmt.Errorf("unexpected cycleIDs %v, want [%d]", cycleIDs, cycleID)
-		}
-		// Prove fusionLock is NOT held while related runs by acquiring it on a second transaction.
-		return pgx.BeginFunc(ctx, pool, func(other pgx.Tx) error {
-			var got bool
-			if err := other.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, int64(fusionLock)).Scan(&got); err != nil {
-				return err
-			}
-			if !got {
-				return fmt.Errorf("fusionLock is still held during related callback")
-			}
-			return nil
-		})
-	})
+	removed, _, err := svc.PurgeExpiredBatch(ctx, time.Now().UTC().AddDate(0, 0, -30), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !called || removed != 1 {
-		t.Fatalf("called=%v removed=%d, want true, 1", called, removed)
+	// The next transaction can see the committed work and take the grouping
+	// lock even though none of the soft links have been processed yet.
+	var got bool
+	var ids, cycleIDs []int64
+	if err := pool.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1), incident_ids, cycle_ids
+		FROM incident_retention_pending WHERE $2 = ANY(incident_ids)`, int64(fusionLock), incID).Scan(&got, &ids, &cycleIDs); err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 || !got || len(ids) != 1 || ids[0] != incID || len(cycleIDs) != 1 || cycleIDs[0] != cycleID {
+		t.Fatalf("removed=%d lock=%v incident IDs=%v cycle IDs=%v, want 1 true [%d] [%d]", removed, got, ids, cycleIDs, incID, cycleID)
 	}
 }

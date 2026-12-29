@@ -16,6 +16,7 @@ import (
 
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
+	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/jobs"
 	"picus/internal/notify"
@@ -128,6 +129,73 @@ func TestWorkflowDeliveryClaimHonorsDeadlineBeforeSettlement(t *testing.T) {
 	expectStep(t, steps, "current", StepSucceeded, "")
 	expectStep(t, steps, "expired", StepFailed, "timeout")
 	expectStep(t, steps, "retry", StepFailed, "timeout")
+}
+
+func TestRevocationStopsOnlyUnsentWorkflowNotifications(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	hold, release := context.WithCancel(ctx)
+	defer release()
+	var calls atomic.Int32
+	e, sender, run, ids := parkedNotifications(t, func(http.ResponseWriter, *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-hold.Done()
+	}, "queued", "retry", "manual", "sending")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE notify_deliveries SET status='retrying', attempts=1 WHERE id=$1`, ids["retry"])
+	exec(`UPDATE notify_deliveries SET status='failed', error='previous failure', attempts=3 WHERE id=$1`, ids["manual"])
+	exec(`INSERT INTO notify_deliveries (channel_id,event,title,message,workflow_run_id)
+		SELECT channel_id,'created','ordinary','{}',workflow_run_id FROM notify_deliveries WHERE id=$1`, ids["queued"])
+	exec(`UPDATE jobs SET run_at=now()+interval '1 hour' WHERE kind <> 'notify_send' OR (args->>'delivery_id')::bigint <> $1`, ids["sending"])
+	if err := sender.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		release()
+		if err := sender.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("sender never reached the receiver")
+	}
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(notify.StopWorkflowDeliveriesOf)
+	for _, role := range []string{"viewer", "admin"} {
+		if _, err := service.UpdateUser(ctx, auth.User{ID: 3, Username: "root", Role: "admin"}, adminUser.ID, auth.UserChange{Role: &role}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release()
+	exec(`UPDATE jobs SET run_at=now() WHERE kind='notify_send' AND attempt=0`)
+	waitForNotificationJobs(t, ctx)
+	states, err := e.m.deps.Notifier.Deliveries(ctx, []int64{ids["queued"], ids["retry"], ids["sending"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := indexDeliveries(states)
+	if calls.Load() != 1 || byID[ids["sending"]].Status != "sent" ||
+		byID[ids["queued"]].ErrorParams["reason"] != "user_revoked" || byID[ids["retry"]].ErrorParams["reason"] != "user_revoked" {
+		t.Fatalf("revoked notifications dispatched or receipt lost: %+v, calls=%d", states, calls.Load())
+	}
+	var previous, ordinary, audits int
+	if err := testPool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM notify_deliveries WHERE id=$1 AND retry_blocked_reason='user_revoked' AND error='previous failure'),
+		(SELECT count(*) FROM notify_deliveries WHERE workflow_run_id=$2 AND event='created' AND retry_blocked_reason=''),
+		(SELECT count(*) FROM audit_log WHERE action='notify.delivery.abandon' AND detail->>'reason'='user_revoked')`,
+		ids["manual"], run.ID).Scan(&previous, &ordinary, &audits); err != nil || previous != 1 || ordinary != 1 || audits != 1 {
+		t.Fatalf("previous=%d ordinary=%d audits=%d err=%v", previous, ordinary, audits, err)
+	}
 }
 
 func TestCancelRunSettlesParallelNotifications(t *testing.T) {

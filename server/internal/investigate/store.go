@@ -120,21 +120,23 @@ func reportRunID(ctx context.Context, db llm.Querier, id int64) (*int64, error) 
 
 // newReport records a report that waits to run (queued) or that never will (skipped).
 type newReport struct {
-	incidentID  int64
-	trigger     string
-	requestedBy string
-	status      string
-	reasonCode  string
-	reason      string
-	language    string // what the report is to be written in
+	incidentID      int64
+	trigger         string
+	requestedBy     string
+	requestedByID   int64
+	delegationEpoch int64
+	status          string
+	reasonCode      string
+	reason          string
+	language        string // what the report is to be written in
 }
 
 func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
 	r, err := scanReport(tx.QueryRow(ctx,
-		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language)
-		 SELECT i.id, $2, $3, $4, $5, $6, $7 FROM (SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE) i
+		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language, requested_by_id, delegation_epoch)
+		 SELECT i.id, $2, $3, $4, $5, $6, $7, NULLIF($8::bigint, 0), $9 FROM (SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE) i
 		 RETURNING `+reportColumns,
-		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language))
+		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language, n.requestedByID, n.delegationEpoch))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return r, errBusy

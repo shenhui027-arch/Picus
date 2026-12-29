@@ -29,7 +29,7 @@ type querier interface {
 // listWorkflows returns every workflow by name, each with the
 // trigger and step count of its current version and its latest run.
 func listWorkflows(ctx context.Context, db querier) ([]Workflow, error) {
-	items, err := readWorkflows(ctx, db, "", nil)
+	items, err := readWorkflows(ctx, db, " ORDER BY w.name, w.id", nil)
 	for i := range items {
 		items[i].Definition = nil
 	}
@@ -55,7 +55,9 @@ func getWorkflow(ctx context.Context, db querier, id int64, lock bool) (Workflow
 
 // enabledByTrigger returns the enabled workflows with this trigger type, with their definitions.
 func enabledByTrigger(ctx context.Context, db querier, triggerType string) ([]Workflow, error) {
-	return readWorkflows(ctx, db, ` WHERE w.enabled AND w.trigger_type = $1`, []any{triggerType})
+	return readWorkflows(ctx, db, ` WHERE w.id IN (
+		SELECT id FROM workflows WHERE enabled AND trigger_type=$1 ORDER BY id FOR SHARE
+	) ORDER BY w.name, w.id`, []any{triggerType})
 }
 
 func listVersions(ctx context.Context, db querier, workflowID int64) ([]Version, error) {
@@ -293,8 +295,8 @@ func scanWorkflow(row pgx.Row) (Workflow, error) {
 	return w, nil
 }
 
-func readWorkflows(ctx context.Context, db querier, where string, args []any) ([]Workflow, error) {
-	rows, err := db.Query(ctx, workflowSelect+where+` ORDER BY w.name, w.id`, args...)
+func readWorkflows(ctx context.Context, db querier, suffix string, args []any) ([]Workflow, error) {
+	rows, err := db.Query(ctx, workflowSelect+suffix, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows: %w", err)
 	}
@@ -320,12 +322,12 @@ func workflowExists(ctx context.Context, db querier, id int64) error {
 }
 
 const runColumns = `r.id, r.workflow_id, w.name, r.version, r.trigger_kind, r.trigger, r.status,
-	r.reason_code, r.reason_params, r.triggered_by, r.created_at, r.started_at, r.finished_at, r.on_behalf_of, r.on_behalf_of_id, r.author, r.author_id`
+	r.reason_code, r.reason_params, r.triggered_by, r.created_at, r.started_at, r.finished_at, r.on_behalf_of, r.on_behalf_of_id, r.author, r.author_id, r.delegation_epoch`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
 	err := row.Scan(&r.ID, &r.WorkflowID, &r.WorkflowName, &r.Version, &r.TriggerKind, &r.Trigger, &r.Status,
-		&r.ReasonCode, &r.ReasonParams, &r.TriggeredBy, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.onBehalfOf, &r.onBehalfOfID, &r.author, &r.authorID)
+		&r.ReasonCode, &r.ReasonParams, &r.TriggeredBy, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.onBehalfOf, &r.onBehalfOfID, &r.author, &r.authorID, &r.delegationEpoch)
 	if r.ReasonParams == nil {
 		r.ReasonParams = map[string]any{}
 	}

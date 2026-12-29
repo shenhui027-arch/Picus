@@ -1355,25 +1355,32 @@ func TestEndingAWindowEndsEverythingInIt(t *testing.T) {
 		{"requester password reset", windowUserRevoked, "system", func(e *env, id int64) {
 			e.exec(`UPDATE users SET must_change_password = TRUE WHERE username = 'alice'`)
 		}},
-		// The reset ends the window in its own transaction: the flag cleared again before the watcher
-		// looks (the password changed at once) does not bring the window back.
+		// Revocation ends the window in its own transaction, before the watcher
+		// gets a chance to notice a transient change in permissions.
 		{"requester password reset and changed back", windowUserRevoked, "root", func(e *env, id int64) {
 			ctx := context.Background()
-			tx, err := testPool.Begin(ctx)
-			if err != nil {
+			service := auth.NewService(testPool)
+			service.OnDelegationRevoked(actions.WithdrawRequestsOf(nil), VoidWindowsOf)
+			if _, err := service.ResetPasswordByName(ctx, "root", "alice", "temporary-test-password"); err != nil {
 				e.t.Fatal(err)
 			}
-			var alice int64
-			if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE username = 'alice'`).Scan(&alice); err != nil {
-				e.t.Fatal(err)
-			}
-			if err := e.m.VoidWindowsOf(ctx, tx, "root", alice, "alice"); err != nil {
-				e.t.Fatal(err)
-			}
-			if err := tx.Commit(ctx); err != nil {
-				e.t.Fatal(err)
+			if e.window(id).active() {
+				e.t.Fatal("window survived password reset")
 			}
 			e.exec(`UPDATE users SET must_change_password = FALSE WHERE username = 'alice'`)
+		}},
+		{"approver demoted and restored", windowUserRevoked, "root", func(e *env, id int64) {
+			service := auth.NewService(testPool)
+			service.OnDelegationRevoked(actions.WithdrawRequestsOf(nil), VoidWindowsOf)
+			root := auth.User{ID: e.userID("root"), Username: "root", Role: "admin"}
+			for _, role := range []string{"viewer", "operator"} {
+				if _, err := service.UpdateUser(e.t.Context(), root, e.userID("bob"), auth.UserChange{Role: &role}); err != nil {
+					e.t.Fatal(err)
+				}
+			}
+			if e.window(id).active() {
+				e.t.Fatal("restoring the approver revived the window")
+			}
 		}},
 		{"administrator", windowTerminated, "root", func(e *env, id int64) {
 			got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["root"])

@@ -504,7 +504,7 @@
     "internal": "平台内部错误",
     "truncated_ref": "引用 {{ref}} 的值被截断，没有使用",
     "unknownRefusal": "审批门拒绝了这个申请",
-    "on_behalf_restricted": "代为提交申请的账号 {{on_behalf_of}} 已停用或需先修改密码，动作没有提交",
+    "on_behalf_restricted": "账号 {{on_behalf_of}} 的委托权限已失效，本步骤已阻止执行",
     "agent_cancelled": "AI 分析已停止",
     "stop": {
       "max_duration": "到达时长上限",

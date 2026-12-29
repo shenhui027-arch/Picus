@@ -184,8 +184,8 @@ func (e *env) withdrawals() []withdrawal {
 }
 
 var (
-	adminUser    = auth.User{Username: "alice", Role: "admin"}
-	operatorUser = auth.User{Username: "bob", Role: "operator"}
+	adminUser    = auth.User{ID: 1, Username: "alice", Role: "admin"}
+	operatorUser = auth.User{ID: 2, Username: "bob", Role: "operator"}
 )
 
 // newEnv wires a Module to fake dependencies. The job queue is never started: tests call the
@@ -203,7 +203,9 @@ func newEnvWith(t *testing.T, mutate func(e *env, d *Deps)) *env {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	if _, err := testPool.Exec(context.Background(),
-		`TRUNCATE workflows, jobs, audit_log, action_requests, sessions, users RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE workflows, jobs, audit_log, action_requests, sessions, users RESTART IDENTITY CASCADE;
+		INSERT INTO users (username, role, password_hash) VALUES
+			('alice', 'admin', 'unused'), ('bob', 'operator', 'unused'), ('root', 'admin', 'unused')`); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

@@ -339,7 +339,7 @@
     "scope_changed": "裝置的終端設定已變",
     "terminal_not_requester": "只有申請人能使用這個視窗",
     "not_found": "找不到這個視窗",
-    "user_revoked": "申請人的權限被收回",
+    "user_revoked": "終端授權已失效",
     "terminated": "管理員強制結束了這個 shell",
     "edge_refused": "裝置拒絕開啟 shell",
     "edge_disconnected": "裝置連線中斷",
@@ -365,7 +365,7 @@
     "exit": "退出碼 {{code}}"
   },
   "windowEnd": {
-    "user_revoked": "申請人的帳號被停用或權限被收回。",
+    "user_revoked": "申請人或批准人的授權已失效。如需繼續，請重新申請終端視窗。",
     "terminated": "管理員結束了這個時間窗。",
     "ended_by_user": "申請人提前結束了這個時間窗。",
     "device_removed": "裝置已被移除。",

@@ -199,6 +199,23 @@ func revokeChannel(ctx context.Context, tx pgx.Tx, id int64, reason string, reta
 	return err
 }
 
+// StopWorkflowDeliveriesOf locks only the deliveries, in the same order as
+// Abandon. In-flight claims keep their token and can still record the receipt.
+func StopWorkflowDeliveriesOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx, `SELECT d.id FROM notify_deliveries d JOIN workflow_runs r ON r.id=d.workflow_run_id
+		JOIN users u ON u.id=r.on_behalf_of_id WHERE u.username=$1 AND d.event='workflow'
+		AND d.retry_blocked_reason='' AND d.status IN ('pending','retrying','held','muted','failed')
+		ORDER BY d.id FOR UPDATE OF d`, username)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	return stopDeliveries(ctx, tx, ids, "user_revoked", actor)
+}
+
 func stopDeliveries(ctx context.Context, tx pgx.Tx, ids []int64, reason, actor string) error {
 	rows, err := tx.Query(ctx, stopDeliverySQL+`id = ANY($6::bigint[]) RETURNING id`, append(stopArgs(reason), ids)...)
 	if err != nil {

@@ -46,6 +46,8 @@ type User struct {
 	// MustChangePassword is true while the account still has a password an administrator set (at
 	// creation or by a reset). Until the user changes it, the API refuses everything else.
 	MustChangePassword bool `json:"must_change_password"`
+	// DelegationEpoch changes only when previously granted authority is withdrawn.
+	DelegationEpoch int64 `json:"-"`
 }
 
 // Can reports whether the user holds at least the given role: viewer < operator < admin.
@@ -55,12 +57,12 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool            *pgxpool.Pool
-	limiter         *loginLimiter
-	sourceLimiter   *loginLimiter
-	onDisable       []func(ctx context.Context, tx pgx.Tx, actor, username string) error
-	onAdminRevoked  []func(ctx context.Context, tx pgx.Tx, actor, username string) error
-	onPasswordReset []func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error
+	pool                *pgxpool.Pool
+	limiter             *loginLimiter
+	sourceLimiter       *loginLimiter
+	onDisable           []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onDelegationRevoked []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onPasswordReset     []func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -140,8 +142,8 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	defer func() { _ = tx.Rollback(ctx) }()
 	var stored string
 	if err := tx.QueryRow(ctx,
-		`SELECT password_hash, disabled, initial_password, must_change_password FROM users WHERE id = $1 FOR UPDATE`, user.ID,
-	).Scan(&stored, &disabled, &user.InitialPassword, &user.MustChangePassword); err != nil {
+		`SELECT password_hash, disabled, initial_password, must_change_password, role, delegation_epoch FROM users WHERE id = $1 FOR UPDATE`, user.ID,
+	).Scan(&stored, &disabled, &user.InitialPassword, &user.MustChangePassword, &user.Role, &user.DelegationEpoch); err != nil {
 		return "", User{}, fmt.Errorf("lock user: %w", err)
 	}
 	if stored != hash || disabled {
@@ -212,10 +214,10 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, c
 func (s *Service) UserByToken(ctx context.Context, token string) (User, error) {
 	var user User
 	err := s.pool.QueryRow(ctx,
-		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password
+		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password, u.delegation_epoch
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashToken(token),
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword)
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &user.MustChangePassword, &user.DelegationEpoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}

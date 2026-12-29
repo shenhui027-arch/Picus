@@ -13,12 +13,26 @@ import (
 	"picus/internal/auth"
 )
 
-// DisableEnabledBy runs inside the transaction that revokes an active admin's authority. A
+// lockActor takes the user lock before any workflow lock, as revocation does.
+func lockActor(ctx context.Context, tx pgx.Tx, user auth.User, role string) error {
+	ok, err := user.CanDelegate(ctx, tx, role)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apiError(http.StatusForbidden, "on_behalf_restricted", "账号的委托权限已失效，请刷新后重试")
+	}
+	return nil
+}
+
+// DisableEnabledBy runs inside the transaction revoking the account's authority. A
 // trigger cannot remain enabled on the strength of a confirmation by that account.
 func DisableEnabledBy(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx, `UPDATE workflows SET enabled = false, next_run_at = NULL,
 		updated_by = $2, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
-		WHERE enabled AND enabled_by = $1 RETURNING id, name, version`, username, actor)
+		WHERE id IN (SELECT id FROM workflows WHERE enabled AND
+			(enabled_by_id = (SELECT id FROM users WHERE username=$1) OR (enabled_by_id IS NULL AND enabled_by=$1))
+			ORDER BY id FOR UPDATE) RETURNING id, name, version`, username, actor)
 	if err != nil {
 		return fmt.Errorf("disable workflows of revoked enabler: %w", err)
 	}

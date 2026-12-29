@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -89,7 +90,7 @@ func newActionsWorld(t *testing.T, result edgeproto.ActionResult) *actionsWorld 
 	assistantModule := assistant.New(pool, models, agent.New(pool, log), agent.Toolbox{}, log)
 	assistantModule.SetActionProposals(func(_ context.Context, conversationID int64, user auth.User, _ string) []agent.Tool {
 		return conversationActionTools(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
-			OnBehalfOf: user.Username, OnBehalfOfID: user.ID})
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID, DelegationEpoch: user.DelegationEpoch})
 	})
 	wireActionResults(actionsModule, assistantModule, log)
 	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
@@ -273,13 +274,33 @@ func TestAFailedActionIsToldAndCanBeLookedUp(t *testing.T) {
 	if err != nil || len(users) != 1 {
 		t.Fatalf("users %+v %v", users, err)
 	}
-	olivia, err := w.auth.CreateUser(ctx, users[0].User, "olivia", "Olivia", "operator", "secret-olivia")
+	const initial = "temporary-for-the-test"
+	olivia, err := w.auth.CreateUser(ctx, users[0].User, "olivia", "Olivia", "operator", initial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conv := w.conversation()
 	w.say(conv, "app-01 上 /data/archive 快满了，帮我清理 7 天前的旧文件", proposeThenSay(cleanupArgs))
-	if _, err := w.actions.Decide(ctx, 1, olivia.User, true, ""); err != nil {
+	// A new operator cannot approve until the first-login password change.
+	token, approver, err := w.auth.Login(ctx, olivia.Username, initial, "")
+	if err != nil || !approver.MustChangePassword {
+		t.Fatalf("first login: must change password=%t, err=%v", approver.MustChangePassword, err)
+	}
+	var refusal *actions.Error
+	if _, err := w.actions.Decide(ctx, 1, approver, true, ""); !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden || refusal.Code != "forbidden" {
+		t.Fatalf("approval before first password change: %v", err)
+	}
+	if request, err := w.actions.Request(ctx, 1); err != nil || request.Status != actions.StatusPending || request.DecidedAt != nil {
+		t.Fatalf("refused decision changed the request: status=%s, err=%v", request.Status, err)
+	}
+	if err := w.auth.ChangePassword(ctx, approver, token, initial, "chosen-for-the-test"); err != nil {
+		t.Fatal(err)
+	}
+	approver, err = w.auth.UserByToken(ctx, token)
+	if err != nil || approver.MustChangePassword {
+		t.Fatalf("after first password change: must change password=%t, err=%v", approver.MustChangePassword, err)
+	}
+	if _, err := w.actions.Decide(ctx, 1, approver, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	// The queue runs it; the result reaches the conversation as a notice.

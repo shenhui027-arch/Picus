@@ -502,6 +502,97 @@ func TestApprovalExpired(t *testing.T) {
 	}
 }
 
+func TestChangeDelegationRevokedDuringPrecheckAndBeforeDispatch(t *testing.T) {
+	e := newChangeRunEnv(t, false)
+	ctx := t.Context()
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(actions.WithdrawRequestsOf(EndRevokedApproval))
+	revoke := func(user auth.User) {
+		t.Helper()
+		for _, role := range []string{"viewer", user.Role} {
+			_, err := service.UpdateUser(ctx, e.admin, user.ID, auth.UserChange{Role: &role})
+			e.check(err)
+		}
+	}
+	run := e.start()
+	e.resume(run.ID)
+	e.advance(run.ID) // the version check passed, but no request has been filed
+	revoke(e.requester)
+	e.advance(run.ID)
+	e.advance(run.ID)
+	if got := e.get(run.ID); got.Status != RunPaused || got.Reason != ReasonApprovalCancelled || e.requestCount(run.ID, 0) != 0 {
+		t.Fatalf("old delegation filed a request or did not pause: %+v", got)
+	}
+	if _, err := e.m.Resume(ctx, e.requester, run.ID); !errors.Is(err, ErrNotRequester) {
+		t.Fatalf("stale session reauthorized a run: %v", err)
+	}
+	// An explicit admin takeover starts a fresh attempt, with a new precheck
+	// and approval. Neither the initiator nor the current delegate may approve.
+	_, err := e.m.Resume(ctx, e.admin, run.ID)
+	e.check(err)
+	e.check(e.m.precheck(ctx, run.ID, canaryID))
+	e.advance(run.ID)
+	step := e.writeStep(run.ID, canaryID, "package.switch_version", StepAwaitingApproval)
+	request, err := e.approvals.Request(ctx, *step.RequestID)
+	e.check(err)
+	if request.RequestedBy != e.admin.Username || e.get(run.ID).RequestedID != e.requester.ID || step.Attempt != 2 {
+		t.Fatalf("wrong takeover attribution: %+v", request)
+	}
+	for _, user := range []auth.User{e.requester, e.admin} {
+		if w := e.decide(user, request.ID, "approve"); w.Code != http.StatusForbidden {
+			t.Fatalf("self-approval by %s: %d %s", user.Username, w.Code, w.Body)
+		}
+	}
+	e.approve(request.ID)
+	revoke(e.approver)
+	e.dispatch(step.ID)
+	cancelled, err := e.approvals.Request(ctx, request.ID)
+	e.check(err)
+	e.m.onEnded(ctx, cancelled) // a repeated completion must have no effect
+	e.writeStep(run.ID, canaryID, step.Action, StepCancelled)
+	if got := e.get(run.ID); got.Status != RunPaused || got.Reason != ReasonApprovalCancelled || len(e.edge.sent) != 0 ||
+		cancelled.Status != actions.StatusCancelled || cancelled.DecidedBy != e.approver.Username || cancelled.FinishedAt == nil {
+		t.Fatalf("approved but unclaimed request was not settled: %+v %+v", got, cancelled)
+	}
+	var count int
+	e.check(testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action='change_run.step' AND target=$1
+		AND detail->>'status'='cancelled' AND (detail->>'step_id')::bigint=$2`, changeRunTarget(run.ID), step.ID).Scan(&count))
+	if count != 1 {
+		t.Fatalf("cancelled step recorded %d times", count)
+	}
+}
+
+func TestRevokedPendingChangeAndGroupDoNotKeepRunWaiting(t *testing.T) {
+	e := newChangeRunEnv(t, false)
+	ctx := t.Context()
+	run, step := e.first()
+	groupRun := e.start()
+	var group actions.Request
+	e.check(pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+		var err error
+		group, err = e.approvals.FileChangeGroup(ctx, tx, actions.ChangeGroupProposal{
+			Requester: e.requester, ExpiresAt: groupRun.ExpiresAt, View: actions.ChangeView{RunID: groupRun.ID, Digest: groupRun.Digest},
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE change_runs SET group_request_id=$2 WHERE id=$1`, groupRun.ID, group.ID)
+		return err
+	}))
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(actions.WithdrawRequestsOf(EndRevokedApproval))
+	disabled := true
+	_, err := service.UpdateUser(ctx, e.admin, e.requester.ID, auth.UserChange{Disabled: &disabled})
+	e.check(err)
+	if got := e.get(groupRun.ID); got.GroupRequestID != nil || got.Status != RunReady || got.Mode != ModeStepwise {
+		t.Fatalf("group still bound or original run lost: %+v", got)
+	}
+	e.writeStep(run.ID, canaryID, step.Action, StepCancelled)
+	if got := e.get(run.ID); got.Status != RunPaused || got.Reason != ReasonApprovalCancelled {
+		t.Fatalf("orphaned waiting step: %+v", got)
+	}
+}
+
 func TestDispatchJobRepeatSendsOnce(t *testing.T) {
 	e := newChangeRunEnv(t, false)
 	run, s := e.first()

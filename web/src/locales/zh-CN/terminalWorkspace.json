@@ -339,7 +339,7 @@
     "scope_changed": "设备的终端设置已变",
     "terminal_not_requester": "只有申请人能使用这个窗口",
     "not_found": "找不到这个窗口",
-    "user_revoked": "申请人的权限被收回",
+    "user_revoked": "终端授权已失效",
     "terminated": "管理员强制结束了这个 shell",
     "edge_refused": "设备拒绝打开 shell",
     "edge_disconnected": "设备连接中断",
@@ -365,7 +365,7 @@
     "exit": "退出码 {{code}}"
   },
   "windowEnd": {
-    "user_revoked": "申请人的账号被停用或权限被收回。",
+    "user_revoked": "申请人或批准人的授权已失效。如需继续，请重新申请终端窗口。",
     "terminated": "管理员结束了这个时间窗。",
     "ended_by_user": "申请人提前结束了这个时间窗。",
     "device_removed": "设备已被移除。",

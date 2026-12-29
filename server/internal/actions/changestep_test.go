@@ -50,6 +50,8 @@ func testApprovalCode(t *testing.T, err error, code string) {
 func TestChangeStepNeverSelfApproved(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
+	e.login("alice", "operator")
+	e.login("bob", "operator")
 	alice := auth.User{ID: 1, Username: "alice", Role: "operator"}
 	bob := auth.User{ID: 2, Username: "bob", Role: "operator"}
 	e.module.AllowSelfApproval(true)
@@ -86,6 +88,7 @@ func TestChangeStepNeverSelfApproved(t *testing.T) {
 // The IM bot path (Decide) refuses change requests: console only.
 func TestChangeStepConsoleOnly(t *testing.T) {
 	e := newEnv(t)
+	e.login("alice", "operator")
 	r := fileTestChangeStep(t, e, auth.User{ID: 1, Username: "alice"}, time.Now().Add(time.Minute))
 	_, err := e.module.Decide(context.Background(), r.ID, auth.User{ID: 2, Username: "bob", Role: "operator"}, true, "")
 	testApprovalCode(t, err, "console_only")
@@ -112,6 +115,7 @@ func TestProposeRefusesChangeOnly(t *testing.T) {
 // ClaimChangeStep keeps the device exclusive and refuses while a terminal window is open.
 func TestClaimChangeStep(t *testing.T) {
 	e := newEnv(t)
+	e.login("alice", "operator")
 	ctx := context.Background()
 	user := auth.User{ID: 1, Username: "alice"}
 	newApproved := func() Request {
@@ -166,6 +170,7 @@ func TestClaimChangeStep(t *testing.T) {
 // Rejected, expired and cancelled change requests reach the change hook, not the conversation hook.
 func TestChangeStepEndedHook(t *testing.T) {
 	e := newEnv(t)
+	e.login("alice", "operator")
 	ctx := context.Background()
 	user := auth.User{ID: 1, Username: "alice"}
 	var got []string

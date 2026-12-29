@@ -615,34 +615,98 @@ func TestAIProposals(t *testing.T) {
 		t.Fatalf("shown %v", shown)
 	}
 
-	// An investigation someone started is filed for them by name only (no id): they still may not approve it.
+	// Legacy manual reports only had a username. Bind the live ID on the request.
+	var reportID int64
+	if err := testPool.QueryRow(ctx, `WITH i AS (INSERT INTO incidents (group_key,title,severity,status,started_at,last_seen_at)
+		VALUES ('manual-' || nextval('incidents_id_seq'), 'manual', 'P2', 'firing', now(), now()) RETURNING id)
+		INSERT INTO investigation_reports (incident_id, trigger, requested_by, status)
+		SELECT id, 'manual', 'carol', 'investigating' FROM i RETURNING id`).Scan(&reportID); err != nil {
+		t.Fatal(err)
+	}
 	started, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "service.restart", DeviceID: 3, Reason: "调查建议",
-		Params: map[string]string{"unit": "nginx"}}, Origin{Kind: OriginInvestigation, ID: 9, OnBehalfOf: "carol"})
-	if err != nil || started.RequestedBy != "carol" || started.RequestedByID != nil {
+		Params: map[string]string{"unit": "nginx"}}, Origin{Kind: OriginInvestigation, ID: reportID, OnBehalfOf: "carol"})
+	if err != nil || started.RequestedBy != "carol" || started.RequestedByID == nil || *started.RequestedByID != e.userID("carol") {
 		t.Fatalf("started %+v %v", started, err)
 	}
 	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", started.ID), `{}`, carol); got["code"] != "actions.self_approval" {
 		t.Fatalf("self approval by name: %v", got)
 	}
+
+	// Simulate the previous schema: a named manual investigation without a
+	// requester ID, an already restricted owner and an unrelated system request.
+	if _, err := testPool.Exec(ctx, `UPDATE action_requests SET requested_by_id=NULL WHERE id=$1`, started.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE users SET role='viewer', delegation_epoch=-1 WHERE username='carol'`); err != nil {
+		t.Fatal(err)
+	}
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(WithdrawRequestsOf(nil))
+	for range 2 {
+		if err := service.ReconcileDelegations(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.request(started.ID).Status != StatusCancelled || e.request(elsewhere.ID).Status != StatusPending {
+		t.Fatal("manual investigation remained live or a system proposal was withdrawn")
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE users SET role='operator' WHERE username='carol'`); err != nil {
+		t.Fatal(err)
+	}
+	manual := Origin{Kind: OriginInvestigation, ID: reportID, OnBehalfOf: "carol"}
+	if _, _, err := e.module.ProposeFromAI(ctx, diag, manual); !errors.Is(err, errForbidden) {
+		t.Fatalf("manual report reused a revoked grant: %v", err)
+	}
+	if _, _, err := e.module.ProposeMCPCall(ctx, MCPProposal{Call: MCPCall{ServerID: 1, Tool: "write"},
+		RawArguments: json.RawMessage(`{}`)}, manual); !errors.Is(err, errForbidden) {
+		t.Fatalf("manual report reused the grant for an external action: %v", err)
+	}
 }
 
-func TestDisablingTheRequesterWithdrawsOnlyWhatIsStillPending(t *testing.T) {
+func TestRevocationWithdrawsUnclaimedRequestsAndPreservesDecisions(t *testing.T) {
 	e := newEnv(t)
+	ctx := t.Context()
 	alice := e.login("alice", "operator")
 	carol := e.login("carol", "operator")
+	e.login("root", "admin")
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 1: approved before alice goes
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 2: still pending
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, carol) // 3: someone else's
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, carol) // 4: approved by alice
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 5: already dispatched
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
-
-	err := pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
-		return WithdrawRequestsOf(context.Background(), tx, "root", "alice")
-	})
-	if err != nil {
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/4/approve", `{}`, alice)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/5/approve", `{}`, carol)
+	if _, _, claimed, _, _, err := e.module.claim(ctx, 5); err != nil || !claimed {
+		t.Fatalf("claim: %v, %v", claimed, err)
+	}
+	service := auth.NewService(testPool)
+	service.OnDelegationRevoked(WithdrawRequestsOf(nil))
+	root := auth.User{ID: e.userID("root"), Username: "root", Role: "admin"}
+	for _, disabled := range []bool{true, false} {
+		if _, err := service.UpdateUser(ctx, root, e.userID("alice"), auth.UserChange{Disabled: &disabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, approver := range map[int64]string{1: "carol", 4: "alice"} {
+		if err := e.module.execute(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.request(id); got.Status != StatusCancelled || got.DecidedBy != approver || got.ExecuteBy == nil || got.FinishedAt == nil {
+			t.Fatalf("cancelled approval %d: %+v", id, got)
+		}
+	}
+	if e.devs.callCount() != 0 || e.request(5).Status != StatusRunning {
+		t.Fatal("revoked work dispatched or an in-flight request was rewritten")
+	}
+	var audits int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor = 'root'
+		AND action = 'action.cancel' AND detail->>'revoked_user' = 'alice'
+		AND detail->>'previous_status' = 'approved' AND detail->>'approved_by' IN ('alice', 'carol')`).Scan(&audits); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.request(1); got.Status != StatusApproved {
-		t.Fatalf("approved request: %+v", got)
+	if audits != 2 {
+		t.Fatalf("approved cancellations audited %d times", audits)
 	}
 	if got := e.request(2); got.Status != StatusCancelled || got.DecidedBy != "root" || got.ErrorCode != "requester_disabled" {
 		t.Fatalf("pending request of the disabled account: %+v", got)
@@ -650,9 +714,41 @@ func TestDisablingTheRequesterWithdrawsOnlyWhatIsStillPending(t *testing.T) {
 	if got := e.request(3); got.Status != StatusPending {
 		t.Fatalf("another person's request: %+v", got)
 	}
-	audit := e.audit()
-	if last := audit[len(audit)-1]; last != "root action.cancel action_request:2" {
-		t.Fatalf("audit %q", audit)
+}
+
+func TestWorkflowFilingRechecksGrantAfterPreflight(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	e.login("alice", "operator")
+	e.login("root", "admin")
+	service := auth.NewService(testPool)
+	root := auth.User{ID: e.userID("root"), Username: "root", Role: "admin"}
+	origin := Origin{Kind: OriginWorkflow, ID: 7, StepID: "write", OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+	if err := origin.CheckWorkflowDelegate(ctx, testPool); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"viewer", "operator"} {
+		if _, err := service.UpdateUser(ctx, root, origin.OnBehalfOfID, auth.UserChange{Role: &role}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := e.module.ProposeFromWorkflow(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: "check"}, origin); !errors.Is(err, ErrWorkflowDelegate) {
+		t.Fatalf("ordinary action: %v", err)
+	}
+	if _, _, err := e.module.ProposeMCPCall(ctx, MCPProposal{Call: MCPCall{ServerID: 1, Tool: "write"},
+		RawArguments: json.RawMessage(`{}`)}, origin); !errors.Is(err, ErrWorkflowDelegate) {
+		t.Fatalf("external action: %v", err)
+	}
+	origin.Kind = OriginConversation
+	if _, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "diag.collect", DeviceID: 3, Reason: "late turn"}, origin); !errors.Is(err, errForbidden) {
+		t.Fatalf("late conversation proposal: %v", err)
+	}
+	if _, _, err := e.module.ProposeMCPCall(ctx, MCPProposal{Call: MCPCall{ServerID: 1, Tool: "write"},
+		RawArguments: json.RawMessage(`{}`)}, origin); !errors.Is(err, errForbidden) {
+		t.Fatalf("late conversation external action: %v", err)
+	}
+	if reqs, err := e.module.Pending(ctx); err != nil || len(reqs) != 0 {
+		t.Fatalf("unexpected requests: %+v %v", reqs, err)
 	}
 }
 
@@ -853,7 +949,7 @@ func TestTerminalWindowEnds(t *testing.T) {
 	// Disabling the requester leaves the window to the terminal module.
 	e.terminalRequest("alice")
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/3/approve", `{}`, carol)
-	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error { return WithdrawRequestsOf(ctx, tx, "root", "alice") }); err != nil {
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error { return WithdrawRequestsOf(nil)(ctx, tx, "root", "alice") }); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.request(3); got.Status != StatusApproved {
@@ -1463,13 +1559,16 @@ func TestSelfApprovalWhenAllowedIsMarked(t *testing.T) {
 func TestWorkflowRequestsBelongToTheirStep(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
+	e.login("alice", "operator")
 	p := Proposal{Action: "files.cleanup", Params: map[string]string{"dir": "/var/log/app", "older_than_days": "7"}, DeviceID: 3, Reason: "磁盘快满了"}
 	deadline := time.Now().Add(5 * time.Minute)
-	first, _, err := e.module.ProposeFromWorkflow(ctx, p, Origin{Kind: OriginWorkflow, ID: 9, StepID: "a", Deadline: &deadline})
+	origin := Origin{Kind: OriginWorkflow, ID: 9, StepID: "a", Deadline: &deadline, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+	first, _, err := e.module.ProposeFromWorkflow(ctx, p, origin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, reused, err := e.module.ProposeFromWorkflow(ctx, p, Origin{Kind: OriginWorkflow, ID: 9, StepID: "b"})
+	origin.StepID, origin.Deadline = "b", nil
+	second, reused, err := e.module.ProposeFromWorkflow(ctx, p, origin)
 	if err != nil || reused || second.ID == first.ID {
 		t.Fatalf("two steps share request %d (reused %v, %v)", second.ID, reused, err)
 	}

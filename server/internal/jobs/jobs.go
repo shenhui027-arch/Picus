@@ -113,12 +113,14 @@ type Queue struct {
 	cancelJobs context.CancelFunc // cancels the attempts in flight
 	loops      sync.WaitGroup     // the dispatcher and the tickers
 	attempts   sync.WaitGroup     // attempts in flight
-	slots      chan struct{}      // one token per attempt in flight, at most maxWorkers
-	wake       chan struct{}      // nudges dispatcher when a saturated lane frees a slot
+	wake       chan struct{}      // coalesces notifications that a worker slot is free
 
-	inFlightMu         sync.Mutex
-	inFlightByKind     map[string]int
-	inFlightBackground int
+	takeMu         sync.Mutex // serializes local claims, never held by finishing workers
+	served         uint64
+	lastServed     map[string]uint64
+	nextReport     time.Time
+	inFlightMu     sync.Mutex
+	inFlightByKind map[string]int
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Queue {
@@ -127,7 +129,7 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Queue {
 		log:            log,
 		handlers:       map[string]handler{},
 		timeouts:       map[string]time.Duration{},
-		slots:          make(chan struct{}, maxWorkers),
+		lastServed:     map[string]uint64{},
 		wake:           make(chan struct{}, 1),
 		inFlightByKind: map[string]int{},
 	}
@@ -298,103 +300,33 @@ func kindPriority(kind string) int {
 	}
 }
 
-func isBackgroundKind(kind string) bool { return kindPriority(kind) == priorityBackground }
-
-const (
-	highKindSQL = `(kind IN (
-		'notify_send', 'notify_email_flush', 'notify_policy_tick', 'notify_reconcile',
-		'action_execute', 'action_expire',
-		'managed_execute', 'managed_reconcile',
-		'workflow_tick', 'workflow_advance',
-		'change_run_dispatch', 'change_run_advance', 'change_run_precheck'
-	) OR kind LIKE 'alert\_%' ESCAPE '\')`
-
-	backgroundKindSQL = `(kind IN (
-		'inspection_device', 'inspection_run', 'inspection_tick',
-		'knowledge.index', 'knowledge.maintain', 'knowledge.vector_index',
-		'data_retention', 'page_maintenance',
-		'device_events_purge', 'terminal_purge', 'investigation_process_purge'
-	) OR kind LIKE 'hostsec\_%' ESCAPE '\'
-	  OR kind LIKE 'host\_security\_%' ESCAPE '\'
-	  OR kind LIKE 'embedding\_%' ESCAPE '\'
-	  OR kind LIKE 'retention\_%' ESCAPE '\')`
-)
-
-func (q *Queue) trackStart(kind string) {
-	q.inFlightMu.Lock()
-	q.inFlightByKind[kind]++
-	if isBackgroundKind(kind) {
-		q.inFlightBackground++
-	}
-	q.inFlightMu.Unlock()
-}
-
 func (q *Queue) trackDone(kind string) {
 	q.inFlightMu.Lock()
-	wasFull := len(q.slots) == cap(q.slots)
-	wasBgFull := false
 	if n := q.inFlightByKind[kind]; n <= 1 {
 		delete(q.inFlightByKind, kind)
 	} else {
 		q.inFlightByKind[kind] = n - 1
 	}
-	if isBackgroundKind(kind) {
-		wasBgFull = q.inFlightBackground >= maxBackgroundWorkers || q.inFlightByKind[kind] == maxBackgroundPerKind-1
-		q.inFlightBackground--
-	}
 	q.inFlightMu.Unlock()
-	if wasFull || wasBgFull {
-		select {
-		case q.wake <- struct{}{}:
-		default:
-		}
+	select {
+	case q.wake <- struct{}{}:
+	default:
 	}
-}
-
-func (q *Queue) backgroundBudget() (bgFree int, byKind map[string]int) {
-	q.inFlightMu.Lock()
-	defer q.inFlightMu.Unlock()
-	bgFree = maxBackgroundWorkers - q.inFlightBackground
-	if bgFree < 0 {
-		bgFree = 0
-	}
-	byKind = make(map[string]int, len(q.inFlightByKind))
-	for k, v := range q.inFlightByKind {
-		if isBackgroundKind(k) {
-			byKind[k] = v
-		}
-	}
-	return bgFree, byKind
 }
 
 // dispatch takes jobs as slots free up and runs each attempt in its own goroutine, until loopCtx ends.
 func (q *Queue) dispatch(loopCtx, jobsCtx context.Context) {
-	for {
-		if loopCtx.Err() != nil {
-			return
+	for loopCtx.Err() == nil {
+		rows, err := q.take(loopCtx, maxWorkers)
+		if err != nil && loopCtx.Err() == nil {
+			q.log.Error("take jobs", "error", err)
 		}
-		free := cap(q.slots) - len(q.slots)
-		if free > 0 {
-			rows, err := q.take(loopCtx, free)
-			if err != nil && loopCtx.Err() == nil {
-				q.log.Error("take jobs", "error", err)
-			}
-			for _, r := range rows {
-				q.slots <- struct{}{}
-				q.trackStart(r.kind)
-				q.attempts.Add(1)
-				go func(r row) {
-					defer q.attempts.Done()
-					defer func() {
-						<-q.slots
-						q.trackDone(r.kind)
-					}()
-					q.run(jobsCtx, r)
-				}(r)
-			}
-			if len(rows) == free {
-				continue
-			}
+		for _, r := range rows {
+			q.attempts.Add(1)
+			go func(r row) {
+				defer q.attempts.Done()
+				q.run(jobsCtx, r)
+			}(r)
 		}
 		timer := time.NewTimer(pollInterval)
 		select {
@@ -416,125 +348,35 @@ func (q *Queue) leaseMap() map[string]float64 {
 	return leases
 }
 
-// take claims up to n due jobs, prioritizing latency-critical lanes first and capping background
-// batch workers so notify, action, managed, workflow, and alert jobs always have worker headroom.
-func (q *Queue) take(ctx context.Context, n int) ([]row, error) {
-	leases := q.leaseMap()
-	defaultLease := (jobTimeout + leaseMargin).Seconds()
-
-	// Lane 1: high-priority and normal jobs, ordered by priority tier then run_at, id.
-	claimed, err := q.takePriority(ctx, n, defaultLease, leases)
-	if err != nil {
-		return nil, err
-	}
-	remaining := n - len(claimed)
-	if remaining <= 0 {
-		return claimed, nil
-	}
-
-	// Lane 2: background batch jobs subject to aggregate and per-kind caps.
-	bgFree, bgByKind := q.backgroundBudget()
-	bgLimit := min(remaining, bgFree)
-	for bgLimit > 0 {
-		var capped []string
-		step := min(bgLimit, maxBackgroundPerKind)
-		for kind, active := range bgByKind {
-			if active >= maxBackgroundPerKind {
-				capped = append(capped, kind)
-				continue
-			}
-			if rem := maxBackgroundPerKind - active; rem < step {
-				step = rem
-			}
-		}
-		batch, err := q.takeBackground(ctx, step, capped, defaultLease, leases)
-		if err != nil {
-			if len(claimed) > 0 {
-				return claimed, nil
-			}
-			return nil, err
-		}
-		if len(batch) == 0 {
-			break
-		}
-		claimed = append(claimed, batch...)
-		for _, r := range batch {
-			bgByKind[r.kind]++
-		}
-		bgLimit -= len(batch)
-		if len(batch) < step {
-			break
-		}
-	}
-	return claimed, nil
-}
-
-func (q *Queue) takePriority(ctx context.Context, n int, defaultLease float64, leases map[string]float64) ([]row, error) {
-	rows, err := q.pool.Query(ctx,
-		`UPDATE jobs SET attempt = attempt + 1,
-		 run_at = now() + make_interval(secs => COALESCE(($3::jsonb ->> kind)::double precision, $2))
-		 WHERE id IN (
-			SELECT id FROM jobs
-			WHERE run_at <= now() AND NOT `+backgroundKindSQL+`
-			ORDER BY CASE WHEN `+highKindSQL+` THEN 0 ELSE 1 END, run_at, id
-			LIMIT $1 FOR UPDATE SKIP LOCKED
-		 )
-		 RETURNING id, kind, args, attempt, max_attempts`, n, defaultLease, leases)
-	if err != nil {
-		return nil, err
-	}
-	return collectRows(rows)
-}
-
-func (q *Queue) takeBackground(ctx context.Context, n int, capped []string, defaultLease float64, leases map[string]float64) ([]row, error) {
-	rows, err := q.pool.Query(ctx,
-		`UPDATE jobs SET attempt = attempt + 1,
-		 run_at = now() + make_interval(secs => COALESCE(($3::jsonb ->> kind)::double precision, $2))
-		 WHERE id IN (
-			SELECT id FROM jobs
-			WHERE run_at <= now() AND `+backgroundKindSQL+`
-			  AND (COALESCE(array_length($4::text[], 1), 0) = 0 OR NOT (kind = ANY($4::text[])))
-			ORDER BY run_at, id
-			LIMIT $1 FOR UPDATE SKIP LOCKED
-		 )
-		 RETURNING id, kind, args, attempt, max_attempts`, n, defaultLease, leases, capped)
-	if err != nil {
-		return nil, err
-	}
-	return collectRows(rows)
-}
-
-func collectRows(rows pgx.Rows) ([]row, error) {
-	return pgx.CollectRows(rows, func(dbRow pgx.CollectableRow) (row, error) {
-		var r row
-		err := dbRow.Scan(&r.id, &r.kind, &r.args, &r.attempt, &r.maxAttempts)
-		return r, err
-	})
-}
-
 // run makes one attempt at a taken job and writes its outcome.
 // Only the attempt that still holds the lease writes: one that outlasted it has been replaced.
 func (q *Queue) run(ctx context.Context, r row) {
+	defer q.trackDone(r.kind)
 	if r.attempt > r.maxAttempts {
 		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 		defer cancel()
-		_, err := q.pool.Exec(recordCtx, `DELETE FROM jobs WHERE id = $1 AND attempt = $2`, r.id, r.attempt)
-		q.log.Warn("job dropped: its last attempt never reported back", "kind", r.kind, "job", r.id, "attempt", r.attempt)
+		tag, err := q.pool.Exec(recordCtx, `DELETE FROM jobs WHERE id = $1 AND attempt = $2`, r.id, r.attempt)
 		if err != nil {
 			q.log.Error("record job outcome", "kind", r.kind, "job", r.id, "attempt", r.attempt, "error", err)
+		} else if tag.RowsAffected() > 0 {
+			q.log.Warn("job dropped: its last attempt never reported back", "kind", r.kind, "job", r.id, "attempt", r.attempt,
+				"outcome", "terminated", "reason", "lease_expired")
 		}
 		return
 	}
 	var retryAt time.Time
 	var attemptErr error
+	reason := "worker_error"
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
+				reason = "panic"
 				attemptErr = fmt.Errorf("job panicked: %v", recovered)
 			}
 		}()
 		h, ok := q.handlers[r.kind]
 		if !ok {
+			reason = "missing_worker"
 			attemptErr = errors.New("no worker for kind")
 			return
 		}
@@ -545,23 +387,34 @@ func (q *Queue) run(ctx context.Context, r row) {
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		retryAt, attemptErr = h(attemptCtx, r)
+		switch {
+		case errors.Is(attemptErr, context.DeadlineExceeded):
+			reason = "timeout"
+		case errors.Is(attemptErr, context.Canceled):
+			reason = "cancelled"
+		}
 	}()
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
+	var tag pgconn.CommandTag
 	var err error
 	if attemptErr == nil || r.attempt >= r.maxAttempts {
-		_, err = q.pool.Exec(recordCtx, `DELETE FROM jobs WHERE id = $1 AND attempt = $2`, r.id, r.attempt)
-		if attemptErr != nil {
-			q.log.Warn("job attempts exhausted", "kind", r.kind, "job", r.id, "attempt", r.attempt, "error", attemptErr)
+		tag, err = q.pool.Exec(recordCtx, `DELETE FROM jobs WHERE id = $1 AND attempt = $2`, r.id, r.attempt)
+		if err == nil && tag.RowsAffected() > 0 && attemptErr != nil {
+			q.log.Warn("job attempts exhausted", "kind", r.kind, "job", r.id, "attempt", r.attempt,
+				"outcome", "terminated", "reason", "attempts_exhausted", "cause", reason, "error", attemptErr)
 		}
 	} else {
 		delay := backoff(r.attempt)
 		if !retryAt.IsZero() {
-			delay = time.Until(retryAt)
+			delay = max(0, time.Until(retryAt))
 		}
-		_, err = q.pool.Exec(recordCtx,
+		tag, err = q.pool.Exec(recordCtx,
 			`UPDATE jobs SET run_at = now() + make_interval(secs => $2) WHERE id = $1 AND attempt = $3`, r.id, delay.Seconds(), r.attempt)
-		q.log.Warn("job attempt failed", "kind", r.kind, "job", r.id, "attempt", r.attempt, "error", attemptErr)
+		if err == nil && tag.RowsAffected() > 0 {
+			q.log.Warn("job attempt failed", "kind", r.kind, "job", r.id, "attempt", r.attempt,
+				"outcome", "retry", "reason", reason, "retry_after_ms", delay.Milliseconds(), "error", attemptErr)
+		}
 	}
 	if err != nil {
 		q.log.Error("record job outcome", "kind", r.kind, "job", r.id, "attempt", r.attempt, "error", err)
@@ -605,12 +458,16 @@ func (q *Queue) tick(ctx context.Context, p periodicJob) {
 
 func (q *Queue) enqueuePeriodic(ctx context.Context, kind string, payload []byte) error {
 	// Drop any dead crashed last-attempt periodic row before inserting so it cannot block future runs.
-	if _, err := q.pool.Exec(ctx,
+	tag, err := q.pool.Exec(ctx,
 		`DELETE FROM jobs WHERE kind = $1 AND periodic AND (attempt > max_attempts OR (attempt >= max_attempts AND run_at <= now()))`,
-		kind); err != nil {
+		kind)
+	if err != nil {
 		return err
 	}
-	_, err := q.pool.Exec(ctx,
+	if tag.RowsAffected() > 0 {
+		q.log.Warn("periodic job dropped", "kind", kind, "outcome", "terminated", "reason", "lease_expired", "count", tag.RowsAffected())
+	}
+	_, err = q.pool.Exec(ctx,
 		`INSERT INTO jobs (kind, args, max_attempts, periodic)
 		 SELECT $1, $2, $3, true
 		 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND attempt <= max_attempts)

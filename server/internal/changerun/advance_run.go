@@ -42,7 +42,7 @@ import (
 //
 // Every status change is audited ("change_run.step" {step, seq, device, status, reason}) in tx.
 func (m *Module) advance(ctx context.Context, tx pgx.Tx, runID int64) error {
-	run, err := m.loadRun(ctx, tx, runID, true)
+	run, err := loadRun(ctx, tx, runID, true)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -83,7 +83,7 @@ func (m *Module) advance(ctx context.Context, tx pgx.Tx, runID int64) error {
 			}
 			skip, _, reason := checkRollbackStep(run, s, p, pre, now)
 			if reason != "" {
-				return m.stopRollback(ctx, tx, run, s, reason, "")
+				return stopRollback(ctx, tx, run, s, reason, "")
 			}
 			if skip {
 				toSkip = append(toSkip, s)
@@ -272,7 +272,7 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 			detail = pre.Reasons[0].Reason
 		}
 		if step.Direction == DirectionRollback {
-			return m.stopRollback(ctx, tx, run, step, rollbackReason(pre), detail)
+			return stopRollback(ctx, tx, run, step, rollbackReason(pre), detail)
 		}
 		return refuseStep(ctx, tx, run, step, StepRefused, ReasonPrecheckStale, detail)
 	}
@@ -280,7 +280,7 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 	if step.Direction == DirectionRollback {
 		skip, backupExpiry, reason := checkRollbackStep(run, step, p, pre, now)
 		if reason != "" {
-			return m.stopRollback(ctx, tx, run, step, reason, "")
+			return stopRollback(ctx, tx, run, step, reason, "")
 		}
 		if skip {
 			if err := setStepStatus(ctx, tx, step, StepSkipped, "", "system", "already_restored"); err != nil {
@@ -324,6 +324,18 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 	if params == nil {
 		params = map[string]string{}
 	}
+	// Probe I/O must not hold the account lock. We already own the run, so
+	// never wait on a concurrent revocation: let the job retry after rollback.
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE id=$1 FOR SHARE NOWAIT`, run.delegate.ID); err != nil {
+		return err
+	}
+	allowed, err := run.delegate.CanDelegate(ctx, tx, "operator")
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return refuseStep(ctx, tx, run, step, StepCancelled, ReasonApprovalCancelled, "user_revoked")
+	}
 	step.Params, step.ParamsDigest = params, ParamsDigest(step.Action, params)
 	if _, err := tx.Exec(ctx, `UPDATE change_run_steps SET params=$2, params_digest=$3, pre=$4 WHERE id=$1`, step.ID, params, step.ParamsDigest, expect); err != nil {
 		return err
@@ -364,7 +376,7 @@ func (m *Module) fileStep(ctx context.Context, tx pgx.Tx, run Run, step StepReco
 		FromVersion: run.FromVersion, ToVersion: run.ToVersion, Classes: registered.Classes, Rollback: rollback,
 		Precheck: map[string]any{"at": pre.At, "ok": pre.OK, "result": pre.Result, "skill_ops": pre.SkillOps}}
 	request, err := m.approvals.FileChangeStep(ctx, tx, actions.ChangeStepProposal{
-		Requester: auth.User{ID: run.RequestedID, Username: run.RequestedBy}, DeviceID: step.DeviceID, DeviceName: step.DeviceName,
+		Requester: run.delegate, Initiator: auth.User{ID: run.RequestedID, Username: run.RequestedBy}, DeviceID: step.DeviceID, DeviceName: step.DeviceName,
 		Action: step.Action, Params: params, Steps: commands, Reason: run.SkillName,
 		ExpiresAt: expiresAt, View: view,
 	})

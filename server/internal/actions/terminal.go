@@ -97,6 +97,9 @@ func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p Terminal
 	}
 	var req Request
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := lockOperator(ctx, tx, user); err != nil {
+			return err
+		}
 		var err error
 		if req, err = insertRequest(ctx, tx, n); err != nil {
 			return err

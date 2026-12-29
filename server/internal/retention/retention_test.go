@@ -1,12 +1,17 @@
 package retention
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/actions"
 	"picus/internal/agent"
@@ -20,6 +25,197 @@ import (
 var database = testdb.New("retention")
 
 func TestMain(m *testing.M) { os.Exit(database.Run(m)) }
+
+// Make a retry job visible from another connection between selecting the
+// candidate and deleting it, without relying on timing or a SQL text match.
+type retryBeforeDelete struct {
+	pgx.Tx
+	enqueue func()
+}
+
+func (tx retryBeforeDelete) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	tx.enqueue()
+	return tx.Tx.Exec(ctx, query, args...)
+}
+
+func TestRetentionResumesInterruptedBatch(t *testing.T) {
+	db := testdb.New("retention_restart")
+	t.Cleanup(db.Close)
+	pool := db.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Defaults()
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -400)
+	cutoff := now.AddDate(0, 0, -cfg.Retention.IncidentsDays)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(query string, args ...any) int64 {
+		t.Helper()
+		var got int64
+		if err := pool.QueryRow(ctx, query, args...).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	check := func(want int64, query string, args ...any) {
+		t.Helper()
+		if got := id(query, args...); got != want {
+			t.Fatalf("%s (%v) = %d, want %d", query, args, got, want)
+		}
+	}
+	inc := id(`INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at, closed_at)
+		VALUES ('interrupted', 'past', 'P2', 'closed', $1, $1, $1) RETURNING id`, old)
+	cycle := id(`INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at, resolved_at)
+		VALUES ($1, 'resolved', $2, $2, $2) RETURNING id`, inc, old)
+	channel := id(`INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ('retention', 'webhook', '', ''::bytea) RETURNING id`)
+	exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, incident_id, cycle_id, status)
+		VALUES ($1, 'resolved', 'incident only', '{}', $2, NULL, 'sent'),
+		       ($1, 'resolved', 'cycle only', '{}', NULL, $3, 'sent')`, channel, inc, cycle)
+	claimed := id(`INSERT INTO notify_deliveries (channel_id, event, title, message, cycle_id, claimed_at)
+		VALUES ($1, 'resolved', 'sending', '{}', $2, now()) RETURNING id`, channel, cycle)
+	run := func() int64 {
+		return id(`INSERT INTO agent_runs (kind, status) VALUES ('investigation', 'completed') RETURNING id`)
+	}
+	owned, shared, pageRun := run(), run(), run()
+	report := id(`INSERT INTO investigation_reports (incident_id, trigger, status, run_id, earlier_runs)
+		VALUES ($1, 'manual', 'confirmed', $2, $3) RETURNING id`, inc, owned, []int64{shared, pageRun})
+	published := id(`INSERT INTO investigation_reports (incident_id, trigger, status, earlier_runs)
+		VALUES ($1, 'manual', 'confirmed', $2) RETURNING id`, inc, []int64{shared})
+
+	// Stop after the first commit. A different service instance will have no
+	// expired incidents left to rediscover, and the reports and sends are new.
+	n, _, err := incidents.New(pool, nil, cfg, log).PurgeExpiredBatch(ctx, cutoff, 1)
+	if err != nil || n != 1 {
+		t.Fatalf("first commit: removed=%d err=%v", n, err)
+	}
+	check(0, `SELECT count(*) FROM incidents`)
+	check(0, `SELECT count(*) FROM incident_alert_cycles`)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	page := id(`INSERT INTO pages (kind, source_type, source_id, visibility, language, current_version)
+		VALUES ('investigation', 'report', $1, 'platform', 'en', 1) RETURNING id`, published)
+	exec(`INSERT INTO page_versions (page_id, version, doc, resolved, run_id, publish_key, status, object, language, min_role, cover)
+		VALUES ($1, 1, '{}', '{}', $2, 'late', 'confirmed', '', 'en', 'viewer', '[]')`, page, pageRun)
+	queue := jobs.New(pool, log)
+	w := worker{
+		pool: pool, log: log, cfg: config.Retention{IncidentsDays: cfg.Retention.IncidentsDays},
+		incidents: incidents.New(pool, nil, cfg, log), agent: agent.New(pool, log),
+		changes:         changerun.New(pool, queue, nil, actions.New(pool, queue, nil, nil, log), log, changerun.Options{}),
+		maxRowsPerTable: 1, batchPause: -1,
+	}
+	// A failure after deleting the report must roll back its runs as well.
+	exec(`CREATE FUNCTION fail_delivery_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'interrupted cleanup'; END; $$;
+		CREATE TRIGGER interrupt_cleanup BEFORE DELETE ON notify_deliveries
+		FOR EACH ROW EXECUTE FUNCTION fail_delivery_cleanup()`)
+	var dbErr *pgconn.PgError
+	if err := w.purge(ctx, now); !errors.As(err, &dbErr) || dbErr.Code != "P0001" {
+		t.Fatalf("expected injected delivery failure, got %v", err)
+	}
+	check(1, `SELECT count(*) FROM investigation_reports WHERE id = $1`, report)
+	check(3, `SELECT count(*) FROM agent_runs`)
+	check(3, `SELECT count(*) FROM notify_deliveries`)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	exec(`ALTER TABLE notify_deliveries DISABLE TRIGGER interrupt_cleanup`)
+	purge := func() {
+		t.Helper()
+		if err := w.purge(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	purge()
+	check(0, `SELECT count(*) FROM investigation_reports WHERE id = $1`, report)
+	check(0, `SELECT count(*) FROM agent_runs WHERE id = $1`, owned)
+	check(2, `SELECT count(*) FROM notify_deliveries`)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	purge()
+	purge()
+	check(1, `SELECT count(*) FROM notify_deliveries WHERE id = $1`, claimed)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	exec(`UPDATE notify_deliveries SET claimed_at = NULL WHERE id = $1`, claimed)
+	err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		guard := retryBeforeDelete{Tx: tx, enqueue: func() {
+			check(0, `SELECT count(*) FROM (SELECT id FROM notify_deliveries WHERE id = $1 FOR UPDATE SKIP LOCKED) locked`, claimed)
+			exec(`INSERT INTO jobs (kind, args, max_attempts) VALUES ('notify_send', jsonb_build_object('delivery_id', $1::bigint), 3)`, claimed)
+		}}
+		n, err := purgeIncidentDeliveries(ctx, guard, []int64{inc}, []int64{cycle}, 1)
+		if n != 0 {
+			return fmt.Errorf("removed %d deliveries with a concurrent retry", n)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(1, `SELECT count(*) FROM jobs WHERE kind = 'notify_send'`)
+	purge()
+	check(1, `SELECT count(*) FROM notify_deliveries WHERE id = $1`, claimed)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	// A retraction can mark a still-queued send skipped. Its receipt must
+	// neither disappear nor consume the next two batches' independent budgets.
+	exec(`UPDATE notify_deliveries SET status = 'skipped', retry_blocked_reason = 'recovery_retracted',
+		claimed_at = now() - interval '3 minutes' WHERE id = $1`, claimed)
+	exec(`INSERT INTO incident_retention_pending (incident_ids, cycle_ids)
+		VALUES ('{9300}', '{}'), ('{9301}', '{9302}')`)
+	exec(`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES (9300, 'manual', 'confirmed')`)
+	exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, cycle_id, status, claimed_at)
+		VALUES ($1, 'resolved', 'lost final attempt', '{}', 9302, 'skipped', now() - interval '3 minutes')`, channel)
+	purge()
+	check(1, `SELECT count(*) FROM notify_deliveries WHERE id = $1`, claimed)
+	check(0, `SELECT count(*) FROM investigation_reports WHERE incident_id = 9300`)
+	check(0, `SELECT count(*) FROM notify_deliveries WHERE cycle_id = 9302`)
+	check(1, `SELECT count(*) FROM incident_retention_pending`)
+	exec(`UPDATE jobs SET attempt = max_attempts + 1 WHERE kind = 'notify_send'`)
+	exec(`UPDATE notify_deliveries SET claimed_at = now() - interval '1 minute' WHERE id = $1`, claimed)
+	purge()
+	check(1, `SELECT count(*) FROM notify_deliveries WHERE id = $1`, claimed)
+	exec(`UPDATE notify_deliveries SET claimed_at = now() - interval '3 minutes',
+		email_reserved_until = now() + interval '5 minutes' WHERE id = $1`, claimed)
+	purge()
+	check(1, `SELECT count(*) FROM notify_deliveries WHERE id = $1`, claimed)
+	exec(`UPDATE notify_deliveries SET email_reserved_until = now() - interval '1 minute' WHERE id = $1`, claimed)
+	purge()
+	check(0, `SELECT count(*) FROM incident_retention_pending`)
+	check(0, `SELECT count(*) FROM notify_deliveries`)
+
+	// Before receipts existed, old cycle-only deliveries and reports could
+	// survive a crash. Respect their separate cutoffs and surviving owners.
+	w.cfg.NotifyDeliveriesDays = cfg.Retention.NotifyDeliveriesDays
+	w.maxRowsPerTable = 10
+	exec(`INSERT INTO postmortems (incident_id) VALUES (9101)`)
+	exec(`INSERT INTO investigation_reports (incident_id, trigger, status, created_at)
+		VALUES (9100, 'manual', 'confirmed', $1), (9101, 'manual', 'confirmed', $1),
+		       (9102, 'manual', 'investigating', $1), (9103, 'manual', 'confirmed', now())`, old)
+	exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, cycle_id, status, created_at)
+		VALUES ($1, 'resolved', 'lost', '{}', 9900, 'sent', $2),
+		       ($1, 'resolved', 'in use', '{}', 9901, 'retrying', $2),
+		       ($1, 'resolved', 'young', '{}', 9902, 'sent', now())`, channel, old)
+	exec(`INSERT INTO notify_deliveries (channel_id, event, title, message, cycle_id, status, created_at, claimed_at)
+		VALUES ($1, 'resolved', 'lost skipped', '{}', 9903, 'skipped', $2, $2),
+		       ($1, 'resolved', 'retracted', '{}', NULL, 'skipped', $2, NULL),
+		       ($1, 'resolved', 'lost claim', '{}', NULL, 'skipped', $2, $2),
+		       ($1, 'resolved', 'claim in use', '{}', 9904, 'skipped', $2, now()),
+		       ($1, 'resolved', 'recent skip', '{}', NULL, 'skipped', now(), NULL)`, channel, old)
+	for range 2 {
+		purge()
+		check(0, `SELECT count(*) FROM investigation_reports WHERE incident_id = 9100`)
+		check(3, `SELECT count(*) FROM investigation_reports WHERE incident_id IN (9101, 9102, 9103)`)
+		check(0, `SELECT count(*) FROM notify_deliveries WHERE cycle_id IN (9900, 9903)`)
+		check(3, `SELECT count(*) FROM notify_deliveries WHERE cycle_id IN (9901, 9902, 9904)`)
+		check(1, `SELECT count(*) FROM notify_deliveries WHERE cycle_id IS NULL`)
+		check(0, `SELECT count(*) FROM notify_deliveries WHERE cycle_id IS NULL AND created_at = $1`, old)
+		check(1, `SELECT count(*) FROM pages p JOIN investigation_reports r ON r.id = p.report_id
+			JOIN page_versions v ON v.page_id = p.id JOIN agent_runs a ON a.id = v.run_id
+			WHERE r.id = $1 AND a.id = $2`, published, pageRun)
+		check(1, `SELECT count(*) FROM agent_runs WHERE id = $1`, shared)
+		check(0, `SELECT count(*) FROM incident_retention_pending`)
+	}
+}
 
 func TestRetention(t *testing.T) {
 	pool := database.Pool(t)

@@ -32,6 +32,16 @@ func TestMain(m *testing.M) { os.Exit(testDatabase.Run(m)) }
 
 func testDB(t *testing.T) *pgxpool.Pool { return testDatabase.Pool(t) }
 
+func managedAdmin(t *testing.T, pool *pgxpool.Pool, name string) auth.User {
+	t.Helper()
+	user := auth.User{Username: name, Role: "admin"}
+	if err := pool.QueryRow(t.Context(), `INSERT INTO users (username, password_hash, role)
+		VALUES ($1, 'unused', 'admin') RETURNING id`, name).Scan(&user.ID); err != nil {
+		t.Fatal(err)
+	}
+	return user
+}
+
 func latestReconcileJob(t *testing.T, pool *pgxpool.Pool, targetID int64) *jobs.Job[reconcileArgs] {
 	t.Helper()
 	var job jobs.Job[reconcileArgs]
@@ -101,11 +111,8 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	m := New(pool, queue, box, devs, selfApproval.Load, map[string]Source{KindAlertmanager: source}, log)
 	approvals := actions.New(pool, queue, devs, nil, log)
 	approvals.UseManagedDecisions(m.DecideApproval)
-	alice := auth.User{Username: "alice", Role: "admin"}
-	if err := pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('alice', 'x', 'admin') RETURNING id`).Scan(&alice.ID); err != nil {
-		t.Fatal(err)
-	}
-	bob := auth.User{Username: "bob", Role: "admin"}
+	alice := managedAdmin(t, pool, "alice")
+	bob := managedAdmin(t, pool, "bob")
 	operator := auth.User{Username: "operator", Role: "operator"}
 
 	var refusal *Error
@@ -163,11 +170,17 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	// Even if the name changes, both the list and the write path recognize the requester by ID.
 	renamed := alice
 	renamed.Username = "renamed-alice"
+	if _, err := pool.Exec(ctx, `UPDATE users SET username = $1 WHERE id = $2`, renamed.Username, alice.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, total, err := approvals.Awaiting(ctx, renamed, 0); err != nil || total != 0 {
 		t.Fatalf("managed approval in renamed requester's to-do list: %d: %v", total, err)
 	}
 	if _, err := approvals.Decide(ctx, approvalID, renamed, true, ""); !errors.As(err, &actionRefusal) || actionRefusal.Code != "self_approval" {
 		t.Fatalf("proposer approved with a changed username: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET username = $1 WHERE id = $2`, alice.Username, alice.ID); err != nil {
+		t.Fatal(err)
 	}
 	result, err := approvals.Decide(ctx, approvalID, bob, true, "")
 	if err != nil || result.Status != actions.StatusApproved || result.DecidedBy != bob.Username {
@@ -245,6 +258,55 @@ func TestDeliveryApprovalAndExecution(t *testing.T) {
 	auto = false
 	if updated, err := m.updateTarget(ctx, target.ID, &auto, nil, alice); err != nil || updated.AutoApprove {
 		t.Fatalf("could not disable auto-approval: %+v (%v)", updated, err)
+	}
+
+	// Invalidate both a queued delivery Bob approved and an earlier change
+	// that would otherwise create an automatically approved delivery for him.
+	queued := waitForChange("alice", "alice", second.ID)
+	if _, err := m.decide(ctx, queued, bob, true, "reviewed"); err != nil {
+		t.Fatal(err)
+	}
+	auto = true
+	selfApproval.Store(true)
+	if _, err := m.updateTarget(ctx, target.ID, &auto, nil, alice); err != nil {
+		t.Fatal(err)
+	}
+	sourceContent.Store("route: {receiver: picus, group_wait: 55s}\n")
+	if err := m.Changed(ctx, KindAlertmanager, bob.Username); err != nil {
+		t.Fatal(err)
+	}
+	stale := latestReconcileJob(t, pool, target.ID)
+	service := auth.NewService(pool)
+	service.OnDelegationRevoked(WithdrawDeliveriesOf)
+	for _, role := range []string{"operator", "admin"} {
+		if _, err := service.UpdateUser(ctx, alice, bob.ID, auth.UserChange{Role: &role}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.execute(ctx, queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := (reconcileWorker{m}).Work(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	var cancelled, newer, audited int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE id = $1 AND status = 'cancelled'
+			AND result_code = 'user_revoked' AND sealed IS NULL AND decided_by = 'bob'),
+		count(*) FILTER (WHERE id > $1), (SELECT count(*) FROM audit_log
+			WHERE action = 'managed.delivery.cancel' AND detail->>'reason' = 'user_revoked')
+		FROM managed_deliveries`, queued).Scan(&cancelled, &newer, &audited); err != nil ||
+		cancelled != 1 || newer != 0 || audited != 2 || len(devs.writes) != 1 {
+		t.Fatalf("revocation cancelled=%d newer=%d audits=%d writes=%d err=%v", cancelled, newer, audited, len(devs.writes), err)
+	}
+	if err := m.Changed(ctx, KindAlertmanager, bob.Username); err != nil {
+		t.Fatal(err)
+	}
+	if err := (reconcileWorker{m}).Work(ctx, latestReconcileJob(t, pool, target.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM managed_deliveries WHERE id > $1 AND status = 'approved'
+		AND auto_approved AND requested_by = 'bob'`, queued).Scan(&newer); err != nil || newer != 1 {
+		t.Fatalf("fresh grant produced %d approvals: %v", newer, err)
 	}
 }
 
@@ -411,9 +473,10 @@ func TestStaleManagedApprovalIsSuperseded(t *testing.T) {
 				},
 			}, log)
 			if tc.decide {
+				reviewer := managedAdmin(t, pool, "reviewer")
 				for range 2 {
 					var conflict *actions.Error
-					err := m.DecideApproval(ctx, approvalID, auth.User{Username: "reviewer", Role: "admin"}, true, "")
+					err := m.DecideApproval(ctx, approvalID, reviewer, true, "")
 					if !errors.As(err, &conflict) || conflict.Code != "config_changed" || conflict.Status != http.StatusConflict {
 						t.Fatalf("decision on obsolete version: %v", err)
 					}
@@ -466,8 +529,8 @@ func TestOutOfOrderAndLostReceipt(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	m := New(pool, jobs.New(pool, log), box, devs, func() bool { return false }, map[string]Source{KindAlertmanager: source}, log)
-	alice := auth.User{ID: 1, Username: "alice", Role: "admin"}
-	bob := auth.User{ID: 2, Username: "bob", Role: "admin"}
+	alice := managedAdmin(t, pool, "alice")
+	bob := managedAdmin(t, pool, "bob")
 	target, err := m.createTarget(ctx, KindAlertmanager, edgeID, false, alice)
 	if err != nil {
 		t.Fatal(err)
@@ -579,8 +642,8 @@ func TestDisableCancelsQueuedDeliveries(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	m := New(pool, jobs.New(pool, log), box, devs, func() bool { return false }, map[string]Source{KindAlertmanager: source}, log)
-	alice := auth.User{ID: 1, Username: "alice", Role: "admin"}
-	bob := auth.User{ID: 2, Username: "bob", Role: "admin"}
+	alice := managedAdmin(t, pool, "alice")
+	bob := managedAdmin(t, pool, "bob")
 	target, err := m.createTarget(ctx, KindAlertmanager, edgeID, false, alice)
 	if err != nil {
 		t.Fatal(err)

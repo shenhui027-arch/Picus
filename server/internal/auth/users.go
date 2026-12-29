@@ -50,13 +50,45 @@ func (s *Service) OnPasswordReset(hook func(ctx context.Context, tx pgx.Tx, acto
 	s.onPasswordReset = append(s.onPasswordReset, hook)
 }
 
-// OnAdminRevoked registers one or more hooks inside the transaction that demotes or disables an
-// active administrator. Register at startup, before serving.
-func (s *Service) OnAdminRevoked(hooks ...func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
-	s.onAdminRevoked = append(s.onAdminRevoked, hooks...)
+// OnDelegationRevoked hooks run once in the transaction that demotes, disables or resets an account.
+func (s *Service) OnDelegationRevoked(hooks ...func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
+	s.onDelegationRevoked = append(s.onDelegationRevoked, hooks...)
 }
 
-const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password, u.disabled, u.created_at,
+func (s *Service) revokeDelegations(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	if err := RevokeAPITokensOf(ctx, tx, actor, username); err != nil {
+		return err
+	}
+	for _, hook := range s.onDelegationRevoked {
+		if err := hook(ctx, tx, actor, username); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReconcileDelegations consumes the one-time migration markers before the
+// queue starts. A failed hook rolls back both its effects and the marker.
+func (s *Service) ReconcileDelegations(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE users SET delegation_epoch = 1 WHERE delegation_epoch = -1 RETURNING username`)
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := s.revokeDelegations(ctx, tx, "system", name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password, u.delegation_epoch, u.disabled, u.created_at,
 	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now())
 	FROM users u`
 
@@ -64,10 +96,26 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// CanDelegate checks a pinned grant against the live account. In a transaction
+// the shared lock orders the write before or after revocation, never across it.
+func (u User) CanDelegate(ctx context.Context, db rowQuerier, minRole string) (bool, error) {
+	var current User
+	err := db.QueryRow(ctx, `SELECT role FROM users WHERE id = $1
+		AND delegation_epoch = $2 AND NOT disabled AND NOT must_change_password FOR SHARE`,
+		u.ID, u.DelegationEpoch).Scan(&current.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check delegate: %w", err)
+	}
+	return current.Can(minRole), nil
+}
+
 func userRowByID(ctx context.Context, db rowQuerier, id int64) (UserRow, error) {
 	var u UserRow
 	err := db.QueryRow(ctx, userRowSelect+` WHERE u.id = $1`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.Disabled, &u.CreatedAt, &u.Sessions)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.DelegationEpoch, &u.Disabled, &u.CreatedAt, &u.Sessions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UserRow{}, ErrUserNotFound
 	}
@@ -84,7 +132,7 @@ func (s *Service) Users(ctx context.Context) ([]UserRow, error) {
 	users := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.Disabled, &u.CreatedAt, &u.Sessions); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.MustChangePassword, &u.DelegationEpoch, &u.Disabled, &u.CreatedAt, &u.Sessions); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -101,14 +149,14 @@ type Querier interface {
 // who may decide an action request, before the rule that nobody decides their own. Only the fields
 // of User that say who someone is and what they may do are read.
 func Approvers(ctx context.Context, db Querier) ([]User, error) {
-	rows, err := db.Query(ctx, `SELECT id, username, display_name, role FROM users
-		WHERE NOT disabled AND role IN ('operator', 'admin') ORDER BY id`)
+	rows, err := db.Query(ctx, `SELECT id, username, display_name, role, delegation_epoch FROM users
+		WHERE NOT disabled AND NOT must_change_password AND role IN ('operator', 'admin') ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list approvers: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) {
 		var u User
-		err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role)
+		err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.DelegationEpoch)
 		return u, err
 	})
 	if err != nil {
@@ -180,7 +228,7 @@ func lockTarget(ctx context.Context, tx pgx.Tx, id int64) (target UserRow, other
 }
 
 // UpdateUser applies the given fields. Disabling an account also ends its sessions and runs the
-// disable hooks. Demoting or disabling an active administrator runs the admin revocation hooks.
+// disable hooks. Downgrades and disabling invalidate previous delegations.
 // All changes and hook effects commit together.
 func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change UserChange) (UserRow, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -210,16 +258,15 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 	if wasActiveAdmin && (next.Role != "admin" || next.Disabled) && otherAdmins == 0 {
 		return UserRow{}, ErrLastAdmin
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, disabled = $4 WHERE id = $1`,
-		id, next.DisplayName, next.Role, next.Disabled); err != nil {
+	revoke := (next.Disabled && stateChanged) || !next.Can(target.Role)
+	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, disabled = $4,
+		delegation_epoch = delegation_epoch + CASE WHEN $5 THEN 1 ELSE 0 END WHERE id = $1`,
+		id, next.DisplayName, next.Role, next.Disabled, revoke); err != nil {
 		return UserRow{}, fmt.Errorf("update user: %w", err)
 	}
 	if next.Disabled && stateChanged {
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 			return UserRow{}, fmt.Errorf("end sessions: %w", err)
-		}
-		if err := RevokeAPITokensOf(ctx, tx, actor.Username, target.Username); err != nil {
-			return UserRow{}, err
 		}
 		for _, hook := range s.onDisable {
 			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
@@ -227,14 +274,9 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 			}
 		}
 	}
-	if wasActiveAdmin && (next.Role != "admin" || next.Disabled) {
-		if err := RevokeAPITokensOf(ctx, tx, actor.Username, target.Username); err != nil {
+	if revoke {
+		if err := s.revokeDelegations(ctx, tx, actor.Username, target.Username); err != nil {
 			return UserRow{}, err
-		}
-		for _, hook := range s.onAdminRevoked {
-			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
-				return UserRow{}, err
-			}
 		}
 	}
 	if next.DisplayName != target.DisplayName {
@@ -322,11 +364,15 @@ func (s *Service) ResetPasswordByName(ctx context.Context, actor, username, pass
 // finishReset stores the new password, which must be changed at next login, ends the user's sessions,
 // runs the reset hooks, audits and commits.
 func (s *Service) finishReset(ctx context.Context, tx pgx.Tx, actor string, id int64, username string, hash []byte) error {
-	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = FALSE, must_change_password = TRUE WHERE id = $1`, id, string(hash)); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = FALSE, must_change_password = TRUE,
+		delegation_epoch = greatest(delegation_epoch, 0) + 1 WHERE id = $1`, id, string(hash)); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 		return fmt.Errorf("end sessions: %w", err)
+	}
+	if err := s.revokeDelegations(ctx, tx, actor, username); err != nil {
+		return err
 	}
 	for _, hook := range s.onPasswordReset {
 		if err := hook(ctx, tx, actor, id, username); err != nil {

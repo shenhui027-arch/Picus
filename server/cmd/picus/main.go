@@ -305,6 +305,10 @@ func run(path string) error {
 	log.Info("redaction rules", "rules", redact.Default().Rules())
 
 	p.auth = auth.NewService(pool)
+	registerDelegationHooks(p.auth)
+	if err := p.auth.ReconcileDelegations(ctx); err != nil {
+		return fmt.Errorf("reconcile revoked delegations: %w", err)
+	}
 	if err := p.auth.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
 		return err
 	}
@@ -485,8 +489,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	mcpModule.SetStatsLocation(siteZone)
 	mcpModule.UseApprovals(p.actions)
 	p.actions.UseMCP(mcpModule)
-	p.auth.OnUserDisabled(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, actions.WithdrawRequestsOf, imbot.DisableBindingsOf)
-	p.auth.OnAdminRevoked(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, workflows.DisableEnabledBy)
+	p.auth.OnUserDisabled(imbot.DisableBindingsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own
@@ -521,7 +524,6 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), agent.Static(copilotReadTools), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
 	siteNotesModule := sitenotes.New(pool, log)
-	p.auth.OnPasswordReset(p.terminal.VoidWindowsOf)
 	p.wireAssistant(assistantModule, siteNotesModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.

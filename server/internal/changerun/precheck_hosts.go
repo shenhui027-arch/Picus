@@ -108,7 +108,7 @@ func (m *Module) precheck(ctx context.Context, runID, deviceID int64) error {
 	}
 	workers.Wait()
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		current, err := m.loadRun(ctx, tx, run.ID, true)
+		current, err := loadRun(ctx, tx, run.ID, true)
 		if err != nil {
 			return err
 		}

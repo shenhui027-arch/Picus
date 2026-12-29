@@ -513,7 +513,7 @@
     "internal": "Internal platform error",
     "truncated_ref": "The value of {{ref}} was truncated and not used",
     "unknownRefusal": "the approval gate refused it",
-    "on_behalf_restricted": "The account {{on_behalf_of}} that files requests for this workflow is disabled or must change its password; the action was not filed",
+    "on_behalf_restricted": "The delegation from {{on_behalf_of}} is no longer valid. This step was blocked.",
     "agent_cancelled": "The AI analysis stopped",
     "stop": {
       "max_duration": "it reached the time limit",

@@ -80,6 +80,7 @@ type ChangeGroupItem struct {
 // ChangeStepProposal is one step attempt to approve on one host.
 type ChangeStepProposal struct {
 	Requester  auth.User
+	Initiator  auth.User // the original requester, if another operator took over
 	DeviceID   int64
 	DeviceName string
 	Action     string
@@ -118,10 +119,14 @@ func (m *Module) FileChangeStep(ctx context.Context, tx pgx.Tx, p ChangeStepProp
 	if err != nil || !reflect.DeepEqual(steps, p.Steps) {
 		return Request{}, refuse(http.StatusBadRequest, "invalid_params", "变更步骤与动作参数不一致")
 	}
-	return fileChangeRequest(ctx, tx, p.Requester, p.ExpiresAt, p.View, newRequest{
+	n := newRequest{
 		action: p.Action, params: p.Params, steps: steps, risk: a.Risk,
 		deviceID: p.DeviceID, deviceName: p.DeviceName, reason: p.Reason,
-	})
+	}
+	if p.Initiator.ID != 0 && p.Initiator.ID != p.Requester.ID {
+		n.originAuthor, n.originAuthorID = p.Initiator.Username, &p.Initiator.ID
+	}
+	return fileChangeRequest(ctx, tx, p.Requester, p.ExpiresAt, p.View, n)
 }
 
 // FileChangeGroup files the pending group request of a run in tx.
@@ -134,6 +139,9 @@ func (m *Module) FileChangeGroup(ctx context.Context, tx pgx.Tx, p ChangeGroupPr
 }
 
 func fileChangeRequest(ctx context.Context, tx pgx.Tx, user auth.User, deadline time.Time, view ChangeView, n newRequest) (Request, error) {
+	if err := lockOperator(ctx, tx, user); err != nil {
+		return Request{}, err
+	}
 	n.source, n.originKind, n.originID = SourceChangeRun, OriginChangeRun, &view.RunID
 	n.requestedBy, n.requestedByName, n.requestedByID = user.Username, user.DisplayName, &user.ID
 	n.deadline, n.change = &deadline, &view

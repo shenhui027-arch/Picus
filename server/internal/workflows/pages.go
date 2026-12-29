@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/inspections"
@@ -100,6 +101,9 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 	}
 	var result outcome
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := run.origin().CheckWorkflowDelegate(ctx, tx); err != nil {
+			return err
+		}
 		if err := lockRunning(ctx, tx, run.ID); err != nil {
 			return err
 		}
@@ -172,6 +176,9 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 		}
 		return nil
 	})
+	if errors.Is(err, actions.ErrWorkflowDelegate) {
+		return run.restricted()
+	}
 	if err != nil {
 		var issue pages.Issue
 		if errors.As(err, &issue) {

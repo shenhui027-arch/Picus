@@ -453,7 +453,14 @@ func TestChangeNotifiesEnabledChannelsOnly(t *testing.T) {
 
 func TestFailedSendIsRetriedUntilItWorks(t *testing.T) {
 	setup(t)
+	// The test queue makes retries immediately due. Hold the next response
+	// until the first committed failure is observed, even on a fast dispatcher.
+	retry := make(chan struct{}, 1)
+	defer close(retry)
 	flaky := newReceiver(t, func(n int) (int, string) {
+		if n == 2 {
+			<-retry
+		}
 		if n < 3 {
 			return 500, "boom"
 		}
@@ -462,19 +469,18 @@ func TestFailedSendIsRetriedUntilItWorks(t *testing.T) {
 	newChannel(t, "dingtalk", flaky.URL+"/robot/send?access_token=tok", "")
 	commitChange(t, sampleChange(incidents.ChangeCycleOpened, 1))
 
-	// The queue takes a failed job again on a later poll.
-	seen := map[string]bool{}
+	waitFor(t, 40*time.Second, "the first failure to be recorded", func() bool {
+		got := allDeliveries(t)
+		return len(got) == 1 && got[0].Status == "retrying" && got[0].Attempts == 1
+	})
+	retry <- struct{}{}
 	waitFor(t, 40*time.Second, "the third attempt to succeed", func() bool {
 		got := allDeliveries(t)
-		if len(got) != 1 {
-			return false
-		}
-		seen[got[0].Status] = true
-		return got[0].Status == "sent"
+		return len(got) == 1 && got[0].Status == "sent"
 	})
 	delivery := allDeliveries(t)[0]
-	if !seen["retrying"] || delivery.Attempts != 3 || delivery.Error != "" || delivery.SentAt == nil || len(flaky.received()) != 3 {
-		t.Fatalf("seen %v, delivery = %+v, receiver calls = %d", seen, delivery, len(flaky.received()))
+	if delivery.Attempts != 3 || delivery.Error != "" || delivery.SentAt == nil || len(flaky.received()) != 3 {
+		t.Fatalf("delivery = %+v, receiver calls = %d", delivery, len(flaky.received()))
 	}
 }
 

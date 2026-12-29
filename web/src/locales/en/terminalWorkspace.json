@@ -339,7 +339,7 @@
     "scope_changed": "The device's terminal settings changed",
     "terminal_not_requester": "Only the requester can use this window",
     "not_found": "Window not found",
-    "user_revoked": "The requester's access was withdrawn",
+    "user_revoked": "Terminal access was revoked",
     "terminated": "An administrator ended this shell",
     "edge_refused": "The device refused to open a shell",
     "edge_disconnected": "The device disconnected",
@@ -365,7 +365,7 @@
     "exit": "Exit code {{code}}"
   },
   "windowEnd": {
-    "user_revoked": "The requester's account was disabled or their access withdrawn.",
+    "user_revoked": "The requester or approver lost access. Request a new terminal window to continue.",
     "terminated": "An administrator ended this window.",
     "ended_by_user": "The requester ended this window early.",
     "device_removed": "The device was removed.",

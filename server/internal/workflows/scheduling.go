@@ -116,15 +116,15 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 			if w.NextRunAt == nil {
 				continue
 			}
-			restricted, err := delegateRestricted(ctx, tx, w.enabledByID)
+			epoch, allowed, err := enablerEpoch(ctx, tx, w)
 			if err != nil {
 				return err
 			}
-			if restricted {
+			if !allowed {
 				m.log.Warn("skip workflow schedule for restricted delegate", "workflow", id, "on_behalf_of", w.EnabledBy)
 			} else {
 				_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition, trigger: triggerPayload{Type: TriggerSchedule},
-					dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
+					dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID, delegationEpoch: epoch})
 				if err != nil {
 					return err
 				}
