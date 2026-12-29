@@ -47,6 +47,31 @@ func TestAlertSettlementBeforeServingAndRetryAfterTimeout(t *testing.T) {
 	})
 }
 
+func TestJobQueueWaitsForWorkflowRecovery(t *testing.T) {
+	for _, recoveryErr := range []error{nil, errors.New("withdrawal failed")} {
+		recovered, started := false, false
+		err := startJobQueue(t.Context(), func(ctx context.Context) error {
+			if ctx != t.Context() {
+				t.Fatal("workflow recovery lost the startup context")
+			}
+			recovered = recoveryErr == nil
+			return recoveryErr
+		}, func(ctx context.Context) error {
+			if !recovered {
+				t.Fatal("dispatch could claim an orphaned workflow delivery")
+			}
+			if ctx.Done() != nil {
+				t.Fatal("queue attempts must outlive the server stop signal")
+			}
+			started = true
+			return nil
+		})
+		if !errors.Is(err, recoveryErr) || started != (recoveryErr == nil) {
+			t.Fatalf("recovery %v: started=%v, err=%v", recoveryErr, started, err)
+		}
+	}
+}
+
 type shutdownModule struct {
 	httpapi.Module
 	stop func(context.Context)
