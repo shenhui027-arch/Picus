@@ -300,6 +300,39 @@ func TestRetractLegacyDigestRecovery(t *testing.T) {
 	}
 }
 
+func TestRetractAmbiguousLegacyDigestRecovery(t *testing.T) {
+	channel := emailSetup(t, newFakeSMTP(t), 2)
+	ctx := t.Context()
+	// Without a public URL two cycles can have identical entries. Even with
+	// a link, a second copy may belong to an already sent digest.
+	const shared = `{"event":"digest","digest":[
+		{"event":"resolved","title":"恢复","link":""},
+		{"event":"resolved","title":"恢复","link":""}]}`
+	const single = `{"event":"digest","digest":[{"event":"resolved","title":"恢复","link":"/a"}]}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+			(channel_id,event,cycle_id,title,message,status,recipient,attempts) VALUES
+		($1,'resolved',17,'恢复','{"link":""}','digested','ops@example.com',0),
+		($1,'resolved',18,'恢复','{"link":""}','digested','ops@example.com',0),
+		($1,'digest',NULL,'合并',$2,'retrying','ops@example.com',1),
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','dba@example.com',0),
+		($1,'digest',NULL,'合并',$3,'sent','dba@example.com',1),
+		($1,'digest',NULL,'合并',$3,'retrying','dba@example.com',1),
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','ops@example.com',0),
+		($1,'resolved',18,'恢复','{"link":"/a"}','digested','ops@example.com',0),
+		($1,'digest',NULL,'合并',$3,'retrying','ops@example.com',1)`, channel.ID, shared, single); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	var ok bool
+	if err := testPool.QueryRow(ctx, `SELECT count(*)=4 AND bool_and(attempts=1 AND retry_blocked_reason='')
+		AND count(*) FILTER (WHERE status='retrying' AND message=$2::jsonb)=1
+		AND count(*) FILTER (WHERE status='retrying' AND message=$3::jsonb)=2
+		AND count(*) FILTER (WHERE status='sent' AND message=$3::jsonb)=1
+		FROM notify_deliveries WHERE channel_id=$1 AND event='digest'`, channel.ID, shared, single).Scan(&ok); err != nil || !ok {
+		t.Fatalf("retracting one cycle changed an ambiguous legacy digest: %v", err)
+	}
+}
+
 func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
 	smtp := newFakeSMTP(t)
 	channel := emailSetup(t, smtp, 1)
