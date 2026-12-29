@@ -112,16 +112,24 @@ check() {
   server catalog check --config "$config"
 }
 summary() { server config summary --config "$config"; }
-health_url() {
+readiness_url() {
   bind=$(get deploy.ports.http)
   case "$bind" in
     0.0.0.0:*) bind=127.0.0.1:${bind#*:} ;;
     *:*) ;;
     *) bind=127.0.0.1:$bind ;;
   esac
-  url="http://$bind/healthz"
+  url="http://$bind/readyz"
 }
-probe() { curl -q --noproxy '*' -fs --max-time 2 "$url" >/dev/null; }
+probe() {
+  reply=$(curl -q --noproxy '*' -fs --max-time 3 -w ' %{http_code}' "$url") || return 1
+  [ "${reply##* }" = 200 ] || return 1
+  case "$(printf '%s' "${reply% *}")" in
+    '{"status":"ready"}') ;;
+    '{"status":"degraded"}') echo '[DEGRADED] Picus 已就绪，部分可选数据源不可用。' ;;
+    *) return 1 ;;
+  esac
+}
 snapshot=$home/run/config.summary
 case "$cmd" in
   config-check) check ;;
@@ -137,16 +145,16 @@ case "$cmd" in
   stop) systemctl stop "$service" ;;
   status)
     systemctl --no-pager --lines=0 status "$service"
-    health_url
-    probe || die "Picus 健康检查失败"
+    readiness_url
+    probe || die "Picus 未就绪"
     ;;
   start|restart|apply)
     check
-    health_url
+    readiness_url
     action=restart
     if [ "$cmd" = start ]; then
       if systemctl is-active --quiet "$service"; then
-        probe || die "服务已启动，健康检查失败"
+        probe || die "服务已启动，Picus 未就绪"
         exit 0
       fi
       action=start

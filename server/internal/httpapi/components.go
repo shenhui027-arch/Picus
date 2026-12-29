@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"picus/internal/auth"
@@ -45,15 +46,67 @@ type ComponentSource interface {
 	ConfirmDiscovery(context.Context, config.Component) error
 }
 
+func (s *Server) configuredComponents() []config.Component {
+	if s.componentSource != nil {
+		return s.componentSource.Components()
+	}
+	return s.cfg.Components
+}
+
+// The public probe never confirms discovery or discloses addresses and errors.
+// Coalesce concurrent probes, but never cache a successful database check.
+func (s *Server) readiness(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	result, _, _ := s.compFlight.Do("readyz", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), componentTimeout)
+		defer cancel()
+		if time.Since(s.degradedAt) >= componentCacheTTL {
+			s.degraded = s.sourcesDegraded(ctx)
+			s.degradedAt = time.Now()
+		}
+		// Check the database last: a slow optional source must not hide a
+		// database outage that began while callers were waiting on it.
+		if s.pingDatabase == nil || s.pingDatabase(ctx) != nil || ctx.Err() != nil {
+			return "not_ready", nil
+		}
+		if s.degraded {
+			return "degraded", nil
+		}
+		return "ready", nil
+	})
+	code := http.StatusOK
+	if result == "not_ready" {
+		code = http.StatusServiceUnavailable
+	}
+	WriteJSON(w, code, map[string]string{"status": result.(string)})
+}
+
+func (s *Server) sourcesDegraded(ctx context.Context) bool {
+	// Reserve at least half the probe budget for the required database.
+	ctx, cancel := context.WithTimeout(ctx, componentTimeout/2)
+	defer cancel()
+	var down atomic.Bool
+	var probes sync.WaitGroup
+	for _, source := range s.configuredComponents() {
+		if source.Disabled || source.URL == "" || (source.AutoDiscover && !source.Discovered) {
+			continue
+		}
+		probes.Go(func() {
+			if Probe(ctx, s.probeClient, source).Status != "ok" {
+				down.Store(true)
+			}
+		})
+	}
+	probes.Wait()
+	return down.Load()
+}
+
 // componentStatuses probes the database and every configured component at the same time.
 // A component that does not answer within the timeout is reported as down, never as healthy.
 func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
 	defer cancel()
-	components := s.cfg.Components
-	if s.componentSource != nil {
-		components = s.componentSource.Components()
-	}
+	components := s.configuredComponents()
 	statuses := make([]ComponentStatus, len(components)+1)
 	var wait sync.WaitGroup
 	wait.Add(len(statuses))

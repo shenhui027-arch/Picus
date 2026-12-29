@@ -14,8 +14,13 @@ cat >"$home/install.sh" <<'EOF'
 set -eu
 printf '%s\n' "$@" > "$record"
 case $1 in
-  status) echo 'private-stdout'; echo 'private-stderr' >&2 ;;
-  config-check) exit 1 ;;
+  status)
+    echo 'private-stdout'; echo 'private-stderr' >&2
+    case ${cli_test_ready:-} in
+      degraded) echo '[DEGRADED] private-data-source' ;;
+      down) exit 1 ;;
+    esac ;;
+  config-check) [ -n "${cli_test_ready:-}" ] || exit 1 ;;
 esac
 EOF
 record=$work/argv; export record
@@ -46,8 +51,34 @@ tar xzf "$archive"
 grep -Fq '[FAIL] config-check' report.txt
 grep -Fq '[OK] status' report.txt
 if grep -F 'private-' report.txt; then exit 1; fi
+cli_test_ready=degraded "$cli" doctor >doctor.txt
+grep -Fxq '[DEGRADED] status' doctor.txt
+if grep -F 'private-' doctor.txt; then exit 1; fi
+if cli_test_ready=down "$cli" doctor >doctor.txt; then exit 1; fi
+grep -Fxq '[FAIL] status' doctor.txt
 touch "$home/NATIVE"
 if "$cli" upgrade 'candidate pkg' 2>/dev/null; then exit 1; fi
 "$cli" logs --tail 5
 check logs --tail 5
+# Exercise the native probe without installing a unit or invoking systemctl.
+sed -n '/^readiness_url() {/,/^}/p; /^probe() {/,/^}/p' "$repo/deploy/native/install.sh" >native-probe.sh
+. ./native-probe.sh
+get() { echo 0.0.0.0:5280; }
+curl() {
+  for arg do :; done
+  [ "$arg" = http://127.0.0.1:5280/readyz ] || return 1
+  printf '%s\n %s' "$body" "$code"
+}
+readiness_url
+code=200
+body='{"status":"ready"}'
+probe
+body='{"status":"degraded"}'
+probe | grep -q '^\[DEGRADED\] '
+for body in '{"status":"ok"}' '{"status":"not_ready"}' '<html>Picus</html>'; do
+  if probe; then exit 1; fi
+done
+body='{"status":"ready"}'
+code=302
+if probe; then exit 1; fi
 echo 'PASS ops CLI'

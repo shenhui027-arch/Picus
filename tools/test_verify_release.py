@@ -7,11 +7,14 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from verify_release import check_unused, digest, verify_assets, verify_release
+from release_evidence import coverage, operation_catalog, operation_rows
+from verify_release import (acceptance_file, check_previous, check_unused, digest, run_offline, support,
+                            verify_acceptance, verify_assets, verify_release)
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -20,16 +23,183 @@ class ReleaseCheck(unittest.TestCase):
         for tag in ("v1.2.3", "v1.2.3-rc.1", "v1.2.4-0.local.9", "v1.2.4"):
             with self.subTest(tag=tag), patch("verify_release.run", side_effect=[commit, "1.2.3"]) as git, \
                     patch("verify_release.verify_assets", return_value={"tag": tag}) as assets, \
+                    patch("verify_release.verify_acceptance") as acceptance, \
+                    patch("verify_release.check_previous") as previous, \
                     patch("verify_release.check_unused") as remote:
                 if tag == "v1.2.3":
                     self.assertEqual(verify_release("record", "org/project")["tag"], tag)
                     remote.assert_called_once_with("org/project", tag)
+                    previous.assert_called_once_with("org/project", acceptance.return_value)
                 else:
                     with self.assertRaisesRegex(ValueError, "目标版本"):
                         verify_release("record", "org/project")
+                    acceptance.assert_not_called()
                     remote.assert_not_called()
                 git.assert_called_with("git", "show", commit + ":tools/release-version")
                 assets.assert_called_once_with("record", commit)
+
+    def test_offline_cycle_binds_both_originals_and_rejects_incomplete_or_stale_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = root / "picus-0.1.7-linux-amd64.release.json"
+            output = acceptance_file(record)
+            args = SimpleNamespace(offline=root, bash="bash", integration=[], reviewed=[], carry_reason="未改组件")
+
+            def asset(name):
+                path = root / name
+                path.write_bytes(name.encode())
+                (root / (name + ".sha256")).write_text(digest(path) + "  " + name)
+                return digest(path)
+
+            old = asset("picus-0.1.6-linux-amd64.tar.gz")
+            asset("picus-0.1.6-images-amd64.tar.gz")
+            bundle = asset("picus-0.1.7-images-amd64.tar.gz")
+            record.write_text(json.dumps({"arch": "amd64", "bundle_digest": "sha256:" + bundle,
+                                          "image_id": "sha256:" + "2" * 64}))
+            manifest = {"tag": "v0.1.7", "commit": "b" * 40, "assets": {"picus-0.1.7-linux-amd64.tar.gz": "c" * 64}}
+
+            def git(_, cmd, *params):
+                if cmd == "ls-tree":
+                    return "00001_base.sql" + ("\n20261228110400_notify.sql" if params[-1].startswith("b") else "")
+                return {"status": "", "diff": "", "tag": "v0.1.7-rc.2\nv0.1.6", "rev-parse": "a" * 40,
+                        "show": "| Redis | 1 | 6 | read |\n| **合计** | **1** | | |"}[cmd]
+
+            def stage(name, marker, prior=False):
+                return "\t".join((name, "0.1.6" if prior else "0.1.7", "sha256:" + ("1" if prior else "2") * 64,
+                                  "legacy" if prior else "ready", "release-" + marker + "|fixture|2026-01-02 03:04:05",
+                                  "" if name == "fresh" else "release-" + marker + "|failed|f|" + ("legacy" if prior else "-1"),
+                                  "1" if prior else "1,20261228110400"))
+
+            transcript = "\n".join((stage("fresh", "clean"), stage("previous", "before", True),
+                                    stage("upgrade", "before"), stage("changed", "changed"),
+                                    stage("rollback", "before", True), stage("reupgrade", "before")))
+            with patch("verify_release.run", side_effect=git), \
+                    patch("verify_release.candidate_manifest", return_value=manifest), \
+                    patch("verify_release.verify_build") as build, \
+                    patch("verify_release.subprocess.check_output") as dind, \
+                    patch("builtins.print"), \
+                    patch("verify_release.check_unused") as remote:
+                with self.assertRaisesRegex(ValueError, "最终原包"):
+                    verify_release(record, "org/project")
+                remote.assert_not_called()
+                for bad in (transcript.rsplit("\n", 1)[0], transcript.replace("ready", "legacy"),
+                            transcript.replace("ready", "degraded"),
+                            transcript.replace("2" * 64, "3" * 64),
+                            transcript.replace("release-changed", "release-before"),
+                            transcript.replace(stage("rollback", "before", True), stage("rollback", "changed", True)),
+                            transcript.replace("1,20261228110400", "1"),
+                            transcript.replace("|failed|f|-1", "|failed|f|0"),
+                            transcript.replace("|failed|f|legacy", "|failed|f|-1")):
+                    dind.return_value = bad
+                    with self.assertRaises(ValueError):
+                        run_offline(record, args)
+                    self.assertFalse(output.exists())
+                dind.return_value = transcript
+                run_offline(record, args)
+                build.assert_called_with(root / "picus-0.1.6-linux-amd64.tar.gz", "a" * 40, "0.1.6")
+                self.assertIn(old, dind.call_args.args[0])
+                self.assertIn(bundle, dind.call_args.args[0])
+                self.assertEqual(verify_acceptance(record, manifest)["platform_sha256"], old)
+                with self.assertRaisesRegex(ValueError, "不一致"):
+                    verify_acceptance(record, {**manifest, "assets": {**manifest["assets"], "another": "x"}})
+                report = json.loads(output.read_text(encoding="utf-8"))
+                report["cycle"][2]["state"] = "not_ready"
+                output.write_text(json.dumps(report))
+                with self.assertRaisesRegex(ValueError, "升级|upgrade"):
+                    verify_release(record, "org/project")
+                remote.assert_not_called()
+
+    def test_published_predecessor_must_match_asset_and_tag_commit(self):
+        previous = {"version": "0.1.6", "platform": "platform", "platform_sha256": "a" * 64, "commit": "b" * 40}
+        latest = {"tag": "v0.1.6", "assets": [{"name": "platform", "digest": "sha256:" + "a" * 64}]}
+        with patch("verify_release.run", side_effect=[json.dumps(latest), previous["commit"]]):
+            check_previous("org/project", previous)
+        for remote, commit in (({**latest, "tag": "v0.1.5"}, previous["commit"]),
+                               ({**latest, "assets": []}, previous["commit"]), (latest, "c" * 40)):
+            with patch("verify_release.run", side_effect=[json.dumps(remote), commit]), self.assertRaises(ValueError):
+                check_previous("org/project", previous)
+
+    def test_partial_real_records_cannot_promote_missing_or_skipped_support(self):
+        table = "| Redis / Valkey | 2 | 6, 7 | read |\n| **合计** | **2** | | |"
+        catalog = operation_catalog("- id: redis.info\n- id: redis.stats\n- id: other.info\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "skill-clients-core.123"
+            stamp = "<!-- picus-it " + "a" * 40 + " core -->"
+
+            def report(status):
+                path.write_text("header\n---\n| redis | 6 | redis.info | all | 通过 | |\n"
+                                "| redis | 7 | redis.stats | all | " + status + " | |\n" + stamp, encoding="utf-8")
+
+            def read(reviewed, prior=table, commit="a" * 40):
+                return coverage(table, prior, "v0.1.6", commit, "未改范围沿用", reviewed, [path], catalog)["items"]["redis"]
+
+            report("待实测")
+            self.assertEqual(read([])["source"], "v0.1.6")
+            self.assertEqual(read([])["passed_operations"], ["info"])
+            self.assertEqual(read([])["skips"], ["待实测"])
+            with self.assertRaises(ValueError):
+                read(["redis"])
+            with self.assertRaises(ValueError):
+                read([], prior=table.replace("6, 7", "6"))
+            with self.assertRaises(ValueError):
+                read([], commit="b" * 40)
+            report("通过")
+            self.assertEqual(read(["redis"])["source"], "reviewed")
+
+    def test_gate_and_review_count_only_catalog_operations_in_mixed_fixture_reports(self):
+        table = "| Redis / Valkey | 2 | 6, 7 | read |\n| **合计** | **2** | | |"
+        catalog = operation_catalog("- id: redis.info\n- id: redis.stats\n- id: other.info\n")
+        notes = ["header", "---",
+                 "| redis | 9 | Pending PR1/PR8/NR6 native version, ROLE | - | 通过 | 待实测条目 |",
+                 "| redis | 9 | Pending PR8 ROLE | - | primary | 独立主节点 |",
+                 "| redis | 9 | Pending NR2 Valkey keysizes | - | true | 段是否存在 |",
+                 "| redis | 9 | other.info | - | 通过 | |", "| redis | 9 | obsolete | - | 通过 | |"]
+        with self.assertRaisesRegex(ValueError, "目录操作"):
+            operation_rows(notes, {"redis"}, catalog)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "skill-clients-core.123"
+            commit = "a" * 40
+
+            def result(rows, reviewed):
+                path.write_text("\n".join(rows + [f"<!-- picus-it {commit} core -->"]), encoding="utf-8")
+                return coverage(table, table, "v0.1.6", commit, "沿用未测版本", reviewed, [path], catalog)["items"]["redis"]
+
+            with self.assertRaisesRegex(ValueError, "目录操作"):
+                result(notes, [])
+            real = notes + ["| redis | 6 | redis.info | all | 通过 | |",
+                            "| redis | 7 | stats/primary | all | 通过 | |",
+                            "| redis | 7 | info | all | 通过 | |"]
+            self.assertEqual(result(real, [])["source"], "v0.1.6")
+            reviewed = result(real, ["redis"])
+            self.assertEqual(reviewed["source"], "reviewed")
+            self.assertEqual(reviewed["passed_operations"], ["info", "stats"])
+            self.assertEqual(reviewed["observed_versions"], ["6", "7"])
+            self.assertEqual(reviewed["skips"], [])
+            with self.assertRaisesRegex(ValueError, "不足"):
+                result(notes + real[-1:], ["redis"])
+
+    def test_changed_catalog_requires_the_affected_component_only(self):
+        previous = {"version": "0.1.6", "commit": "a" * 40}
+        candidate = {"commit": "b" * 40}
+        table = "| Redis | 2 | 7 | read |\n| nginx | 1 | 1.28 | read |\n| **合计** | **3** | | |"
+        directory = "server/internal/skillops/ops/"
+
+        def git(_, cmd, *params):
+            return {"grep": "- id: redis.info\n- id: redis.cluster_health\n- id: nginx.status",
+                    "show": table, "diff": directory + "redis.yaml"}[cmd]
+
+        with tempfile.TemporaryDirectory() as directory_name, patch("verify_release.run", side_effect=git):
+            path = Path(directory_name) / "skill-clients-core.456"
+            stamp = "<!-- picus-it " + candidate["commit"] + " core -->"
+            first = "header\n---\n| redis | 7 | redis.info | all | 通过 | |\n"
+            path.write_text(first + stamp, encoding="utf-8")
+            for reviewed in ([], ["redis"]):
+                with self.assertRaises(ValueError):
+                    support(previous, candidate, "nginx 未变更", reviewed, [path])
+            path.write_text(first + "| redis | 7 | redis.cluster_health | cluster | 通过 | |\n" + stamp, encoding="utf-8")
+            items = support(previous, candidate, "nginx 未变更", ["redis"], [path])["items"]
+            self.assertEqual(items["redis"]["source"], "reviewed")
+            self.assertEqual(items["nginx"]["source"], "v0.1.6")
 
     def test_existing_and_inaccessible_releases_stop_preflight(self):
         def check(responses):

@@ -12,18 +12,25 @@
 #   B (no route out): install from the offline bundle, then as an unprivileged member of the docker
 #     group without the bundled observability stack
 # Limits: nested Docker is not a systemd host; no firewall, SELinux or real disks are involved.
-# Usage: tools/verify-install.sh [--keep]   (not part of the gate: it takes a quarter of an hour)
+# Usage: tools/verify-install.sh [--keep]   (source rehearsal, not release evidence)
+#        tools/verify-install.sh --release <record> <previous-dir> [coverage options]
 set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
+if [[ ${1:-} == --release && $# -ge 3 ]]; then
+  shift
+  if python3 -c 'import sys' >/dev/null 2>&1; then python_bin=python3; else python_bin=python; fi
+  # The verifier checks the original bytes before starting DinD and validates the complete transcript.
+  exec "$python_bin" -B tools/verify_release.py "$1" --offline "$2" --bash "$BASH" "${:3}"
+fi
 KEEP=0
 if [[ ${1:-} == --keep ]]; then
   KEEP=1
   shift
 fi
-if (( $# )); then
-  echo "Usage: $0 [--keep]" >&2
+if (( $# )) && [[ ${1:-} != --matrix || $# != 11 || $KEEP != 0 ]]; then
+  echo "Usage: $0 [--keep] | --release <record> <previous-dir> --carry-reason <reason> [--integration <report> ...]" >&2
   exit 2
 fi
-ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
 export MSYS_NO_PATHCONV=1
 
 VERIFY_WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-verify-install.XXXXXXXX")
@@ -71,6 +78,38 @@ trap 'exit 143' TERM
 # Use a native absolute path for Docker bind mounts on Git Bash.
 native_work=$(cd "$VERIFY_WORK" && { pwd -W 2>/dev/null || pwd -P; })
 VERIFY_WORK=$native_work
+machine() {  # machine <phase> <network> [dockerd options]
+  local phase=$1 name=$ID-$1 network=$2; shift 2
+  docker volume create "${LABELS[@]}" "$name-data" >/dev/null
+  docker run -d --privileged --name "$name" "${LABELS[@]}" --label "picus.verify.phase=$phase" \
+    --network "$network" -e DOCKER_TLS_CERTDIR= -v "$name-data:/var/lib/docker" \
+    "${machine_options[@]}" docker:27-dind "$@" >/dev/null
+  for _ in $(seq 1 60); do docker exec "$name" docker info >/dev/null 2>&1 && break; sleep 1; done
+  docker exec "$name" docker info >/dev/null
+}
+
+# Internal entry point called only after the release verifier has checked the archives.
+# Both machines start with empty image stores. Never mount the host socket, source or unpacked tree.
+if [[ ${1:-} == --matrix ]]; then
+  shift
+  prev_dir=$1 dist=$2 arch=$3 old=$4 new=$5
+  machine_options=(--pull=never)
+  for pair in "$old" "$new"; do
+    if [[ $pair == "$old" ]]; then base=$prev_dir; else base=$dist; fi
+    for name in "picus-$pair-linux-$arch.tar.gz" "picus-$pair-images-$arch.tar.gz"; do
+      machine_options+=(-v "$base/$name:/input/$name:ro")
+    done
+  done
+  for phase in fresh upgrade; do
+    machine "$phase" none
+    box=$ID-$phase
+    [[ $(docker inspect -f '{{.HostConfig.NetworkMode}}' "$box") == none ]]
+    docker exec -i -e PICUS_PACKAGE_CYCLE=1 "$box" sh -eu -s -- "$phase" "${:3}" < tools/verify-package-cycle.sh
+    docker stop "$box" >/dev/null
+  done
+  exit 0
+fi
+
 SOURCE=$VERIFY_WORK/source
 mkdir "$SOURCE"
 GIT_METADATA=$(git rev-parse --absolute-git-dir)
@@ -88,6 +127,10 @@ cp "$SOURCE/deploy/edge/release.json" "$PICUS_EDGE_RECORD"
 say() { printf '\n=== %s ===\n' "$*"; }
 in_a() { docker exec "$ID-a" sh -c "$1"; }
 in_b() { docker exec "$ID-b" sh -c "$1"; }
+ready() {
+  docker exec -i -e PICUS_PACKAGE_CYCLE=1 "$ID-$1" sh -eu -s -- --check-services "$2" "${3:-full}" \
+    < tools/verify-package-cycle.sh
+}
 must_fail() { if "$@"; then echo "expected a failure: $*"; exit 1; fi; }
 build_release() (
   cd "$SOURCE"
@@ -117,15 +160,7 @@ PKG_NEXT=/dist/picus-$NEXT-linux-$ARCH
 test -f "$PICUS_EDGE_DIST/${PKG##*/}/SHA256SUMS"
 test -f "$PICUS_EDGE_DIST/${BUNDLE##*/}.sha256"
 
-machine() {  # machine <a|b> <network> [dockerd options]
-  local phase=$1 name=$ID-$1 network=$2; shift 2
-  docker volume create "${LABELS[@]}" "$name-data" >/dev/null
-  docker run -d --privileged --name "$name" "${LABELS[@]}" --label "picus.verify.phase=$phase" \
-    --network "$network" -e DOCKER_TLS_CERTDIR= -v "$name-data:/var/lib/docker" \
-    -v "$PICUS_EDGE_DIST:/dist:ro" docker:27-dind "$@" >/dev/null
-  for _ in $(seq 1 60); do docker exec "$name" docker info >/dev/null 2>&1 && break; sleep 1; done
-  docker exec "$name" docker info >/dev/null
-}
+machine_options=(-v "$PICUS_EDGE_DIST:/dist:ro")
 
 say "start machine A and the registry"
 docker volume create "${LABELS[@]}" "$ID-registry-data" >/dev/null
@@ -183,7 +218,8 @@ in_a "cmp /opt/picus/.compose.env /tmp/compose.env.before && cp /tmp/config.firs
 
 say "A: status and login page"
 in_a "$CTL status"
-in_a "wget -q -O - http://127.0.0.1:5280/healthz && wget -q -O /dev/null http://127.0.0.1:5280/"
+ready a 5280
+in_a "wget -q -O /dev/null http://127.0.0.1:5280/"
 # install.sh waits for the platform; Grafana only has to be running by then, so give it a moment.
 in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/health && exit 0; sleep 2; done; exit 1"
 in_a "docker port grafana" | grep '127.0.0.1:5281' >/dev/null
@@ -224,7 +260,7 @@ say "A: a damaged backup leaves the database as it is"
 in_a "cp -R $BACKUP /tmp/cut && head -c 3000 $BACKUP/db.dump > /tmp/cut/db.dump"
 must_fail in_a "$CTL restore /tmp/cut --yes --no-safety-backup"
 test "$(psql_a 'select n from verify_marker')" = 43
-in_a "wget -q -O /dev/null http://127.0.0.1:5280/healthz"
+ready a 5280
 
 say "A: upgrade to the same version sets the edited config aside"
 in_a "sh $PKG/install.sh upgrade --yes"
@@ -237,6 +273,7 @@ test "$(psql_a 'select n from verify_marker')" = 42
 
 say "A: upgrade to the next version, which migrates the database"
 in_a "sh $PKG_NEXT/install.sh upgrade --yes"
+ready a 5280
 in_a 'cd /opt/picus && bin/picus doctor && bin/picus config diff && bin/picus logs --tail 1 picus >/dev/null'
 in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = t
@@ -248,6 +285,7 @@ must_fail in_a "sh $PKG/install.sh upgrade --yes"
 say "A: rollback restores the database from before the upgrade, then starts the old version"
 must_fail in_a "$CTL rollback </dev/null"
 in_a "$CTL rollback --yes"
+ready a 5280
 in_a "$CTL status" | grep "版本：$VERSION" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = f
 test "$(psql_a 'select n from verify_marker')" = 42
@@ -273,6 +311,7 @@ say "A: full restore onto the emptied machine: the backup's application.yaml, th
 in_a "install -m 600 $BACKUP/application.yaml /opt/picus/application.yaml && $INSTALL"
 in_a "test ! -e /opt/picus/catalog.d/host-checks/verify.yaml && test ! -e /srv/picus-data/picus/skills/verify-skill"
 in_a "$CTL restore $BACKUP --full --yes > /tmp/full.out 2>&1 || { cat /tmp/full.out; exit 1; }; cat /tmp/full.out"
+ready a 5280
 test "$(psql_a 'select n from verify_marker')" = 42
 in_a "test -f /opt/picus/catalog.d/host-checks/verify.yaml && test -f /srv/picus-data/picus/skills/verify-skill/SKILL.md"
 in_a "grep -q '技能：备份里有 1 个自定义技能，平台可用 1 个' /tmp/full.out && grep -q '验证通过' /tmp/full.out"
@@ -287,14 +326,16 @@ must_fail in_b "sh $PKG/install.sh install --skip-checks"
 
 say "B: install from the offline bundle"
 in_b "sh $PKG/install.sh install --bundle $BUNDLE --skip-checks"
-in_b "$CTL status && wget -q -O - http://127.0.0.1:5280/healthz"
+in_b "$CTL status"
+ready b 5280
 in_b "$CTL uninstall --yes --purge --confirm-purge picus"
 
 say "B: as a member of the docker group, without the bundled observability stack, on another port"
 in_b "addgroup docker 2>/dev/null; adduser -D -G docker op && chgrp docker /var/run/docker.sock && chmod 660 /var/run/docker.sock"
 OP="sh /home/op/picus/install.sh"
 in_b "su op -c 'sh $PKG/install.sh install --dir /home/op/picus --bundle $BUNDLE --no-observability --port 18080 --project picus-lite --skip-checks'"
-in_b "su op -c '$OP status' && wget -q -O - http://127.0.0.1:18080/healthz"
+in_b "su op -c '$OP status'"
+ready b 18080 lite
 test "$(in_b 'docker ps --format "{{.Names}}" | wc -l' | tr -d '\r ')" = 2
 say "B: the non-root installer can back up and upgrade with Picus-owned UI files"
 docker exec -i "$ID-b" sh -eu <<'EOS'
@@ -312,8 +353,9 @@ EOS
 in_b "su op -c '$OP backup --to /home/op/catalog-backups' && test \"\$(stat -c %U /home/op/picus/application.yaml)\" = op"
 in_b "test -f /home/op/catalog-backups/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml"
 in_b "su op -c 'sh $PKG/install.sh upgrade --dir /home/op/picus --yes'"
+ready b 18080 lite
 in_b "test -f /home/op/picus/backups/upgrade/picus-backup-*/catalog.d/fusion/ui/verify-permissions.yaml && test \"\$(stat -c %U /home/op/picus/catalog.d/README.md)\" = op"
 in_b "su op -c 'test -r /home/op/picus/catalog.d/fusion/ui/verify-permissions.yaml'"
 in_b "su op -c '$OP uninstall --yes --purge --confirm-purge picus-lite'"
 
-say "all passed"
+say "source rehearsal passed (synthetic migration and local builds only)"

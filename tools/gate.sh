@@ -2,10 +2,40 @@
 # The pre-merge gate: secret scan, server vet and tests (against a real PostgreSQL), console type check
 # and build, dependency licenses, compose config, alert rule tests.
 # Go runs in a container, so the host only needs Docker, Node and pnpm.
-# Usage: tools/gate.sh
+# Usage: tools/gate.sh | tools/gate.sh --integration <core|s2a|s2b> [go test -run pattern]
 set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
+if python3 -c 'import sys' >/dev/null 2>&1; then
+  python_bin=python3
+else
+  python_bin=python
+fi
+if (( $# )); then
+  if [[ $1 != --integration || $# -lt 2 || $# -gt 3 || ! $2 =~ ^(core|s2a|s2b)$ ]]; then
+    echo "Usage: $0 | $0 --integration <core|s2a|s2b> [go test -run pattern]" >&2
+    exit 2
+  fi
+  # A targeted run is separate from the merge gate. Never relabel an earlier or empty record.
+  set -eo pipefail
+  revision=$(git rev-parse HEAD)
+  dirty=$(git status --porcelain -- server tools)
+  mkdir -p dist
+  report=$(mktemp "dist/skill-clients-$2.XXXXXXXX")
+  profile=$2
+  [[ $profile != core ]] || profile=
+  ONLY=$profile PICUS_IT_REPORT="$ROOT/$report" bash tools/skill-clients-it.sh "${:3}"
+  "$python_bin" -B tools/release_evidence.py "$report"
+  after=$(git status --porcelain -- server tools)
+  head=$(git rev-parse HEAD)
+  if [[ -n $dirty || -n $after || $head != "$revision" ]]; then
+    echo "仅供开发自测，源码有本地修改或运行中提交发生变化：$report"
+  else
+    printf '\n<!-- picus-it %s %s -->\n' "$revision" "$2" >> "$report"
+    echo "真实依赖记录（仅表中通过项）：$report"
+  fi
+  exit 0
+fi
 FAILS=0
 # Each run logs to its own directory, so gates running side by side do not overwrite each other.
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/picus-gate-logs.XXXXXX") || exit 2
@@ -164,20 +194,15 @@ step deploy/config docker compose -f deploy/compose.yaml --env-file deploy/confi
 step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=0.0.0 DATA_ROOT=/x docker compose -f deploy/compose.yaml \
   -f deploy/compose.release.yaml -f deploy/compose.external-observability.yaml -f deploy/compose.datadir.yaml config -q
 
-# During a --data-dir upgrade, the data directories exist before Compose starts the containers.
-step deploy/upgrade-offline env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
+# These exercise the installer with a Docker double, not an installed release.
+step deploy/upgrade-mock env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
 step deploy/operations env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/test_ops_cli.sh && sh tools/test_layout015.sh'
-if python3 -c 'import sys' >/dev/null 2>&1; then
-  python_bin=python3
-else
-  python_bin=python
-fi
 step deploy/native "$python_bin" -B tools/test_native_release.py
 step release/identity "$python_bin" -B tools/test_verify_release.py
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool "$PROM_IMAGE" test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml
 
-# The image is what actually ships: build it, so a break that only shows inside the container is caught here.
+# Catch image build failures. The final archives are checked separately after packaging.
 # shellcheck source=tools/build-cache.sh
 . tools/build-cache.sh
 pull_base_images deploy/Dockerfile
@@ -188,6 +213,8 @@ step deploy/image env DOCKER_BUILDKIT=1 docker build -q -f deploy/Dockerfile -t 
 docker image rm -f picus-gate:latest >/dev/null 2>&1 || true
 trim_build_cache
 
+echo "SKIP optional component fixtures (select --integration by change scope)"
+echo "SKIP original release install/upgrade/rollback (requires final archives, use verify-install.sh --release)"
 echo "gate: $FAILS failing step(s)"
 if [ "$FAILS" -eq 0 ]; then rm -rf "$LOGS"; else echo "gate: step logs in $LOGS"; fi
 exit $(( FAILS > 0 ))

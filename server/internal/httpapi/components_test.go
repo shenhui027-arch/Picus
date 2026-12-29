@@ -2,13 +2,99 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"picus/internal/config"
 )
+
+func TestReadinessSeparatesCoreAndOptionalFailures(t *testing.T) {
+	var queries atomic.Int32
+	var offline atomic.Bool
+	logs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries.Add(1)
+		if r.URL.Path == "/lose-db" {
+			offline.Store(true)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer logs.Close()
+	database := func(ctx context.Context) error {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > componentTimeout {
+			t.Error("readiness check lacks a short deadline")
+		}
+		if offline.Load() {
+			return errors.New("private connection details")
+		}
+		return nil
+	}
+	cfg := config.Config{Components: []config.Component{
+		{Name: "unset"},
+		{Name: "disabled", URL: logs.URL, Disabled: true},
+		{Name: "undiscovered", URL: logs.URL, AutoDiscover: true},
+	}}
+	check := func(h http.Handler, path string, code int, status string) {
+		t.Helper()
+		got := get(t, h, path)
+		if got.Code != code || strings.TrimSpace(got.Body.String()) != `{"status":"`+status+`"}` {
+			t.Fatalf("%s: %d %s", path, got.Code, got.Body.String())
+		}
+		if path == "/readyz" && got.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("readiness may be cached by a proxy")
+		}
+	}
+	check(New(nil, cfg, "test", nil, slog.Default(), database), "/readyz", 200, "ready")
+	cfg.Components = append(cfg.Components, config.Component{Name: "Loki", URL: logs.URL})
+	h := New(nil, cfg, "test", nil, slog.Default(), database)
+	check(h, "/readyz", 200, "degraded")
+	offline.Store(true)
+	check(h, "/healthz", 200, "ok")
+	check(h, "/readyz", 503, "not_ready")
+	offline.Store(false)
+	check(h, "/readyz", 200, "degraded")
+	if n := queries.Load(); n != 1 {
+		t.Fatalf("expected just one probe of the configured source, got %d", n)
+	}
+	cfg.Components = []config.Component{{Name: "Loki", URL: logs.URL, ProbePath: "/lose-db"}}
+	check(New(nil, cfg, "test", nil, slog.Default(), database), "/readyz", 503, "not_ready")
+}
+
+func TestReadinessBoundsOptionalProbes(t *testing.T) {
+	var calls atomic.Int32
+	var redirected atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/target", http.StatusFound)
+		case "/target":
+			redirected.Store(true)
+			_, _ = w.Write([]byte("{}"))
+		case "/slow":
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * componentTimeout):
+				t.Error("slow optional probe was not cancelled")
+			}
+		}
+	}))
+	defer api.Close()
+	cfg := config.Config{Components: []config.Component{
+		{Name: "Loki", URL: api.URL, ProbePath: "/slow"},
+		{Name: "Tempo", URL: api.URL, ProbePath: "/redirect"},
+	}}
+	h := New(nil, cfg, "test", nil, slog.Default(), func(ctx context.Context) error { return ctx.Err() })
+	got := get(t, h, "/readyz")
+	if calls.Load() != 2 || redirected.Load() || got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != `{"status":"degraded"}` {
+		t.Fatalf("calls = %d, redirect followed = %t, readiness = %d %s", calls.Load(), redirected.Load(), got.Code, got.Body.String())
+	}
+}
 
 func TestLiveSourceLifecycle(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

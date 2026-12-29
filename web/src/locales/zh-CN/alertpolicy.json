@@ -385,10 +385,10 @@
       "interval": "静默时段"
     },
     "subtitle": {
-      "policy": "用自然语言生成路由策略草稿，并基于历史真实告警回放校验分流与 P1 安全影响",
+      "policy": "用自然语言生成路由策略草稿，回放历史告警，查看分流变化和 P1 影响",
       "inhibit": "用自然语言生成告警抑制规则，并回放历史告警核查误抑制与 P1 漏报风险",
       "silence": "用自然语言生成维护静默规则，并基于历史告警预演静默范围与 P1 影响",
-      "interval": "用自然语言生成静默时间窗，并基于历史告警回放验证时段命中与 P1 安全"
+      "interval": "用自然语言生成静默时间窗，回放历史告警，查看时段命中和 P1 影响"
     },
     "modeLabel": "工作模式",
     "mode": {
@@ -473,7 +473,11 @@
     "applyToForm": "填入表单确认保存",
     "kindMismatch": "AI 生成的候选类型为「{{actual}}」，与当前「{{expected}}」表单不匹配，无法直接填入此表单。",
     "impactTitle": "近 {{days}} 天真实告警回放影响",
-    "replayBreakdown": "真实 {{real}} 条 · 合成 {{synthetic}} 条",
+    "replayBreakdown": "历史回放 {{real}} / {{total}} · 合成 {{synthetic}} · 回放中影响未知 {{unknown}}",
+    "coverageUnavailable": "这份结果缺少覆盖信息，无法判断全部 P1 影响。请重新回放。",
+    "targetsTruncated": "仅回放了最近的告警。更早的 {{count}} 条未回放，无法排除其中有 P1 受影响。",
+    "sourcesTruncated": "部分抑制源超出回放上限，无法确认所有 P1 告警的抑制情况。",
+    "noHistoricalTargets": "没有可回放的历史告警，无法判断历史 P1 影响。",
     "risk": {
       "low": "低风险",
       "medium": "中风险",
@@ -484,7 +488,7 @@
     "p1BannerTitle": "高危安全预警：将影响 {{count}} 条 P1 / 严重告警",
     "highRiskBannerTitle": "高危安全预警：候选规则影响面过大",
     "p1BannerFallback": "请仔细核对下方受影响样例，确认不会导致核心 P1 告警漏报。",
-    "p1SafeHint": "P1 安全校验通过：回放期间未发现 P1/critical 告警被误静默、误抑制或丢弃。",
+    "p1SafeHint": "本次回放中未发现受影响的 P1 / 严重告警。",
     "metrics": {
       "totalReplayed": "回放总告警数",
       "rerouted": "分流变更数",
@@ -492,11 +496,11 @@
       "newlyInhibited": "新增抑制数",
       "p1Affected": "受影响 P1 告警"
     },
-    "diffTitle": "回放样例前后对比（变更 {{changed}} / 共 {{total}} 条）",
+    "diffTitle": "回放 {{total}} 条，变更 {{changed}} 条 · 当前显示 {{shown}} 条样例",
     "diffFilter": "样例筛选",
     "filterAll": "全部 ({{count}})",
     "filterChanged": "仅变更 ({{count}})",
-    "noSamples": "近回放窗口内暂无历史告警样本，可切换到「仿真当前草稿」查看校验状态。",
+    "noSamples": "暂无可展示的回放样例。",
     "noChangedSamples": "当前筛选下没有发生行为变更的告警样本。",
     "columns": {
       "alert": "告警名称",

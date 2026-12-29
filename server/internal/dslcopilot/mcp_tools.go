@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -29,7 +30,7 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 		MinRole:     "viewer",
 		Source:      "builtin",
 		ReadOnly:    true,
-		Description: "只读模拟候选 Alertmanager 通知策略（policy）、抑制规则（inhibit）、静默（silence）或静默时间窗（interval）在最近历史告警及合成告警上的路由/静默/抑制影响，自动检测 P1/critical 告警漏报风险。不修改任何线上配置。",
+		Description: "只读模拟候选 Alertmanager 通知策略（policy）、抑制规则（inhibit）、静默（silence）或静默时间窗（interval）。解读时报告 coverage 时间窗、真实回放数与目标总量、目标及抑制源截断和影响未知数。samples 仅为明细样例。缺少覆盖信息或覆盖不完整时，不能由样本中 P1 受影响数为零推断全量安全。",
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -80,8 +81,22 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
-			summary := fmt.Sprintf("回放 %d 条告警，风险等级 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d，影响未知 %d）",
-				res.TotalReplayed, res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount, res.UnknownCount)
+			if !res.Valid {
+				return agent.ToolResult{Content: string(raw), Summary: "候选规则校验失败，未执行回放"}, nil
+			}
+			c := res.Coverage
+			summary := fmt.Sprintf("%s 至 %s，真实目标回放 %d/%d，合成 %d，样本风险 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d，影响未知 %d）",
+				c.WindowStart.Format(time.RFC3339Nano), c.WindowEnd.Format(time.RFC3339Nano), res.RealAlertCount, c.RealAlertTotal, res.SyntheticCount,
+				res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount, res.UnknownCount)
+			if c.TargetsTruncated {
+				summary += "，仅回放最近的目标"
+			}
+			if c.SourcesTruncated {
+				summary += "，抑制源已截断"
+			}
+			if !c.Complete {
+				summary += "，证据不足，无法判断全量 P1 影响"
+			}
 			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
 		},
 	}

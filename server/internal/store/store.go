@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,47 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("open database pool: %w", err)
 	}
 	return pool, nil
+}
+
+// DatabaseReadiness checks the live pool in one read-only statement. Open allows
+// out-of-order migrations, so a high max(version_id) cannot rule out a gap.
+func DatabaseReadiness(pool *pgxpool.Pool) func(context.Context) error {
+	files, err := migrations.ReadDir("migrations")
+	versions := make([]int64, 0, len(files))
+	for _, file := range files {
+		prefix, _, _ := strings.Cut(file.Name(), "_")
+		var version int64
+		version, err = strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			break
+		}
+		versions = append(versions, version)
+	}
+	// PostgreSQL represents a bigint advisory key as two halves, with objsubid=1.
+	lockID := int64(lock.DefaultLockID)
+	return func(ctx context.Context) error {
+		if err != nil || len(versions) == 0 {
+			return errors.New("cannot determine required database migrations")
+		}
+		var ready bool
+		if err := pool.QueryRow(ctx, `SELECT
+			NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean
+			AND EXISTS (SELECT 1 FROM public.schema_lineage WHERE lineage = $1)
+			AND NOT EXISTS (SELECT 1 FROM public.jobs WHERE `+RestoreMarker+`)
+			AND NOT EXISTS (SELECT unnest($2::bigint[]) EXCEPT
+				SELECT version_id FROM public.goose_db_version WHERE is_applied)
+			AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+				WHERE locktype = 'advisory' AND granted AND objsubid = 1
+				AND classid = $3 AND objid = $4
+				AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))`,
+			Lineage, versions, uint32(lockID>>32), uint32(lockID)).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return errors.New("database not ready")
+		}
+		return nil
+	}
 }
 
 func parsePoolConfig(databaseURL string) (*pgxpool.Config, error) {

@@ -88,6 +88,10 @@ rmdir "$TEST_REPO/dist/.release.lock"
 
 run_release || fail 'same commit should reuse a verified release'
 grep -Fq '复用已验证的平台发布包' "$work/out" || fail 'reuse was not reported'
+printf '%s  wrong.tar.gz\n' "${original#sha256:}" > "$archive.sha256"
+if run_release; then fail 'a mismatched platform checksum file must block reuse'; fi
+grep -Fq 'wrong.tar.gz' "$archive.sha256" || fail 'reuse replaced a conflicting checksum file'
+printf '%s  %s\n' "${original#sha256:}" "${archive##*/}" > "$archive.sha256"
 run_release --bundle || fail 'a verified release should allow generating its first bundle'
 run_release --bundle || fail 'a verified bundle should be reused'
 grep -Fq '复用离线镜像包' "$work/out" || fail 'bundle reuse was not reported'

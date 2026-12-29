@@ -52,6 +52,10 @@ type Server struct {
 	compCached []ComponentStatus
 	compAt     time.Time
 	compFlight singleflight.Group
+
+	// Only the "readyz" flight accesses this optional-source snapshot.
+	degraded   bool
+	degradedAt time.Time
 }
 
 func parseTrustedProxies(raw []string) []netip.Prefix {
@@ -71,7 +75,7 @@ func parseTrustedProxies(raw []string) []netip.Prefix {
 	return prefixes
 }
 
-// New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
+// New builds the handler. pingDatabase checks database readiness for /readyz and the component list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
 	s := &Server{
 		auth:           authService,
@@ -88,6 +92,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.HandleFunc("GET /readyz", s.readiness)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	// Logout, me and the password change stay open to an account that must change its password

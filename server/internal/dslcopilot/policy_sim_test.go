@@ -93,6 +93,75 @@ func TestSimulatePolicy_P1SilenceHighRisk(t *testing.T) {
 	}
 }
 
+func TestSimulatePolicyTargetCoverage(t *testing.T) {
+	const candidate = `{"name":"drop-p1","matchers":[{"label":"severity","op":"=","value":"P1"}],"channels":[]}`
+	model := &fakeLLMClient{replies: []string{`{"kind":"policy","explanation":"All P1 alerts are safe","candidate":` + candidate + `}`}}
+	svc := New(Deps{Models: &fakeModels{client: model}}, nil)
+	end := time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return end }
+	start := end.AddDate(0, 0, -7)
+	history := []replayedAlert{normalizeAlert("OnlyP1", "P1", "billing", "", nil, start, false)}
+	svc.alertLoader = func(context.Context, int) ([]replayedAlert, error) { return history, nil }
+	check := func(t *testing.T, svc *Service, n int) {
+		t.Helper()
+		res, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{Kind: "policy", Candidate: json.RawMessage(candidate)})
+		if err != nil || !res.Valid || res.Coverage == nil {
+			t.Fatalf("history=%d: %v, %v", n, res.Issues, err)
+		}
+		c := res.Coverage
+		if !c.WindowStart.Equal(start) || !c.WindowEnd.Equal(end) || c.RealAlertTotal != n ||
+			c.TargetsTruncated != (n > 200) || c.SourcesTruncated || c.Complete != (n <= 200) ||
+			res.TotalReplayed != min(n, 200) || res.RealAlertCount != res.TotalReplayed || res.UnknownCount != 0 || len(res.Samples) != maxSampleOutput {
+			t.Fatalf("history=%d, replayed=%d, coverage=%+v, unknown=%d, examples=%d", n, res.TotalReplayed, c, res.UnknownCount, len(res.Samples))
+		}
+		if n <= 200 {
+			if res.RiskLevel != "high" || res.P1AffectedCount != 1 || res.Samples[0].Alertname != "OnlyP1" || res.Samples[0].AfterAction != "dropped" {
+				t.Fatalf("oldest P1 missed with %d targets: risk=%s, sample=%+v", n, res.RiskLevel, res.Samples[0])
+			}
+		} else if res.P1AffectedCount != 0 || res.RiskLevel != "medium" {
+			t.Fatalf("truncated replay: P1 affected=%d, risk=%s", res.P1AffectedCount, res.RiskLevel)
+		}
+	}
+	for _, n := range []int{199, 200, 201} {
+		for len(history) < n {
+			at := start.Add(time.Duration(len(history)) * time.Minute)
+			history = append(history, normalizeAlert("Noise", "P3", "demo", "", nil, at, false))
+		}
+		check(t, svc, n)
+	}
+	draft, err := svc.DraftPolicy(t.Context(), DraftPolicyRequest{Kind: "policy", Prompt: "check P1"})
+	if err != nil || draft.Simulation == nil || !draft.Simulation.Coverage.TargetsTruncated || draft.Explanation != "" ||
+		!strings.Contains(model.reqs[0].Messages[0].Text, "200/201") {
+		t.Fatalf("draft lost replay scope: explanation=%q err=%v", draft.Explanation, err)
+	}
+	out, err := svc.simulateAlertPolicyTool().Run(t.Context(), auth.User{}, json.RawMessage(`{"kind":"policy","candidate":`+candidate+`}`))
+	var result SimulatePolicyResponse
+	if err != nil || json.Unmarshal([]byte(out.Content), &result) != nil || result.Coverage == nil || result.Coverage.Complete ||
+		result.Coverage.RealAlertTotal != 201 || !strings.Contains(out.Summary, "200/201") || !strings.Contains(out.Summary, "证据不足") {
+		t.Fatalf("tool lost replay scope: %q, %v", out.Summary, err)
+	}
+	t.Run("PostgreSQL", func(t *testing.T) {
+		db := testdb.New("dslcopilot")
+		defer db.Close()
+		pool := db.Pool(t)
+		sqlSvc := New(Deps{Pool: pool}, nil)
+		sqlSvc.now = svc.now
+		added := 0
+		for _, n := range []int{199, 200, 201} {
+			_, err := pool.Exec(t.Context(), `
+				INSERT INTO incidents(group_key,title,severity,status,started_at,last_seen_at)
+				SELECT 'sample-'||i, CASE WHEN i=0 THEN 'OnlyP1' ELSE 'Noise' END,
+				       CASE WHEN i=0 THEN 'P1' ELSE 'P3' END, 'firing', $1::timestamptz + i*interval '1 minute', $2
+				FROM generate_series($3::int, $4::int) i`, start, end, added, n-1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, sqlSvc, n)
+			added = n
+		}
+	})
+}
+
 func TestSimulatePolicy_P1InhibitRegression(t *testing.T) {
 	svc := New(Deps{}, nil)
 	res, err := svc.SimulatePolicy(context.Background(), SimulatePolicyRequest{
@@ -202,7 +271,8 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 		req.SyntheticAlerts = append(req.SyntheticAlerts, SyntheticAlert{Alertname: "Down", Severity: "P1", Service: "db", FiredAt: now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339)})
 	}
 	res, err := svc.SimulatePolicy(t.Context(), req)
-	if err != nil || !res.Valid || res.RealAlertCount != 1 || res.TotalReplayed != 6 || res.NewlyInhibitedCount != 2 || res.P1AffectedCount != 2 || res.UnknownCount != 0 {
+	if err != nil || !res.Valid || res.RealAlertCount != 1 || res.TotalReplayed != 6 || res.NewlyInhibitedCount != 2 || res.P1AffectedCount != 2 || res.UnknownCount != 0 ||
+		res.Coverage.RealAlertTotal != 1 || !res.Coverage.Complete {
 		t.Fatalf("generation replay: %+v, %v", res, err)
 	}
 	for _, sample := range res.Samples {
@@ -210,6 +280,21 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 		if sample.Changed != want {
 			t.Fatalf("wrong source generation: %+v", sample)
 		}
+	}
+	// Sources that started before the window can overflow the index without
+	// truncating targets or making any particular target's outcome unknown.
+	_, err = pool.Exec(t.Context(), `
+		INSERT INTO incidents(group_key,title,severity,status,started_at,last_seen_at)
+		SELECT 'source-'||n,'OlderSource','P3','firing',$1::timestamptz - interval '2 days',$1
+		FROM generate_series(1,$2::int) n`, now, maxSourcesPerRule+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceOnly, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{Kind: "inhibit", LookbackDays: 1,
+		Candidate: json.RawMessage(`{"source":[{"label":"alertname","op":"=","value":"OlderSource"}],"target":[{"label":"alertname","op":"=","value":"Missing"}]}`)})
+	if err != nil || !sourceOnly.Valid || sourceOnly.Coverage.RealAlertTotal != 1 || sourceOnly.Coverage.TargetsTruncated ||
+		!sourceOnly.Coverage.SourcesTruncated || sourceOnly.Coverage.Complete || sourceOnly.UnknownCount != 0 || sourceOnly.RiskLevel != "medium" {
+		t.Fatalf("source-only truncation: %+v, %v", sourceOnly, err)
 	}
 
 	// The incident has since escalated. Its earlier warning keeps its own
@@ -234,14 +319,16 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 		t.Fatalf("later incident severity leaked into history: %+v, %v", silence, err)
 	}
 	req.SyntheticAlerts = []SyntheticAlert{{Alertname: "Down", Severity: "P1", Service: "db", FiredAt: now.Add(-10 * time.Hour).Format(time.RFC3339)}}
-	check := func(wantInhibited, wantUnknown int) {
+	check := func(wantTotal, wantInhibited, wantUnknown int) {
 		t.Helper()
 		got, err := svc.SimulatePolicy(t.Context(), req)
-		if err != nil || got.NewlyInhibitedCount != wantInhibited || got.P1AffectedCount != wantInhibited || got.UnknownCount != wantUnknown || got.RealAlertCount > maxReplayedReal {
+		if err != nil || got.NewlyInhibitedCount != wantInhibited || got.P1AffectedCount != wantInhibited || got.UnknownCount != wantUnknown ||
+			got.RealAlertCount != min(wantTotal, maxReplayedReal) || got.Coverage.RealAlertTotal != wantTotal ||
+			got.Coverage.TargetsTruncated != (wantTotal > maxReplayedReal) || got.Coverage.SourcesTruncated {
 			t.Fatalf("source coverage: %+v, %v", got, err)
 		}
 	}
-	check(1, 0)
+	check(2, 1, 0)
 	_, err = pool.Exec(t.Context(), `
 		INSERT INTO incidents(group_key,title,severity,status,service,started_at,last_seen_at)
 		SELECT 'replay-noise-'||n,'Unrelated','P3','firing','cache',$1::timestamptz - interval '9h' + n*interval '1m',$1
@@ -249,22 +336,23 @@ func TestSimulatePolicyGenerationHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(1, 0)
+	check(202, 1, 0)
 	// Explicit evidence may confirm the exact timestamp previously inferred by reconciliation.
 	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET reconciled_at=ends_at, resolved_received_at=ends_at+interval '1m' WHERE fingerprint='escalated'`); err != nil {
 		t.Fatal(err)
 	}
-	check(1, 0)
+	check(202, 1, 0)
 	// An end copied from receipt time gives only an upper bound, even with no reconciliation.
 	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET reconciled_at=NULL, resolved_received_at=ends_at WHERE fingerprint='escalated'`); err != nil {
 		t.Fatal(err)
 	}
-	check(0, 1)
+	check(202, 0, 1)
 }
 
 func TestSimulatePolicySourceLimitPreservesEarlierEvidence(t *testing.T) {
 	svc := New(Deps{}, nil)
 	start := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return start.Add(time.Hour) }
 	svc.alertLoader = func(context.Context, int) ([]replayedAlert, error) {
 		out := make([]replayedAlert, 0, maxSourcesPerRule+1)
 		for i := 0; i <= maxSourcesPerRule; i++ {
@@ -284,7 +372,8 @@ func TestSimulatePolicySourceLimitPreservesEarlierEvidence(t *testing.T) {
 			{Alertname: "Omitted", Severity: "P1", Service: "db", FiredAt: start.Add(maxSourcesPerRule * time.Second).Format(time.RFC3339)},
 		},
 	})
-	if err != nil || res.RealAlertCount != maxReplayedReal || res.NewlyInhibitedCount != 1 || res.P1AffectedCount != 1 || res.UnknownCount != 1 || res.Samples[0].Alertname != "Earlier" || res.Samples[1].Alertname != "Omitted" || !res.Samples[1].Unknown {
+	if err != nil || res.RealAlertCount != maxReplayedReal || res.NewlyInhibitedCount != 1 || res.P1AffectedCount != 1 || res.UnknownCount != 1 || res.Samples[0].Alertname != "Earlier" || res.Samples[1].Alertname != "Omitted" || !res.Samples[1].Unknown ||
+		!res.Coverage.TargetsTruncated || !res.Coverage.SourcesTruncated || res.Coverage.Complete || res.RiskLevel != "high" {
 		t.Fatalf("incomplete source evidence: %+v, %v", res, err)
 	}
 }

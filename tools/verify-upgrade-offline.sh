@@ -152,13 +152,20 @@ case $1 in
     case "$1 ${2:-}" in
       'version --short') printf '%s\n' 2.30.0 ;;
       'config --services')
-        printf '%s\n' picus-config picus postgres prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana ;;
+        [ -z "${VERIFY_CONFIG_ERROR:-}" ] || exit 1
+        [ -n "${VERIFY_NO_PLATFORM:-}" ] || printf '%s\n' picus
+        printf '%s\n' picus-config postgres prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana
+        [ -z "${VERIFY_EXTRA_SERVICE:-}" ] || printf '%s\n' "$VERIFY_EXTRA_SERVICE" ;;
       'config --images')
         printf '%s\n' "${VERIFY_REGISTRY}picus/picus:$VERIFY_VERSION" "${VERIFY_REGISTRY}alpine:3.21" ;;
+      'ps ' | 'ps -a') ;;
       'ps --status')
         [ -z "${VERIFY_PS_ERROR:-}" ] || exit 1
-        if [ -z "${VERIFY_STOPPED:-}" ] && [ -f "$VERIFY_IMAGES/container" ]; then printf '%s\n' picus; fi
-        printf '%s\n' postgres prometheus alertmanager loki tempo otel-collector grafana ;;
+        for service in picus postgres prometheus alertmanager loki tempo otel-collector grafana; do
+          if [ "$service" = picus ] && { [ -n "${VERIFY_STOPPED:-}" ] || [ ! -f "$VERIFY_IMAGES/container" ]; }; then continue; fi
+          case " ${VERIFY_MISSING_SERVICES:-} " in *" $service "*) continue ;; esac
+          printf '%s\n' "$service"
+        done ;;
       'ps -aq') [ ! -f "$VERIFY_IMAGES/container" ] || printf '%s\n' picus-id ;;
       'ps -q') printf '%s\n' postgres-id ;;
       'exec -T')
@@ -253,7 +260,19 @@ case $1 in
             [ -z "${VERIFY_STOPPED:-}" ] && [ -f "$VERIFY_IMAGES/container" ] || fail '平台已停机'
             shift 3
             picus_volume "$@" ;;
-          'picus wget -q -O') : > "$VERIFY_IMAGES/healthy" ;;
+          'picus wget -q -O')
+            case "$*" in
+              */readyz)
+                case ${VERIFY_READY:-ready} in
+                  unavailable) exit 1 ;;
+                  html) printf '<html>Picus</html>\n'; exit 0 ;;
+                  ready | degraded) printf '{"status":"%s"}\n' "${VERIFY_READY:-ready}" ;;
+                  *) fail '未模拟的就绪状态' ;;
+                esac ;;
+              */healthz) printf '{"status":"ok"}\n' ;;
+              *) fail "未模拟的探针：$*" ;;
+            esac
+            : > "$VERIFY_IMAGES/healthy" ;;
           *) fail "未模拟的 exec：$*" ;;
         esac ;;
       'stop picus')
@@ -502,15 +521,52 @@ assert_unchanged
 [ ! -s "$VERIFY_LOG" ] || fail '升级文件预检调用了 Docker'
 printf '%s\n' '通过：升级文件预检只读，识别恢复锁、版本不匹配和校验异常'
 
+for reply in unavailable html; do
+  setup_install "upgrade-not-ready-$reply" "$old_version"
+  if VERIFY_READY=$reply sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
+    fail '只有存活探针可用时升级不应成功'
+  fi
+  grep -Fq '/readyz' "$VERIFY_LOG" || fail '升级未检查就绪状态'
+  [ "$(cat "$install/previous/VERSION")" = "$old_version" ] || fail '升级未就绪时应保留回退点'
+done
+printf '%s\n' '通过：升级拒绝不可用或只返回首页的就绪探针'
+
+setup_install status-degraded "$VERIFY_VERSION"
+check_degraded() {
+  grep -q '^\[DEGRADED\] ' "$output" || fail '未标明降级'
+  if grep -Eq '所有常驻服务都在运行|就绪检查：通过' "$output"; then fail '降级仍报告全站通过'; fi
+  for name do
+    grep '^\[DEGRADED\] ' "$output" | grep -Fq "$name" || fail "降级未指出缺少 $name"
+  done
+}
+VERIFY_READY=degraded sh "$install/install.sh" status > "$output" 2>&1 || fail '数据源故障阻断了平台'
+check_degraded
+sources='prometheus alertmanager loki tempo grafana'
+VERIFY_MISSING_SERVICES="$sources" sh "$install/install.sh" status > "$output" 2>&1 || fail '可选源未运行阻断了平台'
+check_degraded prometheus alertmanager loki tempo grafana
+if VERIFY_MISSING_SERVICES=loki sh "$install/install.sh" status loki > "$output" 2>&1; then fail '明确指定的 Loki 未运行仍通过'; fi
+grep -Fq 'loki 未就绪' "$output" || fail '未指出指定的 Loki 未运行'
+for required in picus postgres otel-collector; do
+  if VERIFY_MISSING_SERVICES="$required loki" sh "$install/install.sh" status > "$output" 2>&1; then
+    fail "可选源降级掩盖了 $required 故障"
+  fi
+done
+if VERIFY_EXTRA_SERVICE=other sh "$install/install.sh" status > "$output" 2>&1; then fail '未知服务被视为可选'; fi
+if VERIFY_NO_PLATFORM=1 sh "$install/install.sh" status > "$output" 2>&1; then fail '清单缺少平台服务仍通过'; fi
+if VERIFY_CONFIG_ERROR=1 sh "$install/install.sh" status > "$output" 2>&1; then fail '读取服务清单失败仍通过'; fi
+if VERIFY_PS_ERROR=1 sh "$install/install.sh" status > "$output" 2>&1; then fail '读取运行状态失败仍通过'; fi
+printf '%s\n' '通过：仅整站可选观测源缺失允许降级，指定服务、必需服务和 Compose 错误仍阻断'
+
 setup_install upgrade "$old_version"
 sed -e 's/retention_period: 168h/retention_period: "720h" # Site retention/' \
   -e 's/retention_enabled: true/retention_enabled: false/' \
   -e 's|working_directory: /loki/compactor|working_directory: /loki/site-compactor|' \
   "$pkg/config/loki.yaml" > "$install/config/loki.yaml"
-if ! VERIFY_LINEAGE=ok VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
+if ! VERIFY_LINEAGE=ok VERIFY_READY=degraded VERIFY_MISSING_SERVICES=loki VERIFY_LOKI_AT_START="$scenario/loki-at-start.yaml" \
   sh "$pkg/install.sh" upgrade --dir "$install" --yes --wait-timeout 1 > "$output" 2>&1; then
   fail '升级失败'
 fi
+check_degraded loki
 upgrade_events=$(printf '%s\n' 'lineage picus' load 'config compose-env' pg_dump 'decode dump' 'up --no-start' labels 'up -d')
 assert_events "$upgrade_events"
 sed -e 's/retention_period: 168h/retention_period: 720h/' -e 's/retention_enabled: true/retention_enabled: false/' \

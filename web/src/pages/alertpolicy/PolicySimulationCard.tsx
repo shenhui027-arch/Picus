@@ -156,27 +156,29 @@ function sampleRuleNote(sample: PolicySimSample, t: TFunction<'alertpolicy'>): s
   return sample.matched_rule || '—';
 }
 
-/**
- * 7-Day Real Alert Replay Impact Card: summary metrics (tabular-nums), high-risk P1 safety banner,
- * and before/after sample diff table highlighting changed rows.
- */
+export function hasCompleteReplay(simulation: SimulatePolicyResponse): boolean {
+  return simulation.valid && simulation.coverage?.complete === true && simulation.unknown_count === 0;
+}
+
+/** The server caps example rows independently of the historical replay sample. */
 export function SimulationImpactCard({ simulation }: { simulation: SimulatePolicyResponse }) {
   const { t } = useTranslation('alertpolicy');
   const [filter, setFilter] = useState<'all' | 'changed'>('all');
 
   const timezone = useTimezone();
-  const unknown = simulation.unknown_count ?? 0;
-  const incomplete = !simulation.valid || simulation.total_replayed === 0 || unknown > 0;
+  const { coverage, unknown_count: unknown } = simulation;
+  const incomplete = !hasCompleteReplay(simulation);
   const highRisk = simulation.p1_affected_count > 0 || simulation.risk_level === 'high';
-  const changedSamples = simulation.samples.filter(s => s.changed);
-  const rows = filter === 'changed' ? changedSamples : simulation.samples;
+  const changed = simulation.rerouted_count + simulation.newly_silenced_count + simulation.newly_inhibited_count;
+  const rows = filter === 'changed' ? simulation.samples.filter(s => s.changed) : simulation.samples;
+  const showLowRisk = !incomplete && !highRisk && simulation.risk_level === 'low' && simulation.risk_warnings.length === 0;
 
   const metrics = [
     { key: 'total', label: t('ai.metrics.totalReplayed'), value: simulation.total_replayed, accent: 'neutral' as const },
     { key: 'rerouted', label: t('ai.metrics.rerouted'), value: simulation.rerouted_count, accent: simulation.rerouted_count > 0 ? 'info' as const : 'neutral' as const },
     { key: 'silenced', label: t('ai.metrics.newlySilenced'), value: simulation.newly_silenced_count, accent: simulation.newly_silenced_count > 0 ? 'warn' as const : 'neutral' as const },
     { key: 'inhibited', label: t('ai.metrics.newlyInhibited'), value: simulation.newly_inhibited_count, accent: simulation.newly_inhibited_count > 0 ? 'warn' as const : 'neutral' as const },
-    { key: 'p1', label: t('ai.metrics.p1Affected'), value: simulation.p1_affected_count, accent: simulation.p1_affected_count > 0 ? 'bad' as const : incomplete ? 'neutral' as const : 'ok' as const },
+    { key: 'p1', label: t('ai.metrics.p1Affected'), value: simulation.p1_affected_count, accent: simulation.p1_affected_count > 0 ? 'bad' as const : showLowRisk ? 'ok' as const : 'neutral' as const },
   ];
 
   return (
@@ -186,11 +188,16 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
           <h3 className="m-0 text-[13px] font-semibold text-fg">
             {t('ai.impactTitle', { days: simulation.lookback_days })}
           </h3>
-          <span className="text-xs tabular-nums text-dim">
-            {t('ai.replayBreakdown', { real: simulation.real_alert_count, synthetic: simulation.synthetic_count })}
-          </span>
+          {simulation.valid && (
+            <span className="text-xs tabular-nums text-muted">
+              {t('ai.replayBreakdown', {
+                real: simulation.real_alert_count, total: coverage?.real_alert_total ?? '—',
+                synthetic: simulation.synthetic_count, unknown: unknown ?? '—',
+              })}
+            </span>
+          )}
         </div>
-        {incomplete && simulation.risk_level === 'low' ? (
+        {incomplete && !highRisk ? (
           <Badge tone="warn">{t('ai.risk.incomplete')}</Badge>
         ) : (
           <Badge tone={riskTone[simulation.risk_level]}>
@@ -198,6 +205,27 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
           </Badge>
         )}
       </div>
+
+      {coverage && (
+        <p className="m-0 text-xs tabular-nums text-muted">
+          <time dateTime={coverage.window_start}>{formatClock(coverage.window_start, timezone, true)}</time>
+          {' – '}
+          <time dateTime={coverage.window_end}>{formatClock(coverage.window_end, timezone, true)}</time>
+          {timezone && ` (${timezone})`}
+        </p>
+      )}
+
+      {simulation.valid && incomplete && (
+        <div role="status" className="flex flex-col gap-1 text-xs leading-5 text-warn">
+          {!coverage && <span>{t('ai.coverageUnavailable')}</span>}
+          {coverage?.targets_truncated && (
+            <span>{t('ai.targetsTruncated', { count: coverage.real_alert_total - simulation.real_alert_count })}</span>
+          )}
+          {coverage?.sources_truncated && <span>{t('ai.sourcesTruncated')}</span>}
+          {coverage && simulation.real_alert_count === 0 && <span>{t('ai.noHistoricalTargets')}</span>}
+          {unknown != null && unknown > 0 && <span>{t('ai.unknownSamples', { count: unknown })}</span>}
+        </div>
+      )}
 
       {!simulation.valid && simulation.issues.length > 0 && (
         <div role="alert" className="ui-reveal flex flex-col gap-1 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-xs text-bad-text">
@@ -244,11 +272,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
         </div>
       )}
 
-      {unknown > 0 && (
-        <p role="status" className="m-0 text-xs leading-5 text-warn">{t('ai.unknownSamples', { count: unknown })}</p>
-      )}
-
-      {!highRisk && !incomplete && simulation.risk_warnings.length === 0 && (
+      {showLowRisk && (
         <div className="flex items-center gap-2 rounded-lg border border-ok-line bg-ok-soft px-3 py-2 text-xs text-ok">
           <CheckCircle2 size={14} aria-hidden className="shrink-0" />
           <span>{t('ai.p1SafeHint')}</span>
@@ -261,6 +285,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
             key={m.key}
             className={cx(
               'flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 transition-colors motion-fast',
+              m.key === 'total' && 'col-span-2 sm:col-span-1',
               m.accent === 'bad'
                 ? 'border-bad-line bg-bad-soft/70'
                 : m.accent === 'warn'
@@ -293,8 +318,8 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-muted">
-            {t('ai.diffTitle', { changed: changedSamples.length, total: simulation.samples.length })}
+          <span aria-live="polite" className="text-xs font-medium tabular-nums text-muted">
+            {t('ai.diffTitle', { changed, total: simulation.total_replayed, shown: rows.length })}
           </span>
           {simulation.samples.length > 0 && (
             <ToggleChips
@@ -303,8 +328,8 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
               value={[filter]}
               onChange={([v]) => setFilter(v)}
               options={[
-                { value: 'all', label: t('ai.filterAll', { count: simulation.samples.length }) },
-                { value: 'changed', label: t('ai.filterChanged', { count: changedSamples.length }) },
+                { value: 'all', label: t('ai.filterAll', { count: simulation.total_replayed }) },
+                { value: 'changed', label: t('ai.filterChanged', { count: changed }) },
               ]}
             />
           )}

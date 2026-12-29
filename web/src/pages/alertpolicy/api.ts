@@ -292,6 +292,15 @@ export interface SimulatePolicyResponse {
   valid: boolean;
   issues: string[];
   lookback_days: number;
+  // Older replays did not record the historical window or sampling limits.
+  coverage?: {
+    window_start: string;
+    window_end: string;
+    real_alert_total: number;
+    targets_truncated: boolean;
+    sources_truncated: boolean;
+    complete: boolean;
+  };
   total_replayed: number;
   real_alert_count: number;
   synthetic_count: number;

@@ -58,11 +58,23 @@ type PolicySimSample struct {
 	Changed      bool              `json:"changed"`
 }
 
+// ReplayCoverage describes historical targets, independently of synthetic inputs
+// and the smaller list of examples returned for display.
+type ReplayCoverage struct {
+	WindowStart      time.Time `json:"window_start"`
+	WindowEnd        time.Time `json:"window_end"`
+	RealAlertTotal   int       `json:"real_alert_total"`
+	TargetsTruncated bool      `json:"targets_truncated"`
+	SourcesTruncated bool      `json:"sources_truncated"`
+	Complete         bool      `json:"complete"`
+}
+
 // SimulatePolicyResponse summarizes the dry-run replay results and safety evaluation.
 type SimulatePolicyResponse struct {
 	Valid               bool              `json:"valid"`
 	Issues              []string          `json:"issues"`
 	LookbackDays        int               `json:"lookback_days"`
+	Coverage            *ReplayCoverage   `json:"coverage,omitempty"`
 	TotalReplayed       int               `json:"total_replayed"`
 	RealAlertCount      int               `json:"real_alert_count"`
 	SyntheticCount      int               `json:"synthetic_count"`
@@ -131,7 +143,7 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 	res := SimulatePolicyResponse{
 		LookbackDays: lookback,
 		Issues:       []string{},
-		RiskLevel:    "low",
+		RiskLevel:    "medium",
 		RiskWarnings: []string{},
 		Samples:      []PolicySimSample{},
 	}
@@ -163,7 +175,7 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 		afterRules = indexInhibits(cand.afterInhibits)
 		indices = append(beforeRules, afterRules...)
 	}
-	realAlerts, err := s.loadReplayHistory(ctx, lookback, indices)
+	realAlerts, coverage, err := s.loadReplayHistory(ctx, lookback, indices)
 	if err != nil {
 		return SimulatePolicyResponse{}, fmt.Errorf("load recent alerts: %w", err)
 	}
@@ -172,12 +184,16 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 	}
 	targets := append(realAlerts, syntheticAlerts...)
 	res.RealAlertCount = len(realAlerts)
+	res.Coverage = coverage
 	res.SyntheticCount = len(syntheticAlerts)
 	res.TotalReplayed = len(targets)
 	before := evaluateBatch(targets, basePolicies, beforeRules, baseIntervals, nil, "")
 	after := evaluateBatch(targets, cand.afterPolicies, afterRules, cand.afterIntervals, cand.candidateSilence, cand.candidateIntervalName)
 
 	p1Suppressed, p1TargetRisk := tallyReplayDiff(&res, kind, targets, before, after, cand.candidateInhibitTarget)
+	coverage.TargetsTruncated = res.RealAlertCount < coverage.RealAlertTotal
+	coverage.SourcesTruncated = slices.ContainsFunc(indices, func(r *indexedInhibit) bool { return !r.incompleteFrom.IsZero() })
+	coverage.Complete = res.RealAlertCount > 0 && !coverage.TargetsTruncated && !coverage.SourcesTruncated && res.UnknownCount == 0
 	assessPolicyRisk(&res, kind, p1Suppressed, p1TargetRisk, cand.candidateInhibitName)
 	return res, nil
 }
@@ -271,8 +287,10 @@ func tallyReplayDiff(
 }
 
 func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1TargetRisk int, candidateInhibitName string) {
+	if res.Coverage.Complete {
+		res.RiskLevel = "low"
+	}
 	if res.UnknownCount > 0 {
-		res.RiskLevel = "medium"
 		res.RiskWarnings = append(res.RiskWarnings, fmt.Sprintf("有 %d 条告警的抑制源或活动时间覆盖不完整，影响未知，未计入变更统计", res.UnknownCount))
 	}
 	if p1Suppressed > 0 {
@@ -312,11 +330,9 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 	}
 }
 
-func (s *Service) loadRecentAlerts(ctx context.Context, lookbackDays int) ([]replayedAlert, error) {
-	return s.loadReplayHistory(ctx, lookbackDays, nil)
-}
-
-func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indices inhibitIndex) ([]replayedAlert, error) {
+func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indices inhibitIndex) ([]replayedAlert, *ReplayCoverage, error) {
+	end := s.now().UTC().Truncate(time.Microsecond)
+	coverage := &ReplayCoverage{WindowStart: end.AddDate(0, 0, -lookbackDays), WindowEnd: end}
 	if s.alertLoader != nil {
 		recent, err := s.alertLoader(ctx, lookbackDays)
 		recent = slices.Clone(recent)
@@ -325,10 +341,11 @@ func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indic
 			indices.add(a)
 		}
 		slices.Reverse(recent)
-		return recent[:min(len(recent), maxReplayedReal)], err
+		coverage.RealAlertTotal = len(recent)
+		return recent[:min(len(recent), maxReplayedReal)], coverage, err
 	}
 	if s.deps.Pool == nil {
-		return nil, nil
+		return nil, coverage, nil
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -349,21 +366,22 @@ func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indic
 		                     WHEN g.starts_at IS NULL THEN a.reconciled_at END) AS inactive_by,
 		       CASE WHEN (a.status = 'firing' AND COALESCE(g.starts_at, a.starts_at) = a.starts_at)
 		                  OR (a.incident_id IS NULL AND i.status IN ('firing', 'acknowledged'))
-		            THEN now() END AS active_through,
-		       now() - make_interval(days => $1) AS cutoff
+		            THEN $4::timestamptz END AS active_through,
+		       $1::timestamptz AS cutoff
 		  FROM incidents i
 		  LEFT JOIN incident_alerts a ON a.incident_id = i.id
 		  LEFT JOIN incident_alert_generations g ON g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint
 		), ranked AS (
-		    SELECT *, row_number() OVER (ORDER BY fired_at DESC, id DESC, fingerprint) AS rn
+		    SELECT *, row_number() OVER (ORDER BY fired_at DESC, id DESC, fingerprint) AS rn,
+		           count(*) FILTER (WHERE fired_at >= cutoff) OVER () AS target_total
 		      FROM history
-		     WHERE fired_at <= now() AND (fired_at >= cutoff OR ($3 AND COALESCE(ends_at, inactive_by, active_through) > cutoff))
+		     WHERE fired_at <= $4 AND (fired_at >= cutoff OR ($3 AND COALESCE(ends_at, inactive_by, active_through) > cutoff))
 		)
 		SELECT alertname, severity, service, labels, fired_at, ends_at, inactive_by, active_through,
-		       fired_at >= cutoff AND rn <= $2 AS is_target
-		  FROM ranked WHERE $3 OR rn <= $2 ORDER BY rn DESC`, lookbackDays, maxReplayedReal, len(indices) > 0)
+		       fired_at >= cutoff AND rn <= $2 AS is_target, target_total
+		  FROM ranked WHERE $3 OR rn <= $2 ORDER BY rn DESC`, coverage.WindowStart, maxReplayedReal, len(indices) > 0, coverage.WindowEnd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -378,8 +396,8 @@ func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indic
 			endsAt, inactiveBy, activeThrough *time.Time
 			isTarget                          bool
 		)
-		if err := rows.Scan(&alertname, &severity, &service, &labels, &firedAt, &endsAt, &inactiveBy, &activeThrough, &isTarget); err != nil {
-			return nil, err
+		if err := rows.Scan(&alertname, &severity, &service, &labels, &firedAt, &endsAt, &inactiveBy, &activeThrough, &isTarget, &coverage.RealAlertTotal); err != nil {
+			return nil, nil, err
 		}
 		alert := normalizeAlert(alertname, severity, service, "", labels, firedAt, false)
 		alert.EndsAt, alert.inactiveBy = endsAt, inactiveBy
@@ -392,7 +410,7 @@ func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indic
 		}
 	}
 	slices.Reverse(recent)
-	return recent, rows.Err()
+	return recent, coverage, rows.Err()
 }
 
 func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedAlert, []string) {

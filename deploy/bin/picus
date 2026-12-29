@@ -36,8 +36,13 @@ doctor() {
   result=0
   version
   for check in config-check status; do
-    if call "$check" >/dev/null 2>&1; then
-      printf '[OK] %s\n' "$check"
+    if summary=$(call "$check" 2>/dev/null); then
+      # Report only a fixed verdict, never backend output in a support bundle.
+      if [ "$check" = status ] && printf '%s\n' "$summary" | grep -q '^\[DEGRADED\] '; then
+        printf '[DEGRADED] status\n'
+      else
+        printf '[OK] %s\n' "$check"
+      fi
     else
       printf '[FAIL] %s\n' "$check"
       result=1

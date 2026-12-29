@@ -123,6 +123,13 @@ verify_platform() {
     platform_conflict "发布记录缺少平台目录摘要"
   assert_digest "$PLATFORM_ARCHIVE" "$archive_digest" ||
     platform_conflict "平台包缺失或摘要与发布记录不符"
+  # Older local builds predate this companion file. Never replace a conflicting one on reuse.
+  if [ -e "$PLATFORM_ARCHIVE.sha256" ] || [ -L "$PLATFORM_ARCHIVE.sha256" ]; then
+    [ -f "$PLATFORM_ARCHIVE.sha256" ] && [ ! -L "$PLATFORM_ARCHIVE.sha256" ] &&
+      awk -v sha="${archive_digest#sha256:}" -v name="$NAME.tar.gz" \
+        'NR != 1 || NF != 2 || $1 != sha || $2 != name {exit 1} END {if (NR != 1) exit 1}' "$PLATFORM_ARCHIVE.sha256" ||
+      platform_conflict "平台包独立校验文件与发布记录不符"
+  fi
   [ -d "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ] &&
     [ -z "$(find "$PLATFORM_DIR" -type l -print -quit)" ] &&
     assert_digest "$PLATFORM_DIR/SHA256SUMS" "$manifest_digest" &&
@@ -170,14 +177,14 @@ if [ -z "$FORCE_REBUILD" ]; then
     echo "复用已验证的平台发布包：$PLATFORM_ARCHIVE"
     exit 0
   fi
-  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_DIR" "$DIST/$bundle"; do
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_ARCHIVE.sha256" "$PLATFORM_DIR" "$DIST/$bundle"; do
     [ ! -e "$path" ] && [ ! -L "$path" ] || platform_conflict "旧产物缺少平台发布记录"
   done
 else
   if [ -L "$PLATFORM_DIR" ] || { [ -e "$PLATFORM_DIR" ] && [ ! -d "$PLATFORM_DIR" ]; }; then
     platform_conflict "平台发布目录类型不正确"
   fi
-  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$DIST/$bundle"; do
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_ARCHIVE.sha256" "$DIST/$bundle"; do
     if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
       platform_conflict "平台产物类型不正确：$path"
     fi
@@ -464,8 +471,10 @@ assert_release_versions
 docker rm -v "$image_box" > /dev/null
 image_box=""
 
+archive_digest=$(file_digest "$WORK/$NAME.tar.gz")
+printf '%s  %s\n' "${archive_digest#sha256:}" "$NAME.tar.gz" > "$WORK/$NAME.tar.gz.sha256"
 jq -n --arg version "$V" --arg arch "$ARCH" --arg commit "$BUILD_COMMIT" --arg image_id "$image_id" \
-  --arg archive_digest "$(file_digest "$WORK/$NAME.tar.gz")" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
+  --arg archive_digest "$archive_digest" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
   --arg bundle_digest "$bundle_digest" \
   '{version: $version, arch: $arch, commit: $commit, image_id: $image_id, archive_digest: $archive_digest,
     manifest_digest: $manifest_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
@@ -475,6 +484,7 @@ if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
 if [ -n "$FORCE_REBUILD" ]; then rm -rf "$PLATFORM_DIR"; fi
 mv "$OUT" "$PLATFORM_DIR"
 mv -f "$WORK/$NAME.tar.gz" "$PLATFORM_ARCHIVE"
+mv -f "$WORK/$NAME.tar.gz.sha256" "$PLATFORM_ARCHIVE.sha256"
 mv -f "$WORK/platform.json" "$PLATFORM_RECORD"
 echo "发布包：$PLATFORM_ARCHIVE"
 echo "Edge 发布目录：$EDGE_OUT"

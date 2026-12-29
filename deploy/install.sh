@@ -317,7 +317,22 @@ delivery_notice() {
   say "请核对平台启动日志中的初始密码告警和默认模型配置。服务就绪不代表模型连通。"
 }
 
-picus_healthy() { dc exec -T picus wget -q -O /dev/null http://127.0.0.1:8080/healthz > /dev/null 2>&1; }
+picus_ready() {
+  # Only a rollback to a pre-readiness binary may use liveness. A previous
+  # console can serve index.html with HTTP 200 for an unknown /readyz path.
+  if [ "$CMD" = rollback ] && ! release_ge "$to" 0.1.7-0; then
+    reply=$(dc exec -T picus wget -q -O - -T 3 http://127.0.0.1:8080/healthz 2>/dev/null) || return 1
+    [ "$reply" = '{"status":"ok"}' ] || return 1
+    picus_state=legacy
+    return 0
+  fi
+  reply=$(dc exec -T picus wget -q -O - -T 3 http://127.0.0.1:8080/readyz 2>/dev/null) || return 1
+  case "$reply" in
+    '{"status":"ready"}') picus_state=ready ;;
+    '{"status":"degraded"}') picus_state=degraded ;;
+    *) return 1 ;;
+  esac
+}
 
 pg_healthy() {
   id=$(dc ps -q postgres 2> /dev/null) && [ -n "$id" ] &&
@@ -339,6 +354,10 @@ expected_services() {
     say "Compose 配置没有需要检查的服务。" >&2
     return 1
   fi
+  if ! printf '%s\n' "$expected" | grep -Fxq picus; then
+    say "Compose 配置缺少 picus 服务，无法确认平台就绪。" >&2
+    return 1
+  fi
 }
 
 check_services() {
@@ -346,18 +365,42 @@ check_services() {
     say "无法读取正在运行的 Compose 服务。" >&2
     return 1
   fi
-  pending=""
+  pending="" optional_down="" picus_state=""
   for s in $expected; do
-    if ! printf '%s\n' "$running" | grep -Fqx "$s"; then
+    if ! printf '%s\n' "$running" | grep -Fqx -- "$s"; then
+      # Only whole-site operations can tolerate missing data sources. A
+      # targeted command, restore or rollback must satisfy its full contract.
+      case "$CMD:$POS" in
+        start:|restart:|install:|upgrade:|status:)
+          case "$s" in
+            prometheus|loki|tempo|alertmanager|grafana) optional_down="$optional_down $s"; continue ;;
+          esac ;;
+      esac
       pending="$pending $s"
     else
       case $s in
         postgres) pg_healthy || pending="$pending postgres" ;;
-        picus) picus_healthy || pending="$pending picus" ;;
+        picus) picus_ready || pending="$pending picus" ;;
       esac
     fi
   done
   return 0
+}
+
+report_readiness() {
+  if [ -n "$optional_down" ]; then
+    say "[DEGRADED] 未运行的可选观测服务：$optional_down"
+  elif [ -n "$pending" ]; then
+    return 0
+  elif [ "$picus_state" = degraded ]; then
+    say '[DEGRADED] Picus 已就绪，部分可选数据源不可用。'
+  elif [ "$picus_state" = legacy ]; then
+    warn "旧版本没有就绪接口，只确认了进程存活，请另行核验业务数据库。"
+  elif [ -n "${1:-}" ]; then
+    say "$1 已就绪。"
+  else
+    say "就绪检查：通过"
+  fi
 }
 
 wait_healthy() {
@@ -367,10 +410,11 @@ wait_healthy() {
   while :; do
     check_services || return 1
     if [ -z "$pending" ]; then
-      if [ -n "${1:-}" ]; then say "$1 已就绪。"; else say "平台健康检查通过，所有常驻服务都在运行。"; fi
+      report_readiness "${1:-}"
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
+      report_readiness
       say "超过 $WAIT_TIMEOUT 秒仍未就绪的服务：$pending" >&2
       say "查看日志：" >&2
       for s in $pending; do say "  sh $DIR/install.sh logs $s" >&2; done
@@ -1989,6 +2033,7 @@ cmd_service() {
       dc ps -a "$POS"
       check_services || exit 1
       [ -z "$pending" ] || die "$POS 未就绪。"
+      report_readiness "$POS"
       ;;
     stop) dc stop "$POS" ;;
     start | restart)
@@ -2071,12 +2116,12 @@ cmd_status() {
   say "访问地址：$(access_url)"
   expected_services || return 1
   check_services || return 1
+  report_readiness
   if [ -n "$pending" ]; then
-    say "健康检查：不通过，未就绪的服务：$pending" >&2
+    say "就绪检查：不通过，未就绪的服务：$pending" >&2
     for s in $pending; do say "  sh $DIR/install.sh logs $s" >&2; done
     return 1
   fi
-  say "健康检查：通过"
   delivery_notice
 }
 
@@ -2352,7 +2397,7 @@ case $CMD in
   status) cmd_status ;;
   reset-password)
     need_install
-    picus_healthy || die "平台没有在运行，先执行 sh $DIR/install.sh start。"
+    picus_ready || die "平台未就绪，请执行 sh $DIR/install.sh status 查看状态。"
     dc exec -T picus picus users reset-password "${POS:-admin}" || exit 1
     ;;
   logs) cmd_logs ;;

@@ -80,5 +80,5 @@ COPY --from=server /src/server/skills/ /usr/local/share/picus/skills/
 USER picus
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 CMD wget -q -O - http://127.0.0.1:8080/readyz | grep -Fxq -e '{"status":"ready"}' -e '{"status":"degraded"}' || exit 1
 ENTRYPOINT ["picus"]

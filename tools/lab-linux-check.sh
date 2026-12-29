@@ -19,7 +19,7 @@ case "${1:-}" in
     port=${2-5280}
     case "$port" in ''|0*|*[!0-9]*|??????*) usage;; esac
     [ "$port" -le 65535 ] || usage
-    for path in /healthz /api/v1/system/public /; do
+    for path in /healthz /readyz /api/v1/system/public /; do
       response=$(curl -q -sS --noproxy '*' --max-time 5 -w '\n%{http_code} %{time_total}' "http://127.0.0.1:$port$path")
       result=$(printf '%s\n' "$response" | tail -n 1)
       echo "$path $result"
@@ -27,6 +27,13 @@ case "${1:-}" in
       # A reverse proxy may return its landing page with HTTP 200 for every path.
       case "$path" in
         /healthz) pattern='^[[:space:]]*\{[[:space:]]*"status"[[:space:]]*:[[:space:]]*"ok"[[:space:]]*\}[[:space:]]*$' ;;
+        /readyz)
+          case "$(printf '%s\n' "$response" | sed '$d')" in
+            '{"status":"ready"}') ;;
+            '{"status":"degraded"}') echo '[DEGRADED] optional data sources unavailable' ;;
+            *) echo "Unexpected Picus response at $path" >&2; exit 1 ;;
+          esac
+          continue ;;
         /api/v1/system/public) pattern='"site"[[:space:]]*:[[:space:]]*\{[[:space:]]*"name"[[:space:]]*:' ;;
         /) pattern='id="root"' ;;
       esac

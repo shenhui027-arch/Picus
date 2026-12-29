@@ -670,7 +670,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 	defer cancelServe()
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.New(p.auth, cfg, version, web.Console(), log, pool.Ping, modules...),
+		Handler:           httpapi.New(p.auth, cfg, version, web.Console(), log, store.DatabaseReadiness(pool), modules...),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}

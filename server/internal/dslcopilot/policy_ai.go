@@ -137,6 +137,11 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 	if len(draft.Candidate) == 0 {
 		draft.Candidate = json.RawMessage(`{}`)
 	}
+	// The explanation was generated before replay. Never let it override
+	// missing coverage or a risk actually identified by the simulation.
+	if sim == nil || !sim.Valid || !sim.Coverage.Complete || sim.RiskLevel != "low" {
+		draft.Explanation = ""
+	}
 	return DraftPolicyResponse{
 		Kind:        draft.Kind,
 		Explanation: draft.Explanation,
@@ -203,7 +208,7 @@ func (s *Service) buildPolicyDraftContext(ctx context.Context, lookbackDays int)
 		b.WriteString("- Available notification channels: * (all enabled channels)\n")
 	}
 
-	if alerts, err := s.loadRecentAlerts(ctx, lookbackDays); err == nil && len(alerts) > 0 {
+	if alerts, coverage, err := s.loadReplayHistory(ctx, lookbackDays, nil); err == nil {
 		alertnames := make([]string, 0)
 		services := make([]string, 0)
 		severities := make([]string, 0)
@@ -218,8 +223,11 @@ func (s *Service) buildPolicyDraftContext(ctx context.Context, lookbackDays int)
 				severities = append(severities, a.Severity)
 			}
 		}
-		fmt.Fprintf(&b, "- Recent alerts (%d days, %d rows): severities=%v, alertnames=%v, services=%v\n",
-			lookbackDays, len(alerts), severities, alertnames, services)
+		fmt.Fprintf(&b, "- Historical label examples only (%s to %s, latest %d/%d real targets, lists capped): severities=%v, alertnames=%v, services=%v\n",
+			coverage.WindowStart.Format(time.RFC3339Nano), coverage.WindowEnd.Format(time.RFC3339Nano),
+			len(alerts), coverage.RealAlertTotal, severities, alertnames, services)
+	} else {
+		b.WriteString("- Historical alerts unavailable.\n")
 	}
 	return b.String()
 }
@@ -263,6 +271,7 @@ func buildPolicyDraftSystemPrompt(lang string) string {
 		"All regex matchers (for policy and inhibit) MUST use Go RE2 syntax (never PCRE lookahead/lookbehind).",
 		"IMPORTANT: For kind=\"silence\", Picus silences ONLY support exact \"=\" and \"!=\" matchers (NEVER \"=~\", \"!~\", or is_regex:true), MUST use unique label names (no duplicate label names), and MUST include at least one \"=\" matcher.",
 		"Never silence, inhibit, or drop P1/critical alerts unless the user explicitly demands it.",
+		"Explain only the draft's intent. Replay runs later. Never infer safety, P1 impact, or the absence of an alert from these limited examples.",
 		"Candidate schemas:",
 		`- policy: {"name":"slug","parent":"default","order":10,"matchers":[{"label":"severity","op":"=","value":"warning"}],"channels":["channel-name"],"continue":false,"group_by":["alertname","service"],"group_wait":"30s","group_interval":"5m","repeat_interval":"4h","mute_time_intervals":[]}`,
 		`- inhibit: {"name":"slug","source":[{"label":"severity","op":"=","value":"critical"}],"target":[{"label":"severity","op":"=","value":"warning"}],"equal":["alertname","instance"],"enabled":true}`,
