@@ -255,5 +255,13 @@ func (a apmArgs) targets(out map[string]json.RawMessage) []agent.Target {
 		}
 	}
 	add(a.Service, a.Namespace, a.Environment)
+	// Only these service selectors apply the OTel instance filter. Other
+	// views may accept the argument without narrowing the returned data.
+	switch a.View {
+	case "endpoints", "instances", "latency", "baseline", "coverage", "alert-templates":
+		if a.Instance != "" && len(targets) != 0 {
+			targets[0].Labels["service_instance_id"] = a.Instance
+		}
+	}
 	return targets
 }

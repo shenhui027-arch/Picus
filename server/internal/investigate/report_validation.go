@@ -73,6 +73,18 @@ func observes(source agent.Step) bool {
 		return measured
 	}
 	raw := strings.TrimSpace(source.ResultContent())
+	if source.Name == "query_apm" {
+		// Capabilities and rule templates describe what can be queried, even
+		// when they carry the service and window. Older records may retain
+		// the structured view only in the result.
+		var apm struct{ View string }
+		if json.Unmarshal(source.Arguments, &apm) != nil || apm.View == "" {
+			_ = json.Unmarshal([]byte(raw), &apm)
+		}
+		if apm.View == "capabilities" || apm.View == "alert-templates" {
+			return false
+		}
+	}
 	if source.Name == "trace_error_summary" || source.Name == "service_anomalies" {
 		// Older replays may have no Observation. Require the archived payload
 		// to establish that an object in the target scope was actually judged.
