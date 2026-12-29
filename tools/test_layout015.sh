@@ -13,6 +13,7 @@ for name in picus start.sh stop.sh restart.sh status.sh; do
   printf '%s\n' '#!/bin/sh' 'echo ok' > "$pkg/bin/$name"
 done
 printf '%s\n' '0.1.5' > "$pkg/VERSION"
+(cd "$pkg" && sha256sum VERSION >SHA256SUMS)
 echo 'host: localhost' > "$site/application.yaml"
 printf '%s\n' COMPOSE_PROJECT_NAME=testing COMPOSE_FILE=compose.yaml > "$site/.compose.env"
 
@@ -20,9 +21,14 @@ printf '%s\n' COMPOSE_PROJECT_NAME=testing COMPOSE_FILE=compose.yaml > "$site/.c
 (
   eval "$(sed '/^CMD=/,$d' "$pkg/install.sh")"
   PKG=$pkg DIR=$site CMD=install VERSION=0.1.5
+  sum=$(sha256sum < "$PKG/SHA256SUMS")
+  VERIFIED_MANIFEST=sha256:${sum%% *}
+  printf '%040d\n' 1 > "$DIR/BUILD_COMMIT"
+  printf 'sha256:%064d\n' 2 > "$DIR/PACKAGE_MANIFEST_DIGEST"
   check_layout
   check_cli "$PKG"
   copy_release keep
+  [ ! -e "$DIR/BUILD_COMMIT" ] && [ "$(cat "$DIR/PACKAGE_MANIFEST_DIGEST")" = "$VERIFIED_MANIFEST" ] || exit 1
   echo edited >> "$DIR/conf/application.yaml"
   copy_release keep
   grep -Fxq edited "$DIR/application.yaml"
@@ -30,6 +36,9 @@ printf '%s\n' COMPOSE_PROJECT_NAME=testing COMPOSE_FILE=compose.yaml > "$site/.c
   [ -f "$DIR/conf/application.example.yaml" ] && [ -d "$DIR/conf/catalog.d" ]
   [ -d "$DIR/conf/observability" ] && [ -f "$DIR/lib/compose/compose.yaml" ]
   cmp "$DIR/run/compose.env" "$DIR/.compose.env"
+  ln -s "$DIR/application.yaml" "$DIR/BUILD_COMMIT.tmp"
+  if (check_layout) 2>/dev/null; then exit 1; fi
+  rm "$DIR/BUILD_COMMIT.tmp"
 )
 cat > "$work/bin/docker" <<'DOCKER'
 #!/bin/sh

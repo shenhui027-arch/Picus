@@ -207,6 +207,19 @@ step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config
 . tools/build-cache.sh
 pull_base_images deploy/Dockerfile
 step deploy/image env DOCKER_BUILDKIT=1 docker build -q -f deploy/Dockerfile -t picus-gate:latest .
+# Exercise the inventory collector on the same bytes as the image gate. Final
+# notice reconciliation additionally needs the release archives and reviewed ZIP.
+check_distribution() (
+  set -o pipefail
+  local box arch
+  box=$(docker create picus-gate:latest) || return 1
+  trap 'docker rm -v "$box" >/dev/null' EXIT
+  arch=$(docker image inspect -f '{{.Architecture}}' picus-gate:latest) || return 1
+  MSYS_NO_PATHCONV=1 docker cp "$box:/usr/local/share/picus/distribution" - |
+    tar -xf - -C "$LOGS" || return 1
+  "$python_bin" -B tools/distribution.py collect "$LOGS/distribution" "$arch"
+)
+step deps/distribution check_distribution
 # The image is only checked, so it goes; the build cache is trimmed to its cap and the base images stay
 # (see tools/build-cache.sh), so the next gate rebuilds only what changed. A trim leaves alone what a
 # build running at the same time is using.

@@ -6,6 +6,12 @@ import re
 import sys
 
 
+def distribution_changes(current, previous):
+    """A predecessor without an inventory is not an empty release."""
+    return {"added": sorted(current.keys() - previous.keys()) if previous is not None else None,
+            "removed": sorted(previous.keys() - current.keys()) if previous is not None else None}
+
+
 def check_cycle(rows, previous, candidate):
     """Compare every observation with the fixed fixture and both source trees."""
     expected = [

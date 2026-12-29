@@ -28,9 +28,22 @@ EOF
   fi
 }
 call() { sh "$backend" "$@" --dir "$home"; }
+# Only these public, single-line release identifiers may enter support reports.
+release_field() {
+  if [ -f "$home/$1" ] && [ ! -L "$home/$1" ] &&
+      value=$(awk 'NR > 1 {exit 1} {print}' "$home/$1" 2>/dev/null) &&
+      printf '%s\n' "$value" | LC_ALL=C grep -Eqx "$2"; then
+    printf '%s\n' "$value"
+  else
+    printf 'unknown\n'
+  fi
+}
 version() {
-  printf 'Picus %s (%s)\n' "$(cat "$home/VERSION")" "$mode"
-  if [ -s "$home/EDGE_VERSION" ]; then printf 'Bundled Edge %s\n' "$(cat "$home/EDGE_VERSION")"; fi
+  semver='[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)*'
+  printf 'Picus %s (%s)\n' "$(release_field VERSION "$semver")" "$mode"
+  if [ -s "$home/EDGE_VERSION" ]; then printf 'Bundled Edge %s\n' "$(release_field EDGE_VERSION "$semver")"; fi
+  printf 'Build commit: %s\n' "$(release_field BUILD_COMMIT '(dirty-)?([0-9a-f]{40}|[0-9a-f]{64})')"
+  printf 'Package manifest digest: %s\n' "$(release_field PACKAGE_MANIFEST_DIGEST 'sha256:[0-9a-f]{64}')"
 }
 doctor() {
   result=0

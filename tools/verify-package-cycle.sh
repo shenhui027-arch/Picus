@@ -62,6 +62,12 @@ operate() {
     --bundle "/packages/picus-$version-images-$arch.tar.gz" "$@" </dev/null >&2
 }
 sql() { docker exec postgres psql -X -v ON_ERROR_STOP=1 -U picus -d picus -Atqc "$1"; }
+installed_record() (
+  cd "$1"
+  for field in VERSION BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    [ ! -f "$field" ] || sha256sum "$field"
+  done
+)
 seed() {
   sql "UPDATE site_notes SET content='release-$1', updated_by='fixture',
        updated_at='2026-01-02 03:04:05+00' WHERE id=1" >/dev/null
@@ -92,7 +98,12 @@ checkpoint() {
   docker inspect --type container -f '{{.Config.Image}} {{.Image}}' picus picus-config postgres \
     prometheus alertmanager-config alertmanager loki tempo-init tempo otel-collector grafana >/tmp/images
   if [ "$version" = "$new" ]; then
-    lock=/packages/picus-$version-linux-$arch/images/LOCK
+    package=/packages/picus-$version-linux-$arch
+    cmp "$package/BUILD_COMMIT" /opt/picus/BUILD_COMMIT
+    manifest_sum=$(sha256sum < "$package/SHA256SUMS")
+    test "$(cat /opt/picus/PACKAGE_MANIFEST_DIGEST)" = "sha256:${manifest_sum%% *}"
+    if [ "$stage" != fresh ]; then installed_record /opt/picus/previous | cmp /tmp/original-record -; fi
+    lock=$package/images/LOCK
     awk 'NR == FNR {want[$3]=$4; next}
       !($1 in want) || $2 != want[$1] {exit 1}
       {seen[$1]=1}
@@ -101,8 +112,10 @@ checkpoint() {
     inputs=sha256:${inputs%% *}
   elif [ "$stage" = previous ]; then
     cp /tmp/images /tmp/original-images
+    installed_record /opt/picus >/tmp/original-record
   else
     cmp /tmp/original-images /tmp/images
+    installed_record /opt/picus | cmp /tmp/original-record -
   fi
   row=$(sql "SELECT content,updated_by,updated_at AT TIME ZONE 'UTC' FROM site_notes WHERE id=1")
   delivery=$(sql "SELECT d.title,d.status,c.enabled,COALESCE(to_jsonb(d)->>'target_revision','legacy')

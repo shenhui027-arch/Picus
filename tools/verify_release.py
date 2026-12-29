@@ -10,7 +10,9 @@ import sys
 import tarfile
 import zipfile
 
-from release_evidence import check_cycle, coverage, operation_catalog
+from release_evidence import check_cycle, coverage, distribution_changes, operation_catalog
+from distribution import (ARCHES, MANIFEST, bundle_images, inventory, manifest_files, native_view,
+                          package_check, reconcile, unique)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -38,16 +40,6 @@ def check_unused(repo, tag):
         raise ValueError("已有同版本发布或草稿 " + tag)
 
 
-def manifest_files(data):
-    entries = {}
-    for line in data.decode().splitlines():
-        sha, _, name = line.partition("  ")
-        if not name or name in entries or not re.fullmatch(r"[0-9a-f]{64}", sha):
-            raise ValueError("归档内清单格式无效或包含重名文件")
-        entries[name] = sha
-    return entries
-
-
 def verify_build(archive, commit, version, *, native_arch=None, expected=None):
     root = archive.name[:-len(".tar.gz")]
     wanted = {"BUILD_COMMIT": commit, "VERSION": version, "EDGE_VERSION": version}
@@ -55,10 +47,16 @@ def verify_build(archive, commit, version, *, native_arch=None, expected=None):
         wanted["NATIVE"] = native_arch
     executable = "bin/picus-server" if native_arch else "images/picus-" + version + ".tar.gz"
     required = {"install.sh", "bin/picus", executable, "SHA256SUMS", *wanted}
-    # Only the new candidate carries the lock. The previous original has its own installer.
+    # Only new candidates require inventory. Do not rewrite previous original assets.
+    if expected or native_arch:
+        required.add(MANIFEST)
+        prefix = "lib/edge/" if native_arch else "edge/"
+        required.update(prefix + "picus-edge-linux-" + cpu for cpu in ARCHES)
     if expected:
         required.update(("images/LOCK", "images/verify.sh"))
+        required.update(f"edge/picus-edge-{version}-linux-{cpu}.tar.gz" for cpu in ARCHES)
     declared, actual = {}, {}
+    distribution = lock = None
     with tarfile.open(archive, "r|gz") as files:
         for member in files:
             if member.name == root and member.isdir():
@@ -71,16 +69,23 @@ def verify_build(archive, commit, version, *, native_arch=None, expected=None):
                 continue
             if not member.isfile() or name in actual:
                 raise ValueError(archive.name + " 内存在异常或重名文件")
-            if expected and name.startswith("images/") and name not in required:
-                raise ValueError(archive.name + " 的公开平台包不应包含额外镜像 " + name)
+            if expected or native_arch:
+                if (name.startswith(("images/", "edge/", "lib/edge/")) and name not in required
+                        and name not in (expected or {}) and name != ("lib/edge/EDGE_VERSION" if native_arch else "edge/SHA256SUMS")):
+                    raise ValueError(archive.name + " 不应包含额外的镜像或 Edge 文件 " + name)
             if name in required and member.size == 0:
                 raise ValueError(archive.name + " 内缺少有效的 " + name)
             source = files.extractfile(member)
-            if name == "SHA256SUMS":
+            if name in ("SHA256SUMS", MANIFEST, "images/LOCK"):
                 if member.size > 16 * 1024 * 1024:
                     raise ValueError(archive.name + " 内清单过大")
                 data = source.read()
-                declared = manifest_files(data)
+                if name == "SHA256SUMS":
+                    declared = manifest_files(data)
+                elif name == MANIFEST:
+                    distribution = json.loads(data, object_pairs_hook=unique)
+                else:
+                    lock = data
                 actual[name] = hashlib.sha256(data).hexdigest()
             elif name in wanted:
                 data = source.read(257)
@@ -96,6 +101,9 @@ def verify_build(archive, commit, version, *, native_arch=None, expected=None):
     del actual["SHA256SUMS"]
     if actual != declared:
         raise ValueError(archive.name + " 内文件与清单不一致")
+    if expected or native_arch:
+        package_check(distribution, version, native_arch or root.rsplit("-", 1)[-1], actual, lock)
+    return distribution
 
 
 def checked_digest(file):
@@ -140,11 +148,25 @@ def verify_assets(record, commit):
     if not all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in (manifest_digest, image_lock)):
         raise ValueError("缺少平台或镜像清单摘要")
     # Check the bytes that will be published, not a mutable unpacked directory.
-    verify_build(dist / (platform + ".tar.gz"), commit, version, expected={
+    distribution = verify_build(dist / (platform + ".tar.gz"), commit, version, expected={
         "SHA256SUMS": manifest_digest[7:], "edge/" + edge: assets[edge], "images/LOCK": image_lock[7:],
     })
-    verify_build(dist / native, commit, version, native_arch=arch)
-    return {"tag": "v" + version, "commit": commit, "assets": assets}
+    installed = verify_build(dist / native, commit, version, native_arch=arch)
+    if installed != native_view(distribution):
+        raise ValueError("原生包分发清单与平台包不一致")
+    images, bundle_sha = set(), None
+    if data.get("bundle_digest"):
+        bundle = dist / f"picus-{version}-images-{arch}.tar.gz"
+        bundle_sha = checked_digest(bundle)
+        if "sha256:" + bundle_sha != data["bundle_digest"]:
+            raise ValueError("候选离线镜像包与发布记录不匹配")
+        images = bundle_images(bundle, distribution, full=True)
+    report = reconcile(distribution, dist / notices, images)
+    if report["pending"]:
+        raise ValueError("缺少有效的第三方声明或待确认：" + ", ".join(report["pending"]))
+    report["native_external"] = installed["external"]
+    report["bundle_sha256"] = bundle_sha
+    return {"tag": "v" + version, "commit": commit, "assets": assets, "distribution": report}
 
 
 def candidate_manifest(record):
@@ -180,8 +202,8 @@ def sources(record, manifest):
     candidate["image_id"] = data["image_id"]
     candidate["image_lock_digest"] = data["image_lock_digest"]
     candidate["platform_sha256"] = manifest["assets"][candidate["platform"]]
-    candidate["bundle_sha256"] = checked_digest(record.parent / candidate["bundle"])
-    if data["bundle_digest"] != "sha256:" + candidate["bundle_sha256"]:
+    candidate["bundle_sha256"] = manifest["distribution"]["bundle_sha256"]
+    if not candidate["bundle_sha256"] or data["bundle_digest"] != "sha256:" + candidate["bundle_sha256"]:
         raise ValueError("候选离线镜像包与发布记录不匹配，请用 release.sh --bundle")
     return previous, candidate
 
@@ -220,7 +242,8 @@ def run_offline(record, args):
     old = args.offline / previous["platform"]
     previous["platform_sha256"] = checked_digest(old)
     previous["bundle_sha256"] = checked_digest(args.offline / previous["bundle"])
-    verify_build(old, previous["commit"], previous["version"])
+    prior = verify_build(old, previous["commit"], previous["version"])
+    before = inventory(prior, bundle_images(args.offline / previous["bundle"], prior, full=True)) if prior else None
     command = [args.bash, "tools/verify-install.sh", "--matrix", args.offline.resolve().as_posix(),
                record.parent.resolve().as_posix(), candidate["arch"],
                previous["version"], candidate["version"], previous["platform_sha256"], previous["bundle_sha256"],
@@ -236,6 +259,8 @@ def run_offline(record, args):
     check_cycle(rows, previous, candidate)
     result = {"network": "none", "assets": manifest["assets"], "previous": previous,
               "candidate": candidate, "cycle": rows, "support": scope}
+    report = manifest["distribution"]
+    result["distribution"] = {**report, **distribution_changes(report["items"], before)}
     with output.open("x", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -253,6 +278,7 @@ def verify_acceptance(record, manifest):
         if not re.fullmatch(r"[0-9a-f]{64}", previous[key]):
             raise ValueError("缺少上一版原包或镜像包摘要")
     if (evidence["network"] != "none" or evidence["assets"] != manifest["assets"]
+            or {**evidence["distribution"], "added": None, "removed": None} != manifest["distribution"]
             or evidence["previous"] != previous or evidence["candidate"] != candidate):
         raise ValueError("断网验收记录与当前发行物或上一正式版本不一致")
     check_cycle(evidence["cycle"], previous, candidate)

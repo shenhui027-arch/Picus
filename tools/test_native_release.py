@@ -51,6 +51,16 @@ class NativeRelease(unittest.TestCase):
             add(t, "manifest.json", json.dumps([{
                 "RepoTags": ["picus/picus:0.1.5"], "Config": "config.json", "Layers": ["layer.tar"],
             }]).encode())
+        binaries = {"picus": hashlib.sha256(b"\x7fELFplatform").hexdigest()}
+        groups = {"platform": ["go:lib@v1"], "web": ["npm:ui@1"], "data": ["data:sample@1"],
+                  "platform-image": ["base:platform:1"], "edge-image": ["base:edge:1"]}
+        for arch in ("amd64", "arm64"):
+            binaries["picus-edge-linux-" + arch] = hashlib.sha256(b"\x7fELFedge").hexdigest()
+            groups["edge-" + arch] = ["go:edge@v1"]
+        (self.src / package.MANIFEST).write_text(json.dumps({
+            "version": "0.1.5", "arch": "amd64", "binaries": binaries, "groups": groups,
+            "images": {"db:1": {}}, "external": [], "licenses": {"npm:ui@1": "MIT", "data:sample@1": "MIT"},
+        }))
         (self.src / "SHA256SUMS").write_text("".join(
             "{}  {}\n".format(package.digest(f), f.relative_to(self.src).as_posix())
             for f in self.src.rglob("*") if f.is_file()))
@@ -69,6 +79,10 @@ class NativeRelease(unittest.TestCase):
                 self.assertEqual(t.getmember(name + "/" + f).mode, 0o755)
             self.assertNotIn(name + "/etc/shadow", t.getnames())
             self.assertNotIn(name + "/conf/application.yaml", t.getnames())
+            inventory = json.load(t.extractfile(name + "/" + package.MANIFEST))
+            self.assertEqual(inventory["images"], {})
+            self.assertNotIn("platform-image", inventory["groups"])
+            self.assertIn("PostgreSQL / pgvector", inventory["external"])
         with self.assertRaises(FileExistsError):
             package.build(self.src)
 

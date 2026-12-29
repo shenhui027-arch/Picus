@@ -27,6 +27,7 @@ export default defineConfig({
     },
   ],
   build: {
+    license: { fileName: '.vite/licenses.json' },
     rolldownOptions: {
       output: {
         codeSplitting: {

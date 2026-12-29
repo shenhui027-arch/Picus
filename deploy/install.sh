@@ -281,6 +281,7 @@ need_version() {
 # Checksums only catch a damaged or edited copy: they are not a signature.
 verify_pkg() {
   IMAGE_LOCKED=""
+  VERIFIED_MANIFEST=""
   if [ "$PKG" = "$DIR" ] && [ -s "$ENVF" ] && [ -s "$DIR/application.yaml" ]; then
     [ -z "$BUNDLE" ] && [ "$CMD" != bundle ] || die "请从完整解压的发布包目录执行离线镜像操作。"
     load_site_images
@@ -291,7 +292,11 @@ verify_pkg() {
   command -v sha256sum >/dev/null 2>&1 || die "校验发布包需要 sha256sum。"
   [ -s "$PKG/SHA256SUMS" ] && [ ! -L "$PKG/SHA256SUMS" ] && [ ! -L "$PKG/images" ] ||
     die "缺少有效的发布包校验清单或镜像目录。"
-  for input in images/LOCK images/verify.sh "images/picus-$VERSION.tar.gz"; do
+  set -- images/LOCK images/verify.sh "images/picus-$VERSION.tar.gz"
+  for field in VERSION BUILD_COMMIT; do
+    if [ -e "$PKG/$field" ] || [ -L "$PKG/$field" ]; then set -- "$@" "$field"; fi
+  done
+  for input do
     [ -f "$PKG/$input" ] && [ -s "$PKG/$input" ] && [ ! -L "$PKG/$input" ] &&
       awk -v file="$input" 'length($1) == 64 && $1 ~ /^[a-fA-F0-9]+$/ && substr($0,65,2) ~ /^ [ *]$/ &&
         (substr($0, 67) == file || substr($0, 67) == "./" file) {found=1} END {exit !found}' "$PKG/SHA256SUMS" ||
@@ -301,6 +306,9 @@ verify_pkg() {
     printf '%s\n' "$sums" | grep -v ': OK$' | sed 's/^/  /' >&2
     die "发布包 $PKG 与它的 SHA256SUMS 不符（见上面列出的文件）：包已损坏或被改动，请重新拷贝发布包。"
   fi
+  # This identifies the checked manifest, not the original compressed archive.
+  manifest_sum=$(sha256sum < "$PKG/SHA256SUMS")
+  VERIFIED_MANIFEST=sha256:${manifest_sum%% *}
   # shellcheck disable=SC1091
   . "$PKG/images/verify.sh"
   verify_image_inputs
@@ -532,6 +540,23 @@ share_data_labels() {
 # The shell reads a running script as it goes: a new file renamed over it leaves the open one intact.
 put_file() { cp "$1" "$2.tmp" && mv "$2.tmp" "$2"; }
 
+# A new package supplies its verified manifest digest. Backups and rollback
+# carry the installed values as-is, including the absence of legacy fields.
+copy_build_info() (
+  for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    dest=$2/$field
+    if [ "$field" = PACKAGE_MANIFEST_DIGEST ] && [ -n "${3:-}" ]; then
+      printf '%s\n' "$3" > "$dest.tmp" && mv "$dest.tmp" "$dest" || exit 1
+    elif [ "$1" != "$2" ]; then
+      if [ -f "$1/$field" ]; then
+        put_file "$1/$field" "$dest" || exit 1
+      else
+        rm -f "$dest" || exit 1
+      fi
+    fi
+  done
+)
+
 # Carry over a direct scalar from a block mapping, leaving the destination alone if either match is ambiguous.
 migrate_loki_setting() {  # migrate_loki_setting <section> <key>
   loki_stage=$DIR/config.tmp/loki.yaml
@@ -652,6 +677,11 @@ check_layout() {
   for entry in application.yaml application.template.yaml config catalog.d .compose.env .picus-data $COMPOSE_FILES logs/.picus-layout lib/.picus-cli; do
     [ ! -L "$DIR/$entry" ] || die "安装路径不能是符号链接：$DIR/$entry"
   done
+  for entry in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    path=$DIR/$entry
+    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } &&
+      [ ! -e "$path.tmp" ] && [ ! -L "$path.tmp" ] || die "构建记录路径冲突：$path"
+  done
   for marker in logs/.picus-layout:picus-logs-v1 lib/.picus-cli:picus-cli-v1; do
     path=$DIR/${marker%:*}
     if [ -e "$path" ]; then
@@ -721,6 +751,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
   fi
   install_layout "$PKG"
   if [ "$PKG" != "$DIR" ] && [ -n "${IMAGE_LOCKED:-}" ]; then install_site_images "$PKG/images"; fi
+  copy_build_info "$PKG" "$DIR" "$VERIFIED_MANIFEST"
   printf '%s\n' "$VERSION" > "$DIR/VERSION"
 }
 
@@ -1045,6 +1076,7 @@ do_backup() {  # do_backup <parent directory> [upgrade] [database host]; sets BA
     cmp -s "$BACKUP_PATH/application.yaml" "$DIR/application.yaml" || die "备份过程中配置已更改，请核对后重试。"
   fi
   # VERSION is the completion marker, written only after all backup data is in place.
+  copy_build_info "$DIR" "$BACKUP_PATH" || return 1
   installed_version > "$BACKUP_PATH/VERSION.tmp" &&
     [ -s "$BACKUP_PATH/VERSION.tmp" ] &&
     mv "$BACKUP_PATH/VERSION.tmp" "$BACKUP_PATH/VERSION"
@@ -1878,6 +1910,7 @@ cmd_upgrade() {
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
   mkdir "$DIR/previous.tmp"
+  copy_build_info "$BACKUP_PATH" "$DIR/previous.tmp"
   for f in "$DIR/install.sh" "$DIR/application.template.yaml" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
     [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
@@ -1979,6 +2012,12 @@ check_rollback_files() {
   else
     warn "旧版升级快照没有备份校验清单，继续按旧版格式回退。"
   fi
+  for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    if [ -e "$prev/$field" ] || [ -L "$prev/$field" ] || { [ -n "$verified_backup" ] && [ -e "$bk/$field" ]; }; then
+      [ -n "$verified_backup" ] && [ -f "$bk/$field" ] && [ -f "$prev/$field" ] && [ ! -L "$prev/$field" ] &&
+        cmp -s "$prev/$field" "$bk/$field" || die "回退快照的 $field 与已校验备份不一致。"
+    fi
+  done
   if [ "$verified_backup" = 2 ]; then
     load_site_images
     if [ -e "$prev/lib/images" ] || [ -L "$prev/lib/images" ]; then check_site_images "$prev"; fi
@@ -2148,6 +2187,7 @@ cmd_rollback() {
   [ "$now_image" = "$prev_image" ] ||
     die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
   [ -z "$rollback_db" ] || finish_restore
+  copy_build_info "$prev" "$DIR"
   printf '%s\n' "$to" > "$DIR/VERSION"
   if [ -f "$prev/application.template.yaml" ]; then put_file "$prev/application.template.yaml" "$DIR/application.template.yaml"; fi
   if [ "$verified_backup" = 2 ] && [ -d "$prev/lib/images" ]; then
@@ -2416,7 +2456,8 @@ cmd_uninstall() {
     remove_site_images
     remove_layout
     rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
-      "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
+      "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" \
+      "$DIR/BUILD_COMMIT" "$DIR/PACKAGE_MANIFEST_DIGEST" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
     say "将停止并删除 Picus 的容器。数据卷、$DIR/application.yaml 和 $DIR/backups 都会保留。"

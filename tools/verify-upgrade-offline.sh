@@ -102,6 +102,7 @@ setup_package() {
   rm -rf "$pkg/config/rules/tests" "$pkg/config/rules/pack/src" "$pkg/config/dev"
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/VERSION"
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/EDGE_VERSION"
+  printf '%040d\n' 123 > "$pkg/BUILD_COMMIT"
   printf '假镜像，仅供 docker load 替身读取\n' > "$pkg/images/picus-$VERIFY_VERSION.tar.gz"
   cp "$repo/deploy/verify-images.sh" "$pkg/images/verify.sh"
   # The Docker double has one platform build and one tiny shared dependency.
@@ -113,6 +114,11 @@ setup_package() {
       print "linux/" arch, (repo == "pgvector/pgvector" ? "core" : "obs"), $2, digest, "docker.io/" repo "@" digest
     }' "$pkg/compose.yaml" >> "$pkg/images/LOCK"
   (cd "$pkg" && find . -type f ! -path ./SHA256SUMS -exec sha256sum {} \; > SHA256SUMS)
+}
+assert_package_record() {
+  cmp "$pkg/BUILD_COMMIT" "$install/BUILD_COMMIT" || fail '安装目录构建提交与包不符'
+  manifest_sum=$(sha256sum < "$pkg/SHA256SUMS")
+  [ "$(cat "$install/PACKAGE_MANIFEST_DIGEST")" = "sha256:${manifest_sum%% *}" ] || fail '安装目录的包清单摘要不符'
 }
 setup_package
 mkdir "$work/bin"
@@ -559,6 +565,11 @@ check_files || fail '完整匹配的镜像包应通过文件预检'
 mv "$pkg/SHA256SUMS" "$scenario/complete-sums"
 grep -v 'images/LOCK$' "$scenario/complete-sums" > "$pkg/SHA256SUMS"
 if check_files; then fail '镜像锁不在发布包校验清单内仍通过预检'; fi
+grep -v 'BUILD_COMMIT$' "$scenario/complete-sums" > "$pkg/SHA256SUMS"
+if check_files; then fail '未被清单覆盖的构建提交通过预检'; fi
+mv "$pkg/BUILD_COMMIT" "$scenario/commit"
+check_files || fail '旧包缺少构建提交时应可预检'
+mv "$scenario/commit" "$pkg/BUILD_COMMIT"
 mv "$scenario/complete-sums" "$pkg/SHA256SUMS"
 VERIFY_FREE_KIB=2048 check_files --min-free-mib 2 || fail '可用空间刚好达到下限时应通过'
 if VERIFY_FREE_KIB=2047 check_files --min-free-mib 2; then fail '少 1 KiB 仍通过空间预检'; fi
@@ -707,6 +718,7 @@ if ! VERIFY_LINEAGE=ok sh "$pkg/install.sh" upgrade --dir "$install" --yes --wai
   fail '同版本、同一镜像的重装失败'
 fi
 assert_events "$upgrade_events"
+assert_package_record
 [ "$(cat "$install/previous/IMAGE_ID")" = "$VERIFY_PACKAGE_ID" ] || fail '重装没有在 previous/ 记下运行中的镜像 ID'
 assert_tags "$VERIFY_VERSION" "$VERIFY_PACKAGE_ID"
 printf '%s\n' '通过：同版本、同一镜像的重装照常完成'
@@ -714,6 +726,9 @@ printf '%s\n' '通过：同版本、同一镜像的重装照常完成'
 upgrade_then() {  # upgrade_then <scenario name>: an upgrade from the old version, then its tags pointed elsewhere
   setup_install "$1" "$old_version"
   if [ "$1" = rollback-image ]; then
+    printf '%040d\n' 456 > "$install/BUILD_COMMIT"
+    printf 'sha256:%064d\n' 789 > "$install/PACKAGE_MANIFEST_DIGEST"
+    cp "$install/BUILD_COMMIT" "$install/PACKAGE_MANIFEST_DIGEST" "$scenario/"
     mkdir -p "$VERIFY_DATA_ROOT/picus/skills/existing"
     printf '%s\n' 'old skill content' > "$VERIFY_DATA_ROOT/picus/skills/existing/SKILL.md"
     cp -R "$VERIFY_DATA_ROOT/picus" "$scenario/old-data"
@@ -761,7 +776,12 @@ rollback_check() {
 }
 
 upgrade_then rollback-image
+assert_package_record
 pre_upgrade=$(cat "$install/previous/BACKUP")
+for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+  cmp "$scenario/$field" "$install/previous/$field" && cmp "$scenario/$field" "$pre_upgrade/$field" ||
+    fail "升级快照或升级备份未保留原 $field"
+done
 [ -s "$install/previous/BACKUP.sha256" ] || fail '升级未保存回退校验清单'
 [ -s "$pre_upgrade/DEPENDENCY_IMAGES" ] || fail '升级未保存旧站实际使用的依赖镜像'
 VERIFY_DEP_GONE=1 rollback_check 1
@@ -794,6 +814,10 @@ reject_damaged_backup() {
   assert_events ''
   [ -d "$install/previous" ] && [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '拒绝回退后现场发生变化'
 }
+cp "$pkg/BUILD_COMMIT" "$install/previous/BUILD_COMMIT"
+rollback_check 1
+reject_damaged_backup '被替换的构建提交'
+cp "$pre_upgrade/BUILD_COMMIT" "$install/previous/BUILD_COMMIT"
 cp "$pre_upgrade/db.dump" "$scenario/good.dump"
 printf 'corrupt' >> "$pre_upgrade/db.dump"
 rollback_check 1
@@ -836,6 +860,9 @@ grep -Fq '顶层普通文件不另行留存' "$output" || fail '回退没有提�
 assert_tags "$old_version" sha256:installed
 [ "$(cat "$VERIFY_IMAGES/container")" = sha256:installed ] || fail '回退后 picus 容器没有运行升级前的镜像'
 [ "$(cat "$install/VERSION")" = "$old_version" ] || fail '回退后安装版本不对'
+for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+  cmp "$scenario/$field" "$install/$field" || fail "回退未恢复原 $field"
+done
 [ ! -e "$install/previous" ] || fail '回退成功后 previous/ 没有清掉'
 grep -Fxq 'up -d' "$VERIFY_EVENTS" || fail '回退没有启动平台'
 grep -Fq '{{.Image}}' "$VERIFY_LOG" || fail '回退没有核对启动后容器的镜像 ID'
@@ -1019,6 +1046,7 @@ grep -Fq '数据库为外置，升级前请自行备份；本次升级无法自�
 grep -Fq '它会还原平台数据卷和旧版本文件' "$output" || fail '外置库升级缺少数据卷回退说明'
 ! grep -Eq 'lineage|pg_dump' "$VERIFY_EVENTS" || fail '外置库升级操作了内置库'
 external_backup=$(cat "$install/previous/BACKUP")
+assert_package_record
 [ -s "$external_backup/picus-data.tar" ] && [ ! -e "$external_backup/db.dump" ] || fail '外置库升级没有正确保存数据卷'
 : > "$VERIFY_EVENTS"
 rollback_check 0
@@ -1051,6 +1079,7 @@ grep -Fq '还原平台数据卷' "$output" || fail '外置库回退缺少数据�
 ! grep -Eq 'pg_restore|pg_dump|switch database' "$VERIFY_EVENTS" || fail '外置库回退操作了内置库'
 grep -Fxq 'restore /data' "$VERIFY_EVENTS" || fail '外置库回退没有还原数据卷'
 [ "$(cat "$install/VERSION")" = "$old_version" ] || fail '外置库回退未恢复旧版本'
+[ ! -e "$install/BUILD_COMMIT" ] && [ ! -e "$install/PACKAGE_MANIFEST_DIGEST" ] || fail '回退到旧包后仍残留新包构建记录'
 printf '%s\n' '通过：外置 PostgreSQL 升级保存平台数据，回退还原数据卷和版本文件'
 
 upgrade_then rollback-image-gone
@@ -1308,6 +1337,7 @@ if ! sh "$pkg/install.sh" install --dir "$install" --skip-checks --wait-timeout 
   fail '新机器沿用备份里的 application.yaml 安装失败'
 fi
 [ "$(cat "$install/VERSION")" = "$VERIFY_VERSION" ] || fail '新机器安装后版本不对'
+assert_package_record
 grep -Fq '沿用已有的' "$output" || fail '新机器安装没有沿用放进来的 application.yaml'
 [ "$(grep -c '^load$' "$VERIFY_EVENTS")" = 1 ] || fail "新机器安装重复加载了平台镜像：$(cat "$VERIFY_EVENTS")"
 grep -Fq "$VERIFY_PACKAGE_ID" "$output" || fail '新机器安装没有报告所用平台镜像的 ID'
@@ -1424,6 +1454,7 @@ printf '%s\n' '通过：已装同版本时 install 重跑同一镜像的包照�
   if VERIFY_FAIL_PLATFORM_START=1 retry_install "$install"; then fail '未模拟平台首次启动失败'; fi
   [ -f "$VERIFY_IMAGES/unmigrated" ] || fail '未模拟已有 PostgreSQL、平台尚未迁移的站点'
   retry_install "$install" || fail '同盘同配置缺少首次迁移时不能续装'
+  assert_package_record
   [ "$(grep -c '^initdb$' "$VERIFY_EVENTS")" = 1 ] || fail '安装重试重复初始化了数据库'
   if VERIFY_LINEAGE=empty retry_install "$install"; then fail '完成站点被当作待初始化的空库'; fi
   printf '%s\n' '通过：首次安装中断后仅原盘原配置可续装，重装复核本地镜像校验程序，完成后拒绝空库'

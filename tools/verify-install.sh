@@ -181,6 +181,17 @@ in_a "cd $PKG && POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAGE_TAG=$VERSION
 OPTIONS="--registry $ID-registry:5000 --data-dir /srv/picus-data --grafana-port 127.0.0.1:5281"
 INSTALL="sh $PKG/install.sh install $OPTIONS"
 CTL="sh /opt/picus/install.sh"
+check_record() {
+  docker exec -i "$ID-a" sh -eu -s -- "$1" "${2:-/opt/picus}" <<'EOS'
+package=$1 site=$2
+cmp "$package/BUILD_COMMIT" "$site/BUILD_COMMIT"
+manifest_sum=$(sha256sum < "$package/SHA256SUMS")
+test "$(cat "$site/PACKAGE_MANIFEST_DIGEST")" = "sha256:${manifest_sum%% *}"
+if [ "$site" = /opt/picus ]; then
+  test "$(docker inspect -f '{{.Image}}' picus)" = "$(awk '$5 == "package" {print $4}' "$package/images/LOCK")"
+fi
+EOS
+}
 psql_a() { in_a "docker exec postgres psql -U picus -d picus -Atc \"$1\"" | tr -d '\r'; }
 
 say "A: refusals before anything is touched"
@@ -219,6 +230,7 @@ in_a "cmp /opt/picus/.compose.env /tmp/compose.env.before && cp /tmp/config.firs
 say "A: status and login page"
 in_a "$CTL status"
 ready a 5280
+check_record "$PKG"
 in_a "wget -q -O /dev/null http://127.0.0.1:5280/"
 # install.sh waits for the platform; Grafana only has to be running by then, so give it a moment.
 in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/health && exit 0; sleep 2; done; exit 1"
@@ -228,18 +240,20 @@ say "A: a custom alert rule reaches Prometheus (the platform can write the share
 # A console save writes the rule into catalog.d and answers only after Prometheus has reloaded and
 # reports it. The password is the product's documented first-run default, on an instance that exists
 # for this check alone.
-docker exec -i "$ID-a" sh -eu <<'EOS'
+docker exec -i "$ID-a" sh -eu <<'EOS' | jq -e --arg version "$VERSION" --arg commit "$(cat "$PICUS_EDGE_DIST/${PKG##*/}/BUILD_COMMIT")" \
+  '.version == $version and .build.commit == $commit' >/dev/null
 api=http://127.0.0.1:5280/api/v1
 json='Content-Type: application/json'
 cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admin","password":"123456"}' "$api/auth/login" 2>&1 |
   sed -n 's/.*Set-Cookie: \(picus_session=[^;]*\).*/\1/p')
 test -n "$cookie"
+wget -q -O - --header "Cookie: $cookie" "$api/system/info"
 wget -q -O /dev/null --header "$json" --header "Cookie: $cookie" \
   --post-data '{"items":[{"key":"VerifyInstallRule","value":{"name":"VerifyInstallRule","expr":"vector(1) > 2","for":"1m","severity":"warning","summary":"verify"}}],"base_versions":{"VerifyInstallRule":0}}' \
   "$api/catalog/alert-rules/batch"
 test -f /opt/picus/catalog.d/alert-rules/ui/VerifyInstallRule.yaml
 docker exec prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep VerifyInstallRule > /dev/null
-ls -ln /srv/picus-data/prometheus-rules
+ls -ln /srv/picus-data/prometheus-rules >&2
 EOS
 
 say "A: a site catalog entry and a custom skill, for the full restore at the end"
@@ -253,6 +267,7 @@ psql_a "create table verify_marker as select 42 as n"
 in_a "$CTL backup --to /srv/backups && sleep 2 && $CTL backup --to /srv/backups --keep 1"
 BACKUP=$(in_a "ls -d /srv/backups/picus-backup-*" | tr -d '\r')
 test "$(printf '%s\n' "$BACKUP" | wc -l)" -eq 1
+check_record "$PKG" "$BACKUP"
 in_a "ls -l $BACKUP && test \"\$(stat -c %a $BACKUP/db.dump)\" = 600"
 psql_a "update verify_marker set n = 43"
 
@@ -274,6 +289,8 @@ test "$(psql_a 'select n from verify_marker')" = 42
 say "A: upgrade to the next version, which migrates the database"
 in_a "sh $PKG_NEXT/install.sh upgrade --yes"
 ready a 5280
+check_record "$PKG_NEXT"
+check_record "$PKG" /opt/picus/previous
 in_a 'cd /opt/picus && bin/picus doctor && bin/picus config diff && bin/picus logs --tail 1 picus >/dev/null'
 in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = t
@@ -286,6 +303,7 @@ say "A: rollback restores the database from before the upgrade, then starts the 
 must_fail in_a "$CTL rollback </dev/null"
 in_a "$CTL rollback --yes"
 ready a 5280
+check_record "$PKG"
 in_a "$CTL status" | grep "版本：$VERSION" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = f
 test "$(psql_a 'select n from verify_marker')" = 42
@@ -305,6 +323,7 @@ test "$(psql_a 'select n from verify_marker')" = 42
 say "A: deleting data needs its own confirmation"
 must_fail in_a "$CTL uninstall --yes --purge </dev/null"
 in_a "$CTL uninstall --yes --purge --confirm-purge picus"
+in_a "test ! -e /opt/picus/BUILD_COMMIT && test ! -e /opt/picus/PACKAGE_MANIFEST_DIGEST"
 in_a "test ! -e /opt/picus/application.yaml && test -z \"\$(ls -A /srv/picus-data 2>/dev/null)\" && test -d /opt/picus/backups && test -z \"\$(docker ps -aq)\""
 
 say "A: full restore onto the emptied machine: the backup's application.yaml, the same version, restore --full"

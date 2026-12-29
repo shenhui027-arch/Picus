@@ -8,6 +8,23 @@ usage() {
   echo "用法：sh install.sh install [--dir /opt/picus] [--unit picus]"
   echo "已安装：bin/picus start|stop|restart|status|logs|version|config check|apply"
 }
+install_files() (
+  cd "$pkg"
+  if find . -type l | grep -q .; then die "安装文件不能为符号链接"; fi
+  set -- VERSION bin/picus-server
+  if [ -e BUILD_COMMIT ]; then set -- "$@" BUILD_COMMIT; fi
+  for file do
+    [ -f "$file" ] && [ -s "$file" ] &&
+      grep -Eq "^[0-9a-fA-F]{64} [ *](\./)?$file$" SHA256SUMS || die "安装包缺少 $file 或其校验记录"
+  done
+  sha256sum -c SHA256SUMS >/dev/null || die "安装包校验失败"
+  manifest_sum=$(sha256sum < SHA256SUMS)
+  mkdir "$home"
+  cp -R bin conf lib "$home/"
+  cp install.sh NATIVE VERSION EDGE_VERSION LICENSE "$home/"
+  if [ -f BUILD_COMMIT ]; then cp BUILD_COMMIT "$home/"; fi
+  printf 'sha256:%s\n' "${manifest_sum%% *}" > "$home/PACKAGE_MANIFEST_DIGEST"
+)
 pkg=$(cd "$(dirname "$0")" && pwd -P)
 cmd=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
@@ -65,12 +82,8 @@ if [ "$cmd" = install ]; then
   if getent passwd "$unit" >/dev/null || getent group "$unit" >/dev/null; then
     die "同名账号或组已存在，请换用 --unit picus-<名称>"
   fi
-  (cd "$pkg" && sha256sum -c SHA256SUMS >/dev/null) || die "安装包校验失败"
-  if find "$pkg" -type l | grep -q .; then die "安装文件不能为符号链接"; fi
   [ -d "$(dirname "$home")" ] || die "请先创建安装目录的父目录"
-  mkdir "$home"
-  cp -R "$pkg/bin" "$pkg/conf" "$pkg/lib" "$home/"
-  cp "$pkg/install.sh" "$pkg/NATIVE" "$pkg/VERSION" "$pkg/EDGE_VERSION" "$pkg/BUILD_COMMIT" "$pkg/LICENSE" "$home/"
+  install_files
   mkdir "$home/run" "$home/logs" "$home/logs/picus" "$home/data" "$home/skills"
   chmod 755 "$home/bin/"* "$home/install.sh"
   chmod -R a+rX "$home/lib" "$home/conf/catalog.d"

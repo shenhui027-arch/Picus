@@ -419,7 +419,7 @@ if [ -z "${PICUS_VERIFY_RUN:-}" ]; then
 fi
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
 set -- --build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg COMMIT_TIME="$COMMIT_TIME" \
-  --build-context "edge-binaries=$EDGE_FILES"
+  --build-context "edge-binaries=$EDGE_FILES" --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
 [ -z "${GOPROXY:-}" ] || set -- "$@" --build-arg GOPROXY="$GOPROXY"
 if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
   docker buildx build --builder "$PICUS_VERIFY_RUN" --load --provenance=false \
@@ -461,6 +461,9 @@ cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
 cp deploy/verify-images.sh "$OUT/images/verify.sh"
 sh tools/image-inputs.sh "$OUT" "$ARCH" "$V" "$image_id" > "$OUT/images/LOCK"
+MSYS_NO_PATHCONV=1 docker cp "$image_box:/usr/local/share/picus/distribution" "$WORK/distribution"
+if python3 -c 'import sys' >/dev/null 2>&1; then python_bin=python3; else python_bin=python; fi
+"$python_bin" -B tools/distribution.py collect "$WORK/distribution" "$ARCH" "$OUT" "$EDGE_BASE_IMAGE"
 { docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
 [ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
 checksums "$OUT"
