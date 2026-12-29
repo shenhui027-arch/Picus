@@ -482,6 +482,14 @@ func TestFusionBalancesDocumentCoverageAndPassageStrength(t *testing.T) {
 	// Same route ranks, but document 4 now has the strongest matching passage.
 	keyword[3].score = 10
 	check(1, 2, 6, 3, 4, 5)
+	// A high score on a short passage cannot reverse the preference of both
+	// routes for documents matching all keywords in the same section.
+	keyword[3].score = 2
+	keyword[5].score = 10
+	for i := range vectors {
+		vectors[i].documentID = keyword[i].documentID
+	}
+	check(1, 2, 3, 4, 5, 6)
 }
 
 // Results say which path found them and how much of the knowledge base the vectors cover; nothing
