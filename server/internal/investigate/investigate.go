@@ -588,21 +588,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.durationMS = time.Since(started).Milliseconds()
 		}
 		saveBase := context.WithoutCancel(ctx)
-		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
-			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
-			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, modelFailureParams, f.runID)
-			cancel()
-			if err != nil {
-				m.log.Error("queue investigation again", "report", reportID, "error", err)
-			}
-			if queued {
-				return
-			}
-			if used > 0 {
-				// The failure stands, saying how often it was tried again.
-				f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
-				f.reasonParams = withParam(f.reasonParams, "requeued", used)
-			}
+		if m.retryBeforeSave(saveBase, reportID, &f, ctx.Err() != nil, modelFailureParams) {
+			return
 		}
 
 		var err error
