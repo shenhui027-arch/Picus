@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。平台与 Edge 同版本号发布。
 
+## [0.1.7] - 2026-12-30
+
+- **站点就绪**　`/healthz` 只表示进程存活。`/readyz` 检查数据库、迁移与恢复状态，区分就绪、可选数据源降级和核心不可用。同一数据库只允许一个平台进程接管任务。
+- **告警与处置**　按告警周期核对恢复通知，撤回待发摘要中失效的条目。保留每次投递的回执，送达未确认时不自动重发。事件接手时核对原负责人，回档后对执行结果不明的操作保留人工核对步骤。
+- **调查与检索**　区分故障前的基线和故障期间的样本，核对服务实例、环境与观测范围。修正关键词和向量检索合并时的排序。文档检索可为单次查询选择「仅本地」。调查补充线索按站点规则脱敏，评测导出省略线索和署名。
+- **控制台与报告**　修复窄屏总览横向溢出和对话抽屉快捷键冲突。趋势图保留缺测区间，分组柱图区分缺失和零值。用量统计分开展示模型实报和估算。
+- **安装与回退**　核对包内清单、镜像身份和原数据盘。内置数据库固定为 `pgvector/pgvector:0.8.7-pg17-bookworm`。从 v0.1.6 升级前请保留原镜像并验证备份，按[升级说明](docs/部署.md#9-升级)检查环境。回退会丢失升级后的写入，外置数据库须单独恢复。
+
 ## [0.1.6] - 2026-12-28
 
 - **日志检索**　新增 Elasticsearch 和 OpenSearch 日志源，支持索引、字段映射和 API Key 认证。修复跨时间精度的分页及证据定位。Loki 主机筛选优先使用 `host_name`，为空时回退到 `host`，统一列表、统计、样本和上下文的主机范围。
@@ -342,6 +350,7 @@
 
 安装包与校验文件见 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0)，安装步骤见 [docs/部署.md](docs/部署.md)。
 
+[0.1.7]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.7
 [0.1.6]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6
 [0.1.5]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5
 [0.1.4]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4

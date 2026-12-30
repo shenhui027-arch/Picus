@@ -8,7 +8,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
 **Trace an alert to a slow request. Check each AI finding against metrics, logs, and traces on a live service map.**
 
-[![Picus 0.1.6](https://img.shields.io/badge/Picus-0.1.6-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6)
+[![Picus 0.1.7](https://img.shields.io/badge/Picus-0.1.7-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.7)
 [![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -17,7 +17,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 [![deploy](https://img.shields.io/badge/deploy-Docker%20Compose%20%C2%B7%20offline-2496ED?style=flat&logo=docker&logoColor=white)](docs/部署.md)
 [![i18n](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94%20%C2%B7%20English-8A63D2?style=flat)](docs/product-tour.en.md)
 
-**[Download v0.1.6](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6)** · [From alert to fix](#from-alert-to-fix) · [Why Picus](#why-picus) · [Features](#features) · [Interactive charts](#ask-about-a-chart-interval-and-two-slow-requests-together) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
+**[Download v0.1.7](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.7)** · [From alert to fix](#from-alert-to-fix) · [Why Picus](#why-picus) · [Features](#features) · [Interactive charts](#ask-about-a-chart-interval-and-two-slow-requests-together) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -29,14 +29,14 @@ Why did `order-api` slow down? Watch the assistant draw the charts, compare the 
 
 [Download the 36-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Live-generated in Chinese with DeepSeek Flash using synthetic data.
 
-## What's new in v0.1.6
+## What's new in v0.1.7
 
 | Task | How it works |
 | --- | --- |
-| Find errors on one host | Filter Loki logs by `host_name` or `host`, or connect Elasticsearch and OpenSearch with your own index and field mappings. |
-| Decide which alerts need attention | Review recurrence, duration, and resolution history. Picus computes these statistics locally. AI interpretation is optional. |
-| Let a tool propose a change | MCP tokens default to read-only access. Authorized clients can submit proposals for human review. Check the execution receipt to see what changed. |
-| Hand off an investigation | Replay the same what-if snapshot in chat and reports. PDF exports keep transient notifications out of the document. |
+| Check whether Picus can take traffic | Use `/readyz` to check the database, migrations and recovery. A `degraded` response means the core is ready but an optional data source is unavailable. |
+| Check whether an incident has cleared | Compare traces from the incident window with the earlier baseline. Trend lines break at missing samples, and grouped bar charts distinguish missing values from measured zeros. |
+| Decide whether to resend a notification | Inspect each delivery attempt under **Recent deliveries**. If delivery is unconfirmed, check the recipient’s records before retrying. |
+| Keep a document search on site | Choose **Local only**. Picus uses keywords for this query and sends no query or candidate text to embedding or reranking services. |
 
 ## From alert to fix
 
@@ -211,36 +211,36 @@ Doris has **no** native read-only operations yet; tested container versions for 
 
 **Compose requirements** · Linux (x86_64 or aarch64), Docker Engine 20.10+ with the compose plugin 2.24+, 4 GB of memory (2 GB without the bundled observability stack) and 20 GB free on the data disk. Managed machines only need outbound access to the console address.
 
-Download the Linux amd64 platform archive and its `.sha256` file from the [v0.1.6 release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.6). For arm64, [build the platform from source](docs/部署.md#2-拿到发布包). Online installation pulls third-party images.
+Download the Linux amd64 platform archive and its `.sha256` file from the [v0.1.7 release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.7). For arm64, [build the platform from source](docs/部署.md#2-拿到发布包). Online installation pulls third-party images.
 
 ```bash
-sha256sum -c picus-0.1.6-linux-amd64.tar.gz.sha256
-tar xzf picus-0.1.6-linux-amd64.tar.gz && cd picus-0.1.6-linux-amd64
+sha256sum -c picus-0.1.7-linux-amd64.tar.gz.sha256
+tar xzf picus-0.1.7-linux-amd64.tar.gz && cd picus-0.1.7-linux-amd64
 sudo sh install.sh install
 ```
 
 **Offline installation**. GitHub does not host the `images` bundle with the third-party database and observability stack. On an internet-connected machine with the same architecture as the target, verify and unpack the platform archive. Skip the online install command and run the following in the unpacked directory.
 
 ```bash
-sh install.sh bundle --output ../picus-0.1.6-images-amd64.tar.gz
+sh install.sh bundle --output ../picus-0.1.7-images-amd64.tar.gz
 ```
 
 Transfer the platform archive, the generated `images` bundle and both `.sha256` files to one directory on the offline host. Run the following commands there.
 
 ```bash
-sha256sum -c picus-0.1.6-linux-amd64.tar.gz.sha256
-sha256sum -c picus-0.1.6-images-amd64.tar.gz.sha256
-tar xzf picus-0.1.6-linux-amd64.tar.gz && cd picus-0.1.6-linux-amd64
-sudo sh install.sh install --bundle ../picus-0.1.6-images-amd64.tar.gz
+sha256sum -c picus-0.1.7-linux-amd64.tar.gz.sha256
+sha256sum -c picus-0.1.7-images-amd64.tar.gz.sha256
+tar xzf picus-0.1.7-linux-amd64.tar.gz && cd picus-0.1.7-linux-amd64
+sudo sh install.sh install --bundle ../picus-0.1.7-images-amd64.tar.gz
 ```
 
 When the install finishes, open `http://<server address>:5280` and sign in as `admin`. If `security.initial_admin_password` in `application.yaml` is left empty, the initial password is the product default `123456`, so **change it right after signing in**. Then generate a one-time token under "Settings → Edge agents" and run the install command shown on that page on each managed machine; configure a model under "Settings → Models" to enable investigations and chat.
 
-On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.6-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
+On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.7-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
 
-**Upgrading to v0.1.6 and installing natively**
+**Upgrading to v0.1.7 and installing natively**
 
-To upgrade a v0.1.5 Compose site, run `sudo sh install.sh upgrade-check --dir /opt/picus` in the unpacked v0.1.6 platform directory, then follow the [upgrade and rollback guide](docs/部署.md#9-升级). After upgrading, check the site with [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维). Rollback discards writes made after the upgrade. Back up and restore any external database separately.
+Before upgrading a v0.1.6 Compose site, save the old images and configuration and verify your backups. In the unpacked v0.1.7 platform directory, run `sudo sh install.sh upgrade-check --dir /opt/picus`. This checks files and free space only. For offline upgrades, also specify `--bundle`. Follow the [upgrade and rollback guide](docs/部署.md#9-升级), then check the site with [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) and `/readyz`. Rollback discards writes made after the upgrade. Back up and restore external databases separately.
 
 The [native Linux package](docs/部署.md#原生部署) supports fresh installations only. It requires systemd and a dedicated external PostgreSQL 14 or later. Vector search also needs a compatible pgvector 0.8.0 or later. The package excludes the database and observability stack. Compose backup, upgrade and rollback commands are unavailable in native mode.
 
@@ -304,7 +304,7 @@ All settings are in sections 16 and 18 of [docs/部署.md](docs/部署.md).
 
 ## Known limitations
 
-The following limitations apply to **0.1.6**.
+The following limitations apply to **0.1.7**.
 
 - The "sustained rise" verdict on link RTT needs at least 30 minutes of history on the same link before the fault; when a short-connection link has sparse history it is judged "insufficient baseline", and the investigation relies on live sampling and model reasoning.
 - Tools load on demand. An investigation can exhaust its budget before collecting enough evidence to identify a root cause. The report lists what is still missing.
