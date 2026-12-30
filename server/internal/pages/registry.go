@@ -392,7 +392,8 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
 			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}
 		}
-		return data, false, "ok", nil
+		clipped := s.Meta != nil && s.Meta.Provenance != nil && s.Meta.Provenance.DisplayedCount < s.Meta.Provenance.OriginalCount
+		return data, clipped, "ok", nil
 	}
 	switch b.Type {
 	case "scorecard":
@@ -428,7 +429,8 @@ func ranking(b Block, s Source, data map[string]any) (any, bool, string, error) 
 	verdict := str(data["verdict"])
 	raw := list(data["candidates"])
 	items := []map[string]any{}
-	out := choose(data, "alert_metric", "observed_metrics", "missing_metrics", "note")
+	out := choose(data, "alert_metric", "observed_metrics", "missing_metrics", "note",
+		"blind_spots", "ambiguous_scope", "affected", "requested_scope", "scoped", "scope_unverified")
 	out["verdict"], out["items"] = verdict, items
 	if verdict == "no_anomaly" {
 		return out, false, "no_anomaly", nil
@@ -437,11 +439,6 @@ func ranking(b Block, s Source, data map[string]any) (any, bool, string, error) 
 		out["baseline_minutes"] = data["baseline_minutes"]
 		out["baseline_required_minutes"] = data["baseline_required_minutes"]
 		out["tentative"] = true
-	}
-	for _, field := range []string{"blind_spots", "ambiguous_scope", "affected"} {
-		if v := data[field]; v != nil {
-			out[field] = v
-		}
 	}
 	verdicts := map[string]Verdict{}
 	for _, v := range b.Verdicts {
@@ -582,6 +579,8 @@ var tableColumns = map[string][]string{
 	"platform":             {"id", "name", "label", "title", "object", "host", "service", "status", "value", "unit", "count", "kind", "metric", "mount", "usage", "growth", "days_remaining", "ready", "cpu", "memory", "restarts", "category", "at"},
 }
 
+const DefaultTableLimit = 20
+
 func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	for _, column := range b.Columns {
 		if !slices.Contains(tableColumns[s.Kind], column.Key) ||
@@ -669,7 +668,7 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 			return diff
 		})
 	}
-	length := min(len(items), cmp.Or(b.Limit, 20))
+	length := min(len(items), cmp.Or(b.Limit, DefaultTableLimit))
 	out := map[string]any{"columns": b.Columns, "total": total}
 	if view != nil {
 		if view.display != nil {

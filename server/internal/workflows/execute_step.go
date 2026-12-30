@@ -487,11 +487,14 @@ func (m *Module) runNotify(ctx context.Context, run Run, stepID string, cfg Noti
 	text := string(body) + "\n\n" + line
 	var result outcome
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := run.origin().CheckWorkflowDelegate(ctx, tx); err != nil {
+			return err
+		}
 		if err := lockRunning(ctx, tx, run.ID); err != nil {
 			return err
 		}
 		ids, err := m.deps.Notifier.SendTo(ctx, tx, notify.Outgoing{ChannelID: cfg.ChannelID, Title: cfg.Title,
-			Text: text, Actor: workflowUser.Username, Origin: runTarget(run.ID)})
+			Text: text, Actor: workflowUser.Username, Origin: runTarget(run.ID), WorkflowRunID: run.ID})
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -501,6 +504,9 @@ func (m *Module) runNotify(ctx context.Context, run Run, stepID string, cfg Noti
 		return saveLockedStep(ctx, tx, run.ID, stepID, result, nil, 0)
 	})
 	if err != nil {
+		if errors.Is(err, actions.ErrWorkflowDelegate) {
+			return run.restricted()
+		}
 		if result.wait != nil || errors.Is(err, errRunNotFound) {
 			return outcome{err: err}
 		}
@@ -512,6 +518,50 @@ func (m *Module) runNotify(ctx context.Context, run Run, stepID string, cfg Noti
 	}
 	result.saved = true
 	return result
+}
+
+func (run Run) origin() actions.Origin {
+	o := actions.Origin{Kind: actions.OriginWorkflow, ID: run.ID, OnBehalfOf: run.onBehalfOf, Author: run.author,
+		DelegationEpoch: run.delegationEpoch, Automatic: run.TriggerKind != TriggerManual}
+	if run.onBehalfOfID != nil {
+		o.OnBehalfOfID = *run.onBehalfOfID
+	}
+	if run.authorID != nil {
+		o.AuthorID = *run.authorID
+	}
+	return o
+}
+
+func (run Run) restricted() outcome {
+	return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+}
+
+// The caller holds proposalMu through filing. Check before loading external
+// tools as well as in the transaction that creates or reuses the approval.
+func (m *Module) proposalOrigin(ctx context.Context, run Run, stepID string) (actions.Origin, error) {
+	origin := run.origin()
+	err := m.pool.QueryRow(ctx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
+		JOIN workflow_runs r ON r.id = s.run_id
+		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,
+		run.ID, stepID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return origin, errRunNotFound
+	}
+	if err != nil {
+		return origin, err
+	}
+	return origin, origin.CheckWorkflowDelegate(ctx, m.pool)
+}
+
+func (m *Module) proposalFailure(run Run, err error) outcome {
+	if errors.Is(err, errRunNotFound) {
+		return outcome{err: errRunNotFound}
+	}
+	if errors.Is(err, actions.ErrWorkflowDelegate) {
+		return run.restricted()
+	}
+	m.log.Error("check workflow proposal", "run", run.ID, "error", err)
+	return failed("internal", nil)
 }
 
 // runPropose files the request with m.deps.Actions.ProposeFromWorkflow (origin kind
@@ -543,40 +593,20 @@ func (m *Module) runPropose(ctx context.Context, run Run, stepID string, cfg Pro
 	if payload.Incident != nil {
 		p.IncidentID = payload.Incident.ID
 	}
-	origin := actions.Origin{Kind: actions.OriginWorkflow, ID: run.ID, OnBehalfOf: run.onBehalfOf, Author: run.author}
-	if run.onBehalfOfID != nil {
-		origin.OnBehalfOfID = *run.onBehalfOfID
-	}
-	if run.authorID != nil {
-		origin.AuthorID = *run.authorID
-	}
 	// Acquire before taking a pool connection. Actions owns its transaction; the exclusive
 	// paths acquire this lock before theirs so withdrawal cannot precede an in-flight filing.
 	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 	m.proposalMu.RLock()
 	defer m.proposalMu.RUnlock()
-	// Match this specific step_id so concurrent propose steps never collide.
-	err := m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
-		JOIN workflow_runs r ON r.id = s.run_id
-		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,
-		run.ID, stepID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return outcome{err: errRunNotFound}
-	}
+	origin, err := m.proposalOrigin(callCtx, run, stepID)
 	if err != nil {
-		m.log.Error("read workflow step for proposal", "run", run.ID, "error", err)
-		return failed("internal", nil)
-	}
-	restricted, err := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
-	if err != nil {
-		m.log.Error("check workflow delegate for proposal", "run", run.ID, "error", err)
-		return failed("internal", nil)
-	}
-	if restricted {
-		return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+		return m.proposalFailure(run, err)
 	}
 	req, existing, err := m.deps.Actions.ProposeFromWorkflow(callCtx, p, origin)
+	if errors.Is(err, actions.ErrWorkflowDelegate) {
+		return run.restricted()
+	}
 	var refusal *actions.Error
 	if errors.As(err, &refusal) {
 		params := map[string]any{"code": refusal.Code}
@@ -617,38 +647,16 @@ func (m *Module) runProposeMCP(ctx context.Context, run Run, stepID string, cfg 
 	if err != nil {
 		return failed("bad_input", map[string]any{"field": "mcp_arguments"})
 	}
-	origin := actions.Origin{Kind: actions.OriginWorkflow, ID: run.ID, OnBehalfOf: run.onBehalfOf, Author: run.author}
-	if run.onBehalfOfID != nil {
-		origin.OnBehalfOfID = *run.onBehalfOfID
-	}
-	if run.authorID != nil {
-		origin.AuthorID = *run.authorID
-	}
-	if payload.Incident != nil {
-		origin.IncidentID = payload.Incident.ID
-	}
 	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 	m.proposalMu.RLock()
 	defer m.proposalMu.RUnlock()
-	err = m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
-		JOIN workflow_runs r ON r.id = s.run_id
-		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,
-		run.ID, stepID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return outcome{err: errRunNotFound}
-	}
+	origin, err := m.proposalOrigin(callCtx, run, stepID)
 	if err != nil {
-		m.log.Error("read workflow step for mcp proposal", "run", run.ID, "error", err)
-		return failed("internal", nil)
+		return m.proposalFailure(run, err)
 	}
-	restricted, checkErr := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
-	if checkErr != nil {
-		m.log.Error("check workflow delegate for mcp proposal", "run", run.ID, "error", checkErr)
-		return failed("internal", nil)
-	}
-	if restricted {
-		return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+	if payload.Incident != nil {
+		origin.IncidentID = payload.Incident.ID
 	}
 	tools, err := m.deps.MCPWriteTools(callCtx, origin, cfg.Reason)
 	if err != nil {

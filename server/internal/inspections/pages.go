@@ -36,7 +36,8 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 	var ownerID *int64
 	err := tx.QueryRow(ctx, `SELECT t.name, r.triggered_by, r.device_total, r.pass_count, r.warn_count, r.fail_count, r.nodata_count,
 		       (SELECT id FROM users WHERE username = r.triggered_by),
-		       (SELECT count(DISTINCT device_id) FROM inspection_results WHERE run_id = r.id AND status <> 'nodata')
+		       CASE WHEN r.device_completed IS NOT NULL THEN r.device_covered ELSE
+		           (SELECT count(DISTINCT device_id) FROM inspection_results WHERE run_id = r.id AND status <> 'nodata') END
 		FROM inspection_runs r JOIN inspection_tasks t ON t.id = r.task_id
 		WHERE r.id = $1 AND r.status = 'done'`, runID).
 		Scan(&name, &requestedBy, &planned, &counts.Pass, &counts.Warn, &counts.Fail, &counts.NoData, &ownerID, &covered)
@@ -95,8 +96,12 @@ func (m *Module) publishRunPage(ctx context.Context, tx pgx.Tx, runID int64) err
 	}); err != nil {
 		previous = nil
 	}
-	pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary("scheduled-inspection", snapshot, previous,
-		pages.SummaryOptions{Language: language, Thresholds: SummaryThresholds()}))
+	// A removed target has no check rows. A summary based only on the checks
+	// would conceal a coverage gap when all measured checks passed.
+	if planned == covered || counts.NoData+counts.Warn+counts.Fail > 0 {
+		pages.ApplyRuleSummary(&snapshot, pages.BuildRuleSummary("scheduled-inspection", snapshot, previous,
+			pages.SummaryOptions{Language: language, Thresholds: SummaryThresholds()}))
+	}
 	actor := requestedBy
 	if actor == "" {
 		actor = "system"
@@ -131,7 +136,7 @@ func buildRunPage(id int64, task, language string, counts Counts, planned, cover
 	case counts.Warn > 0 || counts.Fail > 0:
 		state = "abnormal"
 		summaryKey = "pages.inspection.issues"
-	case counts.NoData == 0 && counts.Pass > 0:
+	case counts.NoData == 0 && counts.Pass > 0 && planned == covered:
 		state = "normal"
 		summaryKey = "pages.inspection.all_passed"
 	case counts.Pass == 0:

@@ -82,11 +82,15 @@ var investigating = []string{agent.RoleInvestigation}
 var fakeTools = agent.Static{
 	{Name: "query_promql", Description: "查指标", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-			return agent.ToolResult{Content: `{"cpu":0.98}`, Summary: "api 的 CPU 使用率 98%"}, nil
+			now := time.Now()
+			return agent.ToolResult{Content: `{"cpu":0.98}`, Summary: "api 的 CPU 使用率 98%", Targets: serviceTargetsForTest("api"),
+				Span: &agent.Span{Start: now.Add(-5 * time.Minute), End: now}}, nil
 		}},
 	{Name: "query_logql", Description: "查日志", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-			return agent.ToolResult{Content: "OOMKilled"}, nil
+			now := time.Now()
+			return agent.ToolResult{Content: "OOMKilled", Targets: serviceTargetsForTest("api"),
+				Span: &agent.Span{Start: now.Add(-5 * time.Minute), End: now}}, nil
 		}},
 	{Name: "get_topology", Description: "查拓扑", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
@@ -317,13 +321,18 @@ func call(name string, args any) llmtest.Step {
 }
 
 func submit(conclusion, rootCause string, refs ...string) llmtest.Step {
+	return submitAt(time.Now().Add(-5*time.Minute), conclusion, rootCause, refs...)
+}
+
+func submitAt(start time.Time, conclusion, rootCause string, refs ...string) llmtest.Step {
+	start = start.In(time.FixedZone("CST", 8*3600))
 	evidence := []map[string]string{}
 	for _, ref := range refs {
 		evidence = append(evidence, map[string]string{"ref": ref, "finding": "看到了 " + ref})
 	}
 	return call(submitName, map[string]any{
 		"conclusion": conclusion, "root_cause": rootCause, "object": "api",
-		"window_start": "2026-11-13T09:55:00+08:00", "window_end": "2026-11-13T10:05:00+08:00",
+		"window_start": start.Format(time.RFC3339), "window_end": start.Add(10 * time.Minute).Format(time.RFC3339),
 		"evidence": evidence, "gaps": []string{}, "actions": []map[string]string{{"kind": "readonly", "title": "看一下 api 的内存曲线"}},
 	})
 }
@@ -344,7 +353,8 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	thinkingTurn.Response.Reasoning = &llm.Reasoning{Text: "先看内存", State: json.RawMessage(`[{"type":"thinking","signature":"SIG-stays-on-the-server"}]`)}
 	cacheRead := 640
 	thinkingTurn.Response.Usage = llm.Usage{InputTokens: 900, OutputTokens: 30, CacheRead: &cacheRead}
-	model := llmtest.NewScripted(thinkingTurn, submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"))
+	start := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	model := llmtest.NewScripted(thinkingTurn, submitAt(start, conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"))
 	setup(t, model)
 	incidentID := fire(t, "critical")
 
@@ -353,8 +363,8 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 		report.ModelName != "测试模型" || len(report.PromptHash) != 64 || report.RunID == nil || report.ToolCalls != 2 || report.FinishedAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
-	if report.WindowStart == nil || !report.WindowStart.Equal(time.Date(2026, 11, 13, 1, 55, 0, 0, time.UTC)) {
-		t.Fatalf("window_start = %v", report.WindowStart)
+	if report.WindowStart == nil || !report.WindowStart.Equal(start) || report.WindowEnd == nil || !report.WindowEnd.Equal(start.Add(10*time.Minute)) {
+		t.Fatalf("window = %v – %v", report.WindowStart, report.WindowEnd)
 	}
 	if report.InputTokens != 900 || report.OutputTokens != 30 || report.CacheReadTokens == nil || *report.CacheReadTokens != int64(cacheRead) {
 		t.Fatalf("report token usage = %+v", report)
@@ -413,9 +423,12 @@ func TestReportCitesFindingsFromSpecialistCutByClosing(t *testing.T) {
 	const delegateID = "delegate-db"
 	const rootCause = "api CPU 使用率达到 98%"
 	delegate := llmtest.Tools(llmtest.Call(delegateID, "delegate_task", map[string]string{"specialist": "database", "task": "检查过去五分钟的数据库负载"}))
+	delegate.Response.Usage.InputTokens = 10
 	query := call("query_promql", nil)
 	query.Response.Usage.InputTokens = 900
-	model := llmtest.NewScripted(delegate, query, submit(conclusionRootCause, rootCause, "E1"))
+	final := submit(conclusionRootCause, rootCause, "E1")
+	final.Response.Usage.InputTokens = 10
+	model := llmtest.NewScripted(delegate, query, final)
 	setup(t, model)
 	previous := testModule.limits.MaxInputTokens
 	testModule.SetTokenBudget(1000)
@@ -506,6 +519,7 @@ func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
 // evidence already gathered is kept. How each outcome maps to a report is TestSettle's; these are
 // the cases that need the whole run (the model being told why, evidence kept across a failure).
 func TestDegradedRunsShowNoRootCause(t *testing.T) {
+	wrong := submit(conclusionRootCause, "内存耗尽", "E9")
 	cases := []struct {
 		name         string
 		steps        []llmtest.Step
@@ -539,7 +553,7 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 		{
 			// The same report sent back a second time ends the run there, with the same fallback.
 			name:     "submits the same wrong report again",
-			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9")},
+			steps:    []llmtest.Step{call("query_promql", nil), wrong, wrong},
 			status:   StatusInconclusive,
 			evidence: []string{"E1"},
 			reason:   "多次没有通过校验",
@@ -1142,7 +1156,7 @@ func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
 		evidence = append(evidence, map[string]string{"ref": "E1", "finding": "CPU 98%"})
 	}
 	model := llmtest.NewScripted(call("query_promql", nil), call(submitName, map[string]any{
-		"conclusion": conclusionRootCause, "root_cause": strings.Repeat("根", maxText+1),
+		"conclusion": conclusionRootCause, "root_cause": strings.Repeat("根", maxText+1), "object": "api",
 		"evidence": evidence, "gaps": []string{"短缺口", strings.Repeat("缺", maxText+1)},
 	}))
 	setup(t, model)

@@ -4,6 +4,7 @@ import { officePreview } from '../../officePreview';
 import { escapeXml } from '../../../../lib/format';
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
 import { getExportChartTheme } from '../../../../ui/chart/exportTheme';
+import { SAMPLING_NOTE_HEIGHT } from '../../../../ui/chart/seriesSampling';
 import { formatUnitLabel } from '../../format';
 import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
@@ -203,7 +204,19 @@ export async function renderSingleChartSvg(
   }
 
   const height = Math.max(96, Math.round(opts.height ?? compiled.height));
-  const rawSvg = await renderChartToSvgString(compiled.option, width, height);
+  // A deck has a separate, editable caption. Image-only exports need the note
+  // inside the SVG, with its own row clear of the time axis and the legend.
+  const notice = mode !== 'slide-16x9' && compiled.samplingNotice
+    ? createReportTranslator(opts.language || 'en').tr('chart.coverage.' + compiled.samplingNotice) : '';
+  const noteSize = Math.max(11, chartTheme.fontSize.label);
+  const plotHeight = notice ? height - SAMPLING_NOTE_HEIGHT : height;
+  const plot = await renderChartToSvgString(compiled.option, width, plotHeight);
+  const rawSvg = notice ? [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`,
+    plot,
+    `<text x="4" y="${height - 4}" fill="${escapeXml(chartTheme.colors.muted)}" font-family="${escapeXml(chartTheme.fontFamily)}" font-size="${noteSize}">${escapeXml(notice)}</text>`,
+    '</svg>',
+  ].join('') : plot;
   return {
     svg: normalizeSvgViewport(rawSvg, width, height, mode === 'slide-16x9'),
     width,

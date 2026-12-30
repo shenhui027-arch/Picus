@@ -16,6 +16,7 @@ import {
   type ReportDoc,
   type ReportFigure,
   type ReportSection,
+  type ReportSectionItem,
 } from './reportDoc';
 import type { ChartBlockData, TopologyBlockData, VersionExport } from './types';
 import {
@@ -635,7 +636,7 @@ async function buildSectionElements(
     );
   }
 
-  const items = section.items ?? [
+  const items: ReportSectionItem[] = section.items ?? [
     ...section.figures.map(figure => ({ kind: 'figure' as const, figure })),
     ...section.tables.map(table => ({ kind: 'table' as const, table })),
     ...section.blocks.map(block => ({ kind: 'block' as const, block })),
@@ -647,6 +648,12 @@ async function buildSectionElements(
     }
     if (item.kind === 'block') {
       out.push(...buildBlockElements(docx, item.block, t, tz, contentWidthTwips));
+      if (item.source && ['visual_canvas', 'compare_card', 'what_if'].includes(item.block.type)) {
+        out.push(new docx.Paragraph({
+          spacing: { before: 40, after: 120 },
+          children: [new docx.TextRun({ text: item.source, size: 17, color: INK_50 })],
+        }));
+      }
       continue;
     }
     const tbl = item.table;

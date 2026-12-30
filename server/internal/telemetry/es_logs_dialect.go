@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 )
 
 // Only the PIT protocol and the ordering of hits inside a snapshot vary by engine.
@@ -69,6 +70,7 @@ type esHitOptions struct {
 	anchor     *LogRecordRef
 	lookahead  bool
 	trackTotal bool
+	scope      []string
 }
 
 func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, opts esHitOptions) (esSearchResponse, error) {
@@ -76,15 +78,28 @@ func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *s
 	if format := store.dialect.dateFormat; format != "" {
 		stamp["format"] = format
 	}
+	fields := esFieldsToFetch(store.cfg, nil)
+	for _, path := range opts.scope {
+		if !slices.Contains(fields, path) {
+			fields = append(fields, path)
+		}
+	}
 	body := map[string]any{
 		"query":               query,
 		"track_total_hits":    opts.trackTotal,
 		"seq_no_primary_term": true,
-		"fields":              esFieldsToFetch(store.cfg, nil),
+		"fields":              fields,
 		"sort": []any{
 			map[string]any{store.cfg.EffectiveFields().Timestamp: stamp},
 			map[string]any{store.dialect.docField: order},
 		},
+	}
+	// Context reads still need mapped values for their anchor and neighbors,
+	// but do not publish a query-wide total.
+	var checks []string
+	if opts.trackTotal {
+		checks = opts.scope
+		addESScopeChecks(body, checks)
 	}
 	if ref := opts.anchor; ref != nil {
 		store.dialect.filterAnchor(body, []any{
@@ -98,8 +113,8 @@ func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *s
 		}
 		body["size"] = size
 		body["pit"] = map[string]any{"id": *pit, "keep_alive": esPITKeepAlive}
-		var resp esSearchResponse
-		if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, "/_search", body, &resp); err != nil {
+		resp, err := m.esScopedSearch(ctx, store, "/_search", body, checks)
+		if err != nil {
 			return esSearchResponse{}, err
 		}
 		if resp.PitID != "" {

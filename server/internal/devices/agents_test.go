@@ -56,6 +56,22 @@ func TestAssignCapabilitiesBothEdges(t *testing.T) {
 	assertOwners(t, []agentRow{k, h}, 1, 1, 1, 1, 2, 2)
 }
 
+func TestContainerPeerTracksOfflineRuntimeAcrossFallback(t *testing.T) {
+	h, k := hostAgent(), k8sAgent()
+	for _, pair := range [][2]agentRow{{h, k}, {k, h}} {
+		observer, peer := pair[0], pair[1]
+		live := map[int64]bool{observer.ID: true}
+		if got := containerPeer([]agentRow{observer, peer}, live, observer.ID); got != peer.ID {
+			t.Fatalf("observer %d lost runtime %d, got %d", observer.ID, peer.ID, got)
+		}
+		peer.Facts.Containers.Enabled = false
+		if got := containerPeer([]agentRow{observer, peer}, live, observer.ID); got != 0 {
+			t.Fatalf("opted-out peer %d was still required", got)
+		}
+		peer.Facts.Containers.Enabled = true
+	}
+}
+
 func TestAssignCapabilitiesDaemonSetOnly(t *testing.T) {
 	for _, a := range []agentRow{hostAgent(), k8sAgent()} {
 		assertOwners(t, []agentRow{a}, a.ID, a.ID, a.ID, a.ID, a.ID, a.ID)

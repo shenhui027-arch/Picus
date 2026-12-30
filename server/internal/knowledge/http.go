@@ -519,15 +519,25 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if scope.attrs, ok = attrFilters(w, query); !ok {
 		return
 	}
-	semantic, waitMS := true, 2000
-	if value := query.Get("semantic"); value != "" {
-		var err error
-		semantic, err = strconv.ParseBool(value)
-		if err != nil {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_semantic", "semantic 必须是布尔值")
+	// Omitted stages follow the administrator's settings. A request may opt
+	// out of either one, including both for a local keyword search.
+	semantic, rerank := true, true
+	for _, option := range []struct {
+		name string
+		use  *bool
+	}{{"semantic", &semantic}, {"rerank", &rerank}} {
+		values, set := query[option.name]
+		if !set {
+			continue
+		}
+		value, err := strconv.ParseBool(query.Get(option.name))
+		if len(values) != 1 || err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_"+option.name, option.name+" 必须是布尔值")
 			return
 		}
+		*option.use = value
 	}
+	waitMS := 2000
 	if value := query.Get("wait_ms"); value != "" {
 		var err error
 		waitMS, err = strconv.Atoi(value)
@@ -558,7 +568,13 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if !ok {
 		return
 	}
-	result, info, err := m.hybridSearch(r.Context(), query.Get("q"), q, docType, scope, semantic, waitMS, pageSize, (page-1)*pageSize)
+	offset := (page - 1) * pageSize
+	plan, err := m.planSearch(r.Context(), semantic, rerank, offset)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	result, info, err := m.hybridSearch(r.Context(), query.Get("q"), q, docType, scope, plan, waitMS, pageSize, offset)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -568,7 +584,7 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		return
 	}
 	if alternates > 0 {
-		if err := m.withAlternates(r.Context(), query.Get("q"), q, docType, scope, semantic, waitMS, result.Items, alternates); err != nil {
+		if err := m.withAlternates(r.Context(), query.Get("q"), q, docType, scope, info.Used, waitMS, result.Items, alternates); err != nil {
 			httpapi.Fail(m.log, w, r, err)
 			return
 		}

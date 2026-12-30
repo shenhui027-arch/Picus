@@ -48,22 +48,26 @@ const (
 )
 
 func settle(res agent.Result, steps []agent.Step) outcome {
-	out, _, _, _ := settleRun(res, steps, nil)
+	out, _, _, _ := Setup{}.settleRun(res, steps)
 	return out
 }
 
 // settleRun returns the arguments and steps used for the report, so related judgments use the same
 // submission. A recovered draft with omitted judgments can only suggest group changes.
-func settleRun(res agent.Result, steps []agent.Step, run *concurrentRun) (outcome, agent.Result, []agent.Step, bool) {
-	res, steps, suggestOnly := recoverSubmission(res, steps, run)
-	out := settleFinal(res, steps)
+func (b Setup) settleRun(res agent.Result, steps []agent.Step) (outcome, agent.Result, []agent.Step, bool) {
+	res, steps, suggestOnly := b.recoverSubmission(res, steps)
+	out := b.settleFinal(res, steps)
 	if suggestOnly {
 		out.systemGaps = append(out.systemGaps, Gap{Code: "related_incomplete"})
+	}
+	if out.reasonCode == agent.StopFinalRejected {
+		suggestOnly = true
 	}
 	return out, res, steps, suggestOnly
 }
 
-func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun) (agent.Result, []agent.Step, bool) {
+func (b Setup) recoverSubmission(res agent.Result, steps []agent.Step) (agent.Result, []agent.Step, bool) {
+	run := b.Concurrent
 	if res.Status == agent.StatusFailed || res.Status == agent.StatusCancelled {
 		return res, steps, false
 	}
@@ -94,7 +98,16 @@ func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun)
 		return res, steps, false
 	}
 	before := steps[:at]
-	problems := draftProblems(args, before)
+	// Estimates can end a run but cannot turn an otherwise rejected draft
+	// into a conclusion. Earlier runs may have reduced the engine's limit too.
+	if res.ExhaustedInputBudget > 0 {
+		limits := b.Limits
+		limits.MaxInputTokens = max(limits.MaxInputTokens, res.ExhaustedInputBudget)
+		if res.Usage.InputTokens < limits.MaxInputTokens && !waiverDue(args, before, limits) {
+			return res, steps, false
+		}
+	}
+	problems := b.draftProblems(args, before)
 	if len(problems) == 0 || slices.ContainsFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] }) || checkPageFields(args, before) != nil {
 		return res, steps, false
 	}
@@ -111,7 +124,7 @@ func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun)
 }
 
 // settleFinal turns the accepted or recovered submission, or the remaining evidence, into a report.
-func settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
+func (b Setup) settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
 		for _, step := range steps {
 			if step.Name == TransportCheckName {
@@ -135,19 +148,19 @@ func settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
 		if res.ErrorReason.Code != "" {
 			out.reasonCode, out.reasonParams = res.ErrorReason.Code, res.ErrorReason.Params
 		}
-		fromDraft(&out, steps)
+		b.fromDraft(&out, steps)
 		return out
 	case res.Status == agent.StatusCancelled:
 		out = outcome{status: StatusFailed, reasonCode: "cancelled", reason: "服务停止，调查中断，可以重新分析"}
-		fromDraft(&out, steps)
+		b.fromDraft(&out, steps)
 		return out
 	case res.Final != nil:
-		return submitted(res, steps)
+		return b.submitted(res, steps)
 	}
-	return unsubmitted(res, steps)
+	return b.unsubmitted(res, steps)
 }
 
-func submitted(res agent.Result, steps []agent.Step) outcome {
+func (b Setup) submitted(res agent.Result, steps []agent.Step) outcome {
 	for i, step := range slices.Backward(steps) {
 		if step.Kind == agent.StepTool && step.Name == submitName && step.Status == agent.StepOK {
 			steps = steps[:i]
@@ -177,9 +190,28 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	for _, e := range in.Evidence {
 		out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))
 	}
+	var problems []draftProblem
+	if in.Conclusion == conclusionRootCause || in.Conclusion == conclusionNoFault {
+		problems = b.draftProblems(res.Final, steps)
+		// Older recordings can contain an accepted final that the current
+		// evidence check would have rejected. Preserve the findings as a draft.
+		for _, p := range problems {
+			switch p.Code {
+			case "object_unseen", "evidence_ref_unknown", "no_tool_calls", "evidence_id_unseen",
+				"root_cause_unobserved", "no_fault_unobserved", "baseline_unobserved",
+				"scope_unobserved", "root_cause_not_found_only", "root_cause_references_only":
+				for i := range out.evidence {
+					out.evidence[i].Origin = originDraft
+				}
+				return outcome{status: StatusInconclusive, reasonCode: agent.StopFinalRejected, reason: p.text(),
+					evidence: out.evidence, gaps: out.gaps, windowStart: out.windowStart, windowEnd: out.windowEnd,
+					systemGaps: []Gap{{Code: "draft_rejected", Params: map[string]any{"detail": p.text(), "problems": problems}}}}
+			}
+		}
+	}
 	if in.Conclusion == conclusionRootCause {
 		out.status, out.rootCause = StatusAwaitingReview, in.RootCause
-		problems := slices.DeleteFunc(draftProblems(res.Final, steps), func(p draftProblem) bool { return !waivableProblems[p.Code] })
+		problems = slices.DeleteFunc(problems, func(p draftProblem) bool { return !waivableProblems[p.Code] })
 		if len(problems) > 0 {
 			out.systemGaps = append(out.systemGaps, Gap{Code: "check_waived", Params: map[string]any{"problems": problems}})
 		}
@@ -195,7 +227,7 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 // unsubmitted is the report of a run that ended without a submission that passed check: the time
 // ran out, the model answered in text, its answer was cut off, or its reports were sent back too
 // often. It shows no root cause and no object; what the run still leaves is added by fromDraft.
-func unsubmitted(res agent.Result, steps []agent.Step) outcome {
+func (b Setup) unsubmitted(res agent.Result, steps []agent.Step) outcome {
 	reasons := map[string]string{
 		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，只给出了文字回答，所以没有给出根因",
 		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交通过校验的结论",
@@ -213,7 +245,7 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 		reason = "模型没有提交结构化结论"
 	}
 	out := outcome{status: StatusInconclusive, reasonCode: code, reason: reason + "。下面是调查中取得的依据，可以重新分析。"}
-	fromDraft(&out, steps)
+	b.fromDraft(&out, steps)
 	return out
 }
 
@@ -223,6 +255,10 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 // gaps, and why it was sent back as one more gap. Lists cut to what a report keeps are named in
 // out.truncated.
 func fromDraft(out *outcome, steps []agent.Step) {
+	Setup{}.fromDraft(out, steps)
+}
+
+func (b Setup) fromDraft(out *outcome, steps []agent.Step) {
 	draft, hasDraft, rejection, rejectedAt, _ := lastDraft(steps)
 	byRef, _ := citable(steps)
 	cited := map[string]bool{}
@@ -262,7 +298,7 @@ func fromDraft(out *outcome, steps []agent.Step) {
 			rejection = string([]rune(rejection)[:200])
 		}
 		params := map[string]any{"detail": rejection}
-		if problems := rejectionProblems(steps, rejectedAt); len(problems) > 0 {
+		if problems := b.rejectionProblems(steps, rejectedAt); len(problems) > 0 {
 			params["problems"] = problems
 		}
 		out.systemGaps = append(out.systemGaps, Gap{Code: "draft_rejected", Params: params})
@@ -300,7 +336,7 @@ func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string,
 
 // rejectionProblems recovers the validator codes only when replay gives the recorded wording.
 // Stored arguments can be redacted, and the engine can reject a draft before running check.
-func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
+func (b Setup) rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
 	if at < 0 || at >= len(steps) {
 		return nil
 	}
@@ -314,7 +350,7 @@ func rejectionProblems(steps []agent.Step, at int) (problems []draftProblem) {
 	if len(issues) > 0 {
 		return nil
 	}
-	ps := draftProblems(args, steps[:at])
+	ps := b.draftProblems(args, steps[:at])
 	if submissionProblemsText(args, ps) == s.Error {
 		return ps
 	}

@@ -76,16 +76,17 @@ type esStoreResolved struct {
 
 type esCursorPayload struct {
 	esLogPosition
-	Version     int           `json:"v"`
-	SourceID    string        `json:"src"`
-	Engine      string        `json:"eng"`
-	Environment string        `json:"env"`
-	Fingerprint string        `json:"fp"`
-	PITID       string        `json:"pit"`
-	IndexSet    string        `json:"iset,omitempty"`
-	PITShards   *esShardsMeta `json:"shards,omitempty"`
-	StartNs     int64         `json:"st"`
-	EndNs       int64         `json:"en"`
+	Version      int           `json:"v"`
+	SourceID     string        `json:"src"`
+	Engine       string        `json:"eng"`
+	Environment  string        `json:"env"`
+	Fingerprint  string        `json:"fp"`
+	PITID        string        `json:"pit"`
+	IndexSet     string        `json:"iset,omitempty"`
+	PITShards    *esShardsMeta `json:"shards,omitempty"`
+	PartialScope bool          `json:"partial_scope,omitempty"`
+	StartNs      int64         `json:"st"`
+	EndNs        int64         `json:"en"`
 }
 
 type esShardsMeta struct {
@@ -140,7 +141,8 @@ type esSearchResponse struct {
 		} `json:"total"`
 		Hits []esSearchHit `json:"hits"`
 	} `json:"hits"`
-	Aggregations map[string]esAggregation `json:"aggregations"`
+	Aggregations    map[string]esAggregation `json:"aggregations"`
+	unverifiedScope bool
 }
 
 type esLogPage struct {
@@ -436,6 +438,14 @@ func buildCoverage(resp esSearchResponse, partialPIT *esShardsMeta) LogCoverage 
 	case partialPIT != nil || shards.partial():
 		cov.Status = "partial_shards_failed"
 		cov.Complete = false
+	case resp.unverifiedScope:
+		cov.markPartial()
+	}
+	for _, agg := range resp.Aggregations {
+		if agg.OtherCount > 0 {
+			cov.markPartial()
+			break
+		}
 	}
 	return cov
 }
@@ -475,6 +485,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 	var pitID, indexSet string
 	var position esLogPosition
 	var pitShards *esShardsMeta
+	var partialScope bool
 	var indexIDs esIndexIDs
 	if cursorToken != "" {
 		cur, err := m.decodeESCursor(cursorToken)
@@ -491,6 +502,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 			return esLogPage{}, invalidCursor()
 		}
 		pitID, pitShards = cur.PITID, cur.PITShards
+		partialScope = cur.PartialScope
 		position = cur.esLogPosition
 		// Keep the original PIT fingerprint even if this page cannot verify it.
 		// A legacy cursor without one must never adopt the current indices.
@@ -517,7 +529,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		}
 	}()
 
-	opts := esHitOptions{lookahead: keepPITForCursor, trackTotal: true}
+	opts := esHitOptions{lookahead: keepPITForCursor, trackTotal: true, scope: esScopeFields(store.cfg, f, nil)}
 	resp, err := m.searchESHits(ctx, store, &activePIT, buildESBoolQuery(store.cfg, f), order, limit, position, opts)
 	if err != nil {
 		if cursorToken != "" && isPITExpiredError(err) {
@@ -536,13 +548,18 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 	items := make([]logItem, 0, len(hits))
 	for _, h := range hits {
 		item, ok := extractESLogItem(store, h, effectiveEnv, indexIDs)
-		if !ok {
+		if !ok || !h.singleValues(opts.scope) {
+			partialScope = true
 			continue
 		}
 		items = append(items, item)
 	}
 
 	coverage := buildCoverage(resp, pitShards)
+	partialScope = partialScope || resp.unverifiedScope
+	if partialScope {
+		coverage.markPartial()
+	}
 	nextCursor := ""
 	// Unlike a fixed partial PIT, an incomplete search can miss records before
 	// the cursor. Continuing from that boundary would silently skip them.
@@ -566,6 +583,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 			Environment:   effectiveEnv,
 			Fingerprint:   m.esQueryFingerprint(store, indices, f, order),
 			PITShards:     pitShards,
+			PartialScope:  partialScope,
 			PITID:         activePIT,
 			IndexSet:      indexSet,
 			StartNs:       f.Start.UnixNano(),
@@ -591,7 +609,7 @@ func (h esSearchHit) fieldString(path string) string {
 		return esFieldString(v)
 	}
 	if values := h.Fields[path]; len(values) > 0 {
-		return esFieldString(values[0])
+		return esFieldString(values)
 	}
 	return ""
 }
@@ -603,9 +621,6 @@ func (h esSearchHit) environment(path string) (string, bool) {
 	values := h.Fields[path]
 	if v, _ := lookupField(h.Source, path); v != nil {
 		if list, ok := v.([]any); ok {
-			if len(list) == 0 {
-				return "", false
-			}
 			values = append(values, list...)
 		} else {
 			env = esFieldString(v)
@@ -615,6 +630,10 @@ func (h esSearchHit) environment(path string) (string, bool) {
 		}
 	}
 	for _, value := range values {
+		// Empty arrays and null elements are missing in the inverted index.
+		if value == nil {
+			continue
+		}
 		s := esFieldString(value)
 		if s == "" || env != "" && env != s {
 			return "", false

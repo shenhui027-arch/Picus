@@ -26,7 +26,7 @@ vi.mock('../../i18n', async () => {
 const now = '2026-11-25T00:00:00Z';
 const host: Device = {
   id: 27, name: 'hadoop102', edge_runtime: 'host', edge_version: '0.1.1',
-  status: 'online', health: 'ok', warning_codes: [], primary_ip: '',
+  status: 'online', health: 'unknown', metrics_status: 'missing', warning_codes: [], primary_ip: '',
   enrolled_at: now, last_seen_at: null, metrics: null, edge_runtimes: ['host'], agents: [], machine_conflict: false,
   facts: {
     hostname: 'hadoop102', os: 'linux', platform: '', platform_version: '',
@@ -70,11 +70,15 @@ it('counts matches across pages and applies the abnormal filter inside the searc
   const nodes = Array.from({ length: 51 }, (_, index): Device => ({
     ...host, id: index + 1, name: `node-${index + 1}`, health: 'offline', status: 'offline',
   }));
-  const items = [...nodes, { ...host, name: 'NODE-online', id: 52 }, { ...nodes[0], name: 'other', id: 53 }];
+  const healthy: Device = {
+    ...host, name: 'NODE-online', id: 52, health: 'ok', metrics_status: 'fresh', last_seen_at: now,
+    metrics: { at: now, cpu_percent: 10, memory_percent: 30, disk_percent: 50, disk_mountpoint: '/' },
+  };
+  const items = [...nodes, healthy, { ...nodes[0], name: 'other', id: 53 }];
   const last = await renderHosts(items, '?q=NODE&health=abnormal&page=2');
   expect(last.match(/data-asset-row="\d+"/g)).toEqual(['data-asset-row="51"']);
   expect(last).toContain('Matches 51');
-  expect(last).toContain('Abnormal only · 51');
+  expect(last).toContain(devices.filters.onlyAbnormal.replace('{{count}}', '51'));
   expect(last).toContain('>53</span>');
   const first = await renderHosts(items, '?q=node&health=abnormal');
   expect(first.match(/data-asset-row=/g)).toHaveLength(50);
@@ -84,18 +88,41 @@ it('counts matches across pages and applies the abnormal filter inside the searc
 
 it('keeps an offline sample out of current usage and distinguishes waiting, absent readings and real zero', async () => {
   const metrics = { at: '2026-11-24T23:00:00Z', cpu_percent: 97, memory_percent: 0, disk_percent: null, disk_mountpoint: '' };
-  const offline: Device = { ...host, status: 'offline', health: 'offline', last_seen_at: '2026-11-24T23:30:00Z', metrics };
-  const waiting = { ...offline, id: 28, last_seen_at: null, metrics: null };
-  const warning: Device = { ...host, id: 29, health: 'warn', warning_codes: ['cpu'], last_seen_at: now, metrics: { ...metrics, at: now, cpu_percent: 90.126789 } };
+  const offline: Device = { ...host, status: 'offline', health: 'offline', metrics_status: 'stale', last_seen_at: '2026-11-24T23:30:00Z', metrics };
+  const waiting: Device = { ...offline, id: 28, last_seen_at: null, metrics_status: 'missing', metrics: null };
+  const warning: Device = { ...host, id: 29, health: 'warn', metrics_status: 'fresh', warning_codes: ['cpu'], last_seen_at: now, metrics: { ...metrics, at: now, cpu_percent: 90.126789 } };
   const html = await renderHosts([offline, waiting, warning, { ...host, id: 30, last_seen_at: now }]);
   expect(html).toContain(devices.status.offline);
   expect(html).toContain(devices.status.awaiting);
+  expect(html).toContain(devices.status.warning);
   expect(html).toContain(devices.detail.noMetrics);
   expect(html).toContain('Last sample');
   expect(html).not.toContain('97.00%');
   expect(html).toContain('>90.13%</span>');
   expect(html).toContain('>0.00%</span>');
   expect(html).toContain(devices.values.noData);
+});
+
+it('keeps online hosts with missing, stale and partial samples visible without reporting healthy or offline', async () => {
+  const missing = { ...host, last_seen_at: now };
+  const stale: Device = {
+    ...missing, id: 28, metrics_status: 'stale',
+    metrics: { at: '2026-11-24T23:00:00Z', cpu_percent: 99, memory_percent: 87, disk_percent: 56, disk_mountpoint: '/' },
+  };
+  const partial: Device = {
+    ...missing, id: 29, metrics_status: 'fresh',
+    metrics: { at: now, cpu_percent: 13, memory_percent: null, disk_percent: null, disk_mountpoint: '' },
+  };
+  const html = await renderHosts([missing, stale, partial], '?health=abnormal');
+  expect(html.match(/data-asset-row=/g)).toHaveLength(3);
+  expect(html).toContain('3 / 3 online');
+  for (const text of [devices.status.online, devices.status.healthUnknown, devices.status.metricsMissing,
+    devices.status.metricsStale, devices.status.metricsPartial]) expect(html).toContain(text);
+  expect(html).not.toContain(devices.status.offline);
+  expect(html).not.toContain(devices.status.healthy);
+  expect(html).toContain('>13.00%</span>');
+  expect(html).toContain('>13.00%</b>');
+  expect(html).not.toMatch(/(?:99|87|56|0)\.00%/);
 });
 
 it('keeps the global middleware count during a search and presents unknown listening state separately from stale discovery', async () => {
@@ -134,7 +161,7 @@ it('distinguishes missing metrics from a disconnected host and keeps the two rep
   expect(online).toContain(devices.detail.noMetrics);
   expect(online).not.toContain(devices.status.waiting);
   const offline = render({
-    ...host, status: 'offline', health: 'offline', last_seen_at: '2026-11-25T13:21:54Z',
+    ...host, status: 'offline', health: 'offline', metrics_status: 'stale', last_seen_at: '2026-11-25T13:21:54Z',
     metrics: { at: '2026-11-25T12:13:49Z', cpu_percent: 97, memory_percent: 0, disk_percent: null, disk_mountpoint: '' },
   });
   expect(offline).toContain(devices.detail.offline);
@@ -183,7 +210,7 @@ it('keeps host snapshots separate from historical readings and matches the exact
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { common, devices, telemetry } } });
   const client = new QueryClient();
-  const device = { ...host, metrics: { at: now, cpu_percent: 10, memory_percent: 0, disk_percent: 40, disk_mountpoint: '/data' } };
+  const device: Device = { ...host, health: 'ok', metrics_status: 'fresh', metrics: { at: now, cpu_percent: 10, memory_percent: 0, disk_percent: 40, disk_mountpoint: '/data' } };
   const render = (state: 'bound' | 'ambiguous') => {
     client.setQueryData(['telemetry', 'capabilities'], {
       objects: [{ object: 'host', status: 'available' }],

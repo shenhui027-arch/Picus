@@ -19,11 +19,12 @@ type fakeSMTP struct {
 	addr string
 	ln   net.Listener
 
-	mu        sync.Mutex
-	mails     []receivedMail
-	auths     []string        // "user\x00password" as decoded
-	failNext  int             // answer DATA with 451 this many more times
-	beforeAck <-chan struct{} // optional barrier between accepting DATA and replying
+	mu          sync.Mutex
+	mails       []receivedMail
+	auths       []string        // "user\x00password" as decoded
+	failNext    int             // answer DATA with 451 this many more times
+	dropNextAck bool            // accept the next message, then close before replying
+	beforeAck   <-chan struct{} // optional barrier between accepting DATA and replying
 }
 
 type receivedMail struct {
@@ -123,6 +124,13 @@ func (f *fakeSMTP) session(conn net.Conn) {
 				data.WriteString(strings.TrimPrefix(l, "."))
 			}
 			f.record(from, to, data.String())
+			f.mu.Lock()
+			dropAck := f.dropNextAck
+			f.dropNextAck = false
+			f.mu.Unlock()
+			if dropAck {
+				return
+			}
 			if beforeAck != nil {
 				<-beforeAck
 			}

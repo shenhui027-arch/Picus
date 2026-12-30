@@ -57,10 +57,11 @@ func (a catalogEditorAdapter) ApplyEntry(ctx context.Context, dir, key string, v
 // tools for the internal assistant.
 func (p *platform) wireDSLCopilotAndAlerts(llmService *llm.Service, mcpModule *mcp.Module) (*dslcopilot.Service, []agent.Tool) {
 	dslCopilot := dslcopilot.New(dslcopilot.Deps{
-		Pool:       p.pool,
-		Models:     llmService,
-		Telemetry:  p.telemetry,
-		CatalogDir: p.cfg.Catalog.Dir,
+		History:       p.incidents,
+		Notifications: p.notify,
+		Models:        llmService,
+		Telemetry:     p.telemetry,
+		CatalogDir:    p.cfg.Catalog.Dir,
 	}, p.log)
 
 	if p.alertRules != nil {

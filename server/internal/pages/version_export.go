@@ -114,12 +114,18 @@ func (p *exportProjection) snapshot(s Snapshot) Snapshot {
 			if oneOf(m.Kind, TopologyHistorical, TopologyReference, "show_ui") {
 				meta.Kind = m.Kind
 			}
+			if source.Kind == "show_ui" && m.Provenance != nil {
+				meta.Provenance = exportFigureProvenance(*m.Provenance)
+				if meta.Provenance != nil {
+					meta.Title = meta.Provenance.EvidenceRef
+				}
+			}
 			if ds := strings.ToLower(m.Datasource); oneOf(ds, "prometheus", "loki", "tempo", "edge", "platform") || exportSourceKind(ds) != "" {
 				meta.Datasource = m.Datasource
 			}
 			view.Meta = &meta
 		}
-		if ref := evidence[source.Ref]; source.Kind == "show_ui" && ref != "" {
+		if ref := evidence[source.Ref]; source.Kind == "show_ui" && ref != "" && (source.Meta == nil || source.Meta.Provenance == nil) {
 			if view.Meta == nil {
 				view.Meta = &SourceMeta{}
 			}
@@ -131,6 +137,36 @@ func (p *exportProjection) snapshot(s Snapshot) Snapshot {
 		out.Warnings = append(out.Warnings, Issue{Code: w.Code})
 	}
 	return out
+}
+
+// Keep public evidence numbers only. A malformed or unrecognized description
+// stays unknown and must not inherit a binding from another display.
+func exportFigureProvenance(p FigureProvenance) *FigureProvenance {
+	if p.DisplayedCount < 0 || p.OriginalCount < p.DisplayedCount ||
+		p.EvidenceRef != "" && (len(p.EvidenceRef) > 100 || !exportEvidenceID.MatchString(p.EvidenceRef)) {
+		return nil
+	}
+	switch p.Origin {
+	case "unknown":
+		if p.Verification != "unknown" {
+			return nil
+		}
+	case "model", "scenario":
+		if p.Verification != "unverified" || p.EvidenceRef != "" {
+			return nil
+		}
+	case "query":
+		if p.Verification != "verified" || p.EvidenceRef != "" {
+			return nil
+		}
+	case "source", "derived", "operation", "ranking":
+		if p.Verification != "verified" || p.EvidenceRef == "" {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return &p
 }
 
 // Preserve a registered kind for translated source labels, never arbitrary

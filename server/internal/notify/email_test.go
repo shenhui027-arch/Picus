@@ -226,6 +226,113 @@ func TestEmailThreadAndUpdateWindow(t *testing.T) {
 	}
 }
 
+func TestRetractedRecoveryIsRemovedFromQueuedDigests(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 2)
+	ctx := t.Context()
+	// Hold both workers before hand-off, including one that may have
+	// already read the original snapshot when the recovery is retracted.
+	ops := sync.OnceFunc(testService.lockEmailRecipient("ops@example.com"))
+	dba := sync.OnceFunc(testService.lockEmailRecipient("dba@example.com"))
+	defer ops()
+	defer dba()
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+		(channel_id, event, cycle_id, title, message, status, recipient) VALUES
+		($1,'resolved',17,'撤回恢复','{}','held','ops@example.com'),
+		($1,'created',17,'保留首报','{}','held','ops@example.com'),
+		($1,'resolved',18,'保留恢复','{}','held','ops@example.com'),
+		($1,'resolved',17,'撤回恢复','{}','held','dba@example.com')`, channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	if _, err := testPool.Exec(ctx, `UPDATE notify_deliveries SET status='retrying', attempts=1
+		WHERE channel_id=$1 AND event='digest' AND recipient='ops@example.com'`, channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	ops()
+	dba()
+	waitFor(t, 10*time.Second, "both digests to finish", func() bool {
+		var n int
+		return testPool.QueryRow(ctx, `SELECT count(*) FROM notify_deliveries WHERE channel_id=$1
+			AND event='digest' AND status IN ('sent','skipped')`, channel.ID).Scan(&n) == nil && n == 2
+	})
+	got := waitMails(t, smtp, 1)[0]
+	if len(got.To) != 1 || got.To[0] != "ops@example.com" || strings.Contains(got.Text+got.HTML, "撤回恢复") ||
+		!strings.Contains(got.Text, "保留首报") || !strings.Contains(got.Text, "保留恢复") {
+		t.Fatalf("unexpected digest to %v: %s", got.To, got.Text)
+	}
+	for _, d := range allDeliveries(t) {
+		if d.Event == "digest" && ((d.Recipient == "ops@example.com" && d.Attempts != 2) ||
+			(d.Recipient == "dba@example.com" && (d.Attempts != 0 || d.RetryBlockedReason != "recovery_retracted"))) {
+			t.Fatalf("unexpected digest outcome: %+v", d)
+		}
+	}
+}
+
+func TestRetractLegacyDigestRecovery(t *testing.T) {
+	channel := emailSetup(t, newFakeSMTP(t), 2)
+	ctx := t.Context()
+	// v0.1.6 stored neither digest_id on the original delivery nor a
+	// cycle ID on the recovery in the retrying digest.
+	const old = `{"event":"digest","digest":[
+		{"event":"resolved","title":"恢复","link":"/a"},
+		{"event":"resolved","title":"恢复","link":"/b"},
+		{"event":"created","title":"恢复","link":"/a"},
+		{"event":"resolved","title":"恢复","link":"/a","incident":{"activity":{"id":19}}}]}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+			(channel_id,event,cycle_id,title,message,status,recipient,attempts) VALUES
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','OPS@example.com',0),
+		($1,'digest',NULL,'合并',$2,'retrying','ops@example.com',1),
+		($1,'digest',NULL,'合并',$2,'retrying','dba@example.com',1)`, channel.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	var ok bool
+	if err := testPool.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(
+		status='retrying' AND attempts=1 AND CASE WHEN recipient='ops@example.com'
+			THEN jsonb_array_length(message->'digest')=3
+				AND message #>> '{digest,0,link}'='/b' AND message #>> '{digest,1,event}'='created'
+				AND message #>> '{digest,2,incident,activity,id}'='19'
+			ELSE message=$2::jsonb END)
+		FROM notify_deliveries WHERE channel_id=$1 AND event='digest'`, channel.ID, old).Scan(&ok); err != nil || !ok {
+		t.Fatalf("legacy digest retraction changed unrelated notices or retry state: %v", err)
+	}
+}
+
+func TestRetractAmbiguousLegacyDigestRecovery(t *testing.T) {
+	channel := emailSetup(t, newFakeSMTP(t), 2)
+	ctx := t.Context()
+	// Without a public URL two cycles can have identical entries. Even with
+	// a link, a second copy may belong to an already sent digest.
+	const shared = `{"event":"digest","digest":[
+		{"event":"resolved","title":"恢复","link":""},
+		{"event":"resolved","title":"恢复","link":""}]}`
+	const single = `{"event":"digest","digest":[{"event":"resolved","title":"恢复","link":"/a"}]}`
+	if _, err := testPool.Exec(ctx, `INSERT INTO notify_deliveries
+			(channel_id,event,cycle_id,title,message,status,recipient,attempts) VALUES
+		($1,'resolved',17,'恢复','{"link":""}','digested','ops@example.com',0),
+		($1,'resolved',18,'恢复','{"link":""}','digested','ops@example.com',0),
+		($1,'digest',NULL,'合并',$2,'retrying','ops@example.com',1),
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','dba@example.com',0),
+		($1,'digest',NULL,'合并',$3,'sent','dba@example.com',1),
+		($1,'digest',NULL,'合并',$3,'retrying','dba@example.com',1),
+		($1,'resolved',17,'恢复','{"link":"/a"}','digested','ops@example.com',0),
+		($1,'resolved',18,'恢复','{"link":"/a"}','digested','ops@example.com',0),
+		($1,'digest',NULL,'合并',$3,'retrying','ops@example.com',1)`, channel.ID, shared, single); err != nil {
+		t.Fatal(err)
+	}
+	commitChange(t, sampleChange(incidents.ChangeCycleRecoveryRetracted, 17))
+	var ok bool
+	if err := testPool.QueryRow(ctx, `SELECT count(*)=4 AND bool_and(attempts=1 AND retry_blocked_reason='')
+		AND count(*) FILTER (WHERE status='retrying' AND message=$2::jsonb)=1
+		AND count(*) FILTER (WHERE status='retrying' AND message=$3::jsonb)=2
+		AND count(*) FILTER (WHERE status='sent' AND message=$3::jsonb)=1
+		FROM notify_deliveries WHERE channel_id=$1 AND event='digest'`, channel.ID, shared, single).Scan(&ok); err != nil || !ok {
+		t.Fatalf("retracting one cycle changed an ambiguous legacy digest: %v", err)
+	}
+}
+
 func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
 	smtp := newFakeSMTP(t)
 	channel := emailSetup(t, smtp, 1)

@@ -548,6 +548,19 @@
     "baseVersion": "基準版本 {{version}}",
     "executionId": "執行編號 {{id}}",
     "receipt": "回執 {{receipt}}",
-    "reloadRequired": "目錄檔案已更新。請先重新載入目錄，核對最新內容後再提交。"
+    "reloadRequired": "目錄檔案已更新。請先重新載入目錄，核對最新內容後再提交。",
+    "executionStarted": "開始執行於 {{at}}",
+    "filterUncertain": "待核對",
+    "emptyUncertain": "沒有待核對的執行記錄",
+    "uncertainHint": "尚未確認是否生效，請先核對執行回執，避免重複提交。",
+    "recheck": "核對回執",
+    "recheckHint": "只讀取當前結果，不會再次下發。",
+    "inconclusive": "本次仍無法確認，請核查執行記錄後再試。",
+    "missingReceipt": "未找到回執。請核查目標端記錄，無法確認時保留待核對狀態。",
+    "reviewMissing": "登記未執行",
+    "confirmTitle": "確認提案 #{{id}} 未執行",
+    "confirmHint": "系統將再次核對回執。若仍未找到，將依據你的確認標記為失敗，並寫入審計。",
+    "reviewEvidence": "核對依據（必填，最多 500 字）",
+    "confirmMissing": "確認未執行"
   }
 }

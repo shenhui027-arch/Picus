@@ -59,10 +59,13 @@ func (m *Module) PlanRollback(ctx context.Context, user auth.User, runID int64, 
 		now := m.now()
 		steps, hosts, blockedStep, reason := planRollback(run, now)
 		if reason != "" {
-			return m.stopRollback(ctx, tx, run, blockedStep, reason, "")
+			return stopRollback(ctx, tx, run, blockedStep, reason, "")
 		}
 		if len(steps) == 0 {
 			return ErrNothingWritten
+		}
+		if err := renewDelegation(ctx, tx, run, user); err != nil {
+			return err
 		}
 		if err := closePending(ctx, tx, run, user.Username, StepSkipped, ReasonApprovalCancelled); err != nil {
 			return err
@@ -286,7 +289,7 @@ func rollbackReason(pre HostPrecheck) string {
 	return ReasonRollbackManual
 }
 
-func (m *Module) stopRollback(ctx context.Context, tx pgx.Tx, run Run, step StepRecord, reason, detail string) error {
+func stopRollback(ctx context.Context, tx pgx.Tx, run Run, step StepRecord, reason, detail string) error {
 	if err := closePending(ctx, tx, run, "system", StepSkipped, reason); err != nil {
 		return err
 	}

@@ -70,6 +70,29 @@ func (m *Module) retryDelay(attempt int) time.Duration {
 	return min(d, maxRetryDelay)
 }
 
+// retryBeforeSave reports whether the report was queued again. If the retry budget
+// is exhausted, keep the original failure and record how many retries were used.
+func (m *Module) retryBeforeSave(saveBase context.Context, reportID int64, f *finished, stopping bool, modelFailureParams map[string]any) bool {
+	cause := retryCause(f.outcome, stopping)
+	if cause == "" {
+		return false
+	}
+	saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
+	used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, modelFailureParams, f.runID)
+	cancel()
+	if err != nil {
+		m.log.Error("queue investigation again", "report", reportID, "error", err)
+	}
+	if queued {
+		return true
+	}
+	if used > 0 {
+		f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
+		f.reasonParams = withParam(f.reasonParams, "requeued", used)
+	}
+	return false
+}
+
 // retryCause says why a finished run is to be tried again: the model failure, or causeInterrupted
 // when the server stopped under it; "" when it is not to be.
 func retryCause(o outcome, stopping bool) string {
@@ -241,6 +264,7 @@ func earlierClues(notes []SteerNote, loc *time.Location) string {
 	runes := 0
 	for i := len(notes) - 1; i >= 0 && len(lines) < maxSteerNotes; i-- {
 		n := notes[i]
+		n.Text = masked(n.Text)
 		runes += utf8.RuneCountInString(n.Text)
 		if runes > maxSteerNoteRunes {
 			if len(lines) > 0 {
@@ -248,9 +272,9 @@ func earlierClues(notes []SteerNote, loc *time.Location) string {
 			}
 			n.Text = string([]rune(n.Text)[:maxSteerNoteRunes])
 		}
-		line := "- " + n.String()
+		line := "- " + n.Text
 		if !n.At.IsZero() {
-			line = "- " + n.At.In(loc).Format(time.RFC3339) + " " + n.String()
+			line = "- " + n.At.In(loc).Format(time.RFC3339) + " " + n.Text
 		}
 		lines = append(lines, line)
 	}

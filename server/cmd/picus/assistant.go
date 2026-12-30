@@ -67,7 +67,7 @@ func (p *platform) wireAssistantActions(assistantModule *assistant.Module, mcpMo
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		incidentID := p.conversationIncidentID(ctx, conversationID)
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
-			OnBehalfOf: user.Username, OnBehalfOfID: user.ID, IncidentID: incidentID}
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID, DelegationEpoch: user.DelegationEpoch, IncidentID: incidentID}
 		tools := conversationActionTools(p.actions, origin)
 		write, err := mcpModule.WriteTools(ctx, origin, ask)
 		if err != nil {

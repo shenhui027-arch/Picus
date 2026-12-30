@@ -9,9 +9,10 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/incidents"
+	"picus/internal/llm"
 )
 
-const firstCandidateResult = `{"verdict":"candidates","window":{"start":"2026-11-13T20:31:45+08:00","end":"2026-11-13T21:01:45+08:00"},"candidates":[{"id":"C1","object":"192.168.10.100"}]}`
+const firstCandidateResult = `{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00+08:00","end":"2026-11-13T10:30:00+08:00"},"candidates":[{"id":"C1","object":"192.168.10.100"}]}`
 
 func waiverSteps() []agent.Step {
 	return append(slices.Clone(runSteps), agent.Step{Kind: agent.StepTool, Status: agent.StepOK,
@@ -23,8 +24,8 @@ func ruleOutFirst(reason string) []RuledOut {
 }
 
 func TestFirstCandidateRefutedByAbsenceOrRecurrence(t *testing.T) {
-	const onset = `,"onset":{"start":"2026-11-13T20:22:15+08:00","end":"2026-11-13T20:22:30+08:00"}`
-	const recurring = `,"recurring":{"earlier":["2026-11-13T20:03:00+08:00","2026-11-13T20:18:00+08:00"]}`
+	const onset = `,"onset":{"start":"2026-11-13T09:52:15+08:00","end":"2026-11-13T09:52:30+08:00"}`
+	const recurring = `,"recurring":{"earlier":["2026-11-13T09:33:00+08:00","2026-11-13T09:48:00+08:00"]}`
 	rankedWith := func(fields string) string {
 		return strings.Replace(firstCandidateResult, `"192.168.10.100"}`, `"192.168.10.100"`+fields+`}`, 1)
 	}
@@ -36,10 +37,10 @@ func TestFirstCandidateRefutedByAbsenceOrRecurrence(t *testing.T) {
 		{"missing other object", firstCandidateResult, "192.168.10.101", "E21", false},
 		{"prior recurrence", rankedWith(onset + recurring), "", "E20", true},
 		{"no recurrence", rankedWith(onset), "", "E20", false},
-		{"recurrence inside window", rankedWith(strings.ReplaceAll(onset, "20:22:", "20:32:") + recurring), "", "E20", false},
-		{"recurrence at window start", rankedWith(strings.Replace(onset, "20:22:30", "20:31:45", 1) + recurring), "", "E20", false},
+		{"recurrence inside window", rankedWith(strings.ReplaceAll(onset, "09:52:", "10:02:") + recurring), "", "E20", false},
+		{"recurrence at window start", rankedWith(strings.Replace(onset, "09:52:30", "10:00:00", 1) + recurring), "", "E20", false},
 		{"recurrence without onset", rankedWith(recurring), "", "E20", false},
-		{"recurrence with unreadable onset", rankedWith(strings.Replace(onset, "2026-11-13T20:22:30+08:00", "unknown", 1) + recurring), "", "E20", false},
+		{"recurrence with unreadable onset", rankedWith(strings.Replace(onset, "2026-11-13T09:52:30+08:00", "unknown", 1) + recurring), "", "E20", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			steps := waiverSteps()
@@ -89,11 +90,12 @@ func TestFirstCandidateRecurrenceScope(t *testing.T) {
 			steps := []agent.Step{
 				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E1", Result: tc.cited},
 				{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E2", Targets: serviceTargetsForTest("db"), Result: `{"series":[{"latest":0.1}]}`},
+				{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E3", Targets: serviceTargetsForTest("api"), Result: `{"series":[{"latest":0}]}`},
 				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E5", Result: tc.top, Origin: tc.origin},
 			}
 			report := map[string]any{"root_cause": "db 的错误率升高", "object": "db", "evidence": evidence(1, "E2", "db 的错误率升高"),
 				"refutation": "核对第一候选", "ruled_out": ruleOutFirst(reason)}
-			noFaultReport := noFault(map[string]any{"evidence": evidence(1, "E2", "错误率与基线一致"), "ruled_out": ruleOutFirst(reason)})
+			noFaultReport := noFault(map[string]any{"evidence": evidence(1, "E3", "错误率与基线一致"), "ruled_out": ruleOutFirst(reason)})
 			assertRefutation(t, args(report), steps, "ruled_out_uncited", tc.passes)
 			assertRefutation(t, args(noFaultReport), steps, "ruled_out_uncited", tc.passes)
 
@@ -192,6 +194,32 @@ func TestReportCheckWaiverAtClosingBudget(t *testing.T) {
 	}
 }
 
+func TestEstimatedBudgetCannotWaiveDraftEvidence(t *testing.T) {
+	b := Setup{Limits: agent.Limits{MaxInputTokens: 100}}
+	raw := args(map[string]any{"refutation": "第一候选和本次无关", "ruled_out": ruleOutFirst("待核对")})
+	draft := agent.Step{Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Arguments: raw}
+	for _, tc := range []struct {
+		name            string
+		reported, limit int
+		want            string
+	}{
+		{"estimated this run", 79, 100, StatusInconclusive},
+		{"estimated earlier run", 79, 79, StatusInconclusive},
+		{"reported closing threshold", 80, 100, StatusAwaitingReview},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := agent.Result{Status: agent.StatusLimit, StopReason: agent.StopBudget, ExhaustedInputBudget: tc.limit,
+				Usage: llm.Usage{InputTokens: tc.reported}, UsageCoverage: llm.UsageCounts{EstimatedInputTokens: int64(tc.limit - tc.reported)}}
+			steps := append(waiverSteps(), agent.Step{Kind: agent.StepModel,
+				Usage: &agent.StepUsage{InputTokens: &tc.reported, UsageCoverage: &res.UsageCoverage}}, draft)
+			out, _, _, _ := b.settleRun(res, steps)
+			if out.status != tc.want || (tc.want == StatusInconclusive && out.rootCause != "") {
+				t.Fatalf("settled outcome = %+v, want %s", out, tc.want)
+			}
+		})
+	}
+}
+
 func TestSettleWaivedReport(t *testing.T) {
 	for _, stop := range []string{agent.StopBudget, agent.StopFinalRejected} {
 		t.Run(stop, func(t *testing.T) {
@@ -245,11 +273,12 @@ func TestSettleWaivedReportWithRelatedOmissions(t *testing.T) {
 	draft := agent.Step{Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Arguments: raw}
 	steps := append(waiverSteps(), draft)
 	res := agent.Result{Status: agent.StatusLimit, StopReason: agent.StopBudget}
-	product, productRes, before, suggestOnly := settleRun(res, steps, run)
+	b := Setup{Concurrent: run}
+	product, productRes, before, suggestOnly := b.settleRun(res, steps)
 	if product.status != StatusAwaitingReview || productRes.Final == nil || len(before) != len(steps)-1 || !suggestOnly {
 		t.Fatalf("product outcome = %+v, suggest only = %v", product, suggestOnly)
 	}
-	report, evalRes, evalSteps := run.Settle(res, steps)
+	report, evalRes, evalSteps := b.Settle(res, steps)
 	if report.Status != product.status || !bytes.Equal(evalRes.Final, productRes.Final) || len(evalSteps) != len(before) {
 		t.Fatalf("evaluation report = %+v, product outcome = %+v", report, product)
 	}

@@ -30,6 +30,13 @@ type store struct {
 	pool *pgxpool.Pool
 }
 
+// Both the pool and an index session can run document transactions and read shared metadata.
+type knowledgeDB interface {
+	Begin(context.Context) (pgx.Tx, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 // Document is a knowledge document as lists, imports and search results show it.
 type Document struct {
 	ID           int64     `json:"id"`
@@ -100,7 +107,11 @@ func keepEdited(attr string) string {
 // save inserts the document, or replaces the one stored under the same path, together with all
 // of its chunks in one transaction. replaced reports whether the path was already there.
 func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, error) {
-	tx, err := s.pool.Begin(ctx)
+	return s.saveOn(ctx, s.pool, doc)
+}
+
+func (s *store) saveOn(ctx context.Context, db knowledgeDB, doc newDocument) (Document, bool, error) {
+	tx, err := db.Begin(ctx)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("begin import: %w", err)
 	}
@@ -480,12 +491,12 @@ func (s *store) original(ctx context.Context, id int64) (data []byte, path, form
 // remove deletes a document and its chunks, and records the deletion by actor in the audit log
 // in the same transaction.
 func (s *store) remove(ctx context.Context, id int64, actor string) error {
-	return s.removeFrom(ctx, id, actor, "")
+	return s.removeFrom(ctx, s.pool, id, actor, "")
 }
 
 // Mirror deletion checks ownership under the same lock as the normal delete.
-func (s *store) removeFrom(ctx context.Context, id int64, actor, origin string) error {
-	tx, err := s.pool.Begin(ctx)
+func (s *store) removeFrom(ctx context.Context, db knowledgeDB, id int64, actor, origin string) error {
+	tx, err := db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete: %w", err)
 	}

@@ -15,7 +15,7 @@
 # RAGEVAL_RESUME_HOST=<a directory outside the repository, one per run> makes a sealed run resumable:
 # run the same command again after an interruption and it continues the same run (evalresume_test.go).
 #
-# Needs Docker; a throwaway pgvector/pgvector:pg17 is started and removed.
+# Needs Docker and Compose. The database is isolated and removed on exit.
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 BUILD_TAGS=$(tr -d '\r\n' < "$ROOT/server/build.tags")
@@ -34,8 +34,9 @@ NET=picus-rageval-$$
 PG=picus-rageval-pg-$$
 cleanup() { docker rm -fv "$PG" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
+PG_IMAGE=$(sh "$ROOT/tools/test-postgres-image.sh")
 docker network create "$NET" >/dev/null &&
-  docker run -d --name "$PG" --network "$NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=rageval -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || exit 1
+  docker run -d --name "$PG" --network "$NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=rageval -e POSTGRES_DB=picus "$PG_IMAGE" >/dev/null || exit 1
 for _ in $(seq 1 60); do docker exec "$PG" pg_isready -U picus -d picus >/dev/null 2>&1 && break; sleep 1; done
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" --add-host=host.docker.internal:host-gateway \
   -e PICUS_TEST_DATABASE_URL="postgres://picus:rageval@$PG:5432/picus?sslmode=disable" \

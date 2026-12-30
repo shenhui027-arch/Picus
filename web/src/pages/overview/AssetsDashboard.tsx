@@ -8,13 +8,13 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatPercent } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, Donut, gridRow, HorizontalBarChart, LegendItem, Meter, QuadrantScatterChart, StackBar, StatusDot, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Button, Donut, gridRow, HorizontalBarChart, LegendItem, Meter, QuadrantScatterChart, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { endpointText, useDevices, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
-import { buildHostResourceBuckets, groupHostPlatforms } from '../devices/resourceBuckets';
+import { buildHostQuadrant, buildHostResourceBuckets, groupHostPlatforms } from '../devices/resourceBuckets';
 import { currentMetrics, DeviceStatus } from '../devices/status';
 import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
@@ -25,7 +25,8 @@ import { nodeDisplayName, typeName } from '../topology/format';
 const hostHealthRank: Record<Device['health'], number> = {
   warn: 0,
   offline: 1,
-  ok: 2,
+  unknown: 2,
+  ok: 3,
 };
 
 function peakUsage(device: Device): number {
@@ -41,6 +42,7 @@ function peakUsage(device: Device): number {
 const hostDotTone: Record<Device['health'], Tone> = {
   offline: 'bad',
   warn: 'warn',
+  unknown: 'neutral',
   ok: 'ok',
 };
 
@@ -106,12 +108,12 @@ function HostsOverviewPanel({
   const [chartsOpen, setChartsOpen] = useState(false);
 
   const abnormal = items.filter(device => device.health !== 'ok').length;
-  const online = items.filter(device => device.health !== 'offline').length;
+  const online = items.filter(device => device.status === 'online').length;
   const sorted = [...items]
     .sort((a, b) => {
       const rank = hostHealthRank[a.health] - hostHealthRank[b.health];
       if (rank !== 0) return rank;
-      if (a.health === 'offline' && b.health === 'offline') {
+      if (a.status === 'offline' && b.status === 'offline') {
         const aWaiting = a.last_seen_at === null ? 1 : 0;
         const bWaiting = b.last_seen_at === null ? 1 : 0;
         if (aWaiting !== bWaiting) return aWaiting - bWaiting;
@@ -153,33 +155,7 @@ function HostsOverviewPanel({
     label: slice.label,
   }));
 
-  const { points, missingCount } = useMemo(() => {
-    const pts: BubblePoint[] = [];
-    let missing = 0;
-    for (const device of items) {
-      const m = currentMetrics(device);
-      const cpu = m?.cpu_percent;
-      const mem = m?.memory_percent;
-      if (cpu === null || cpu === undefined || !Number.isFinite(cpu) || mem === null || mem === undefined || !Number.isFinite(mem)) {
-        missing += 1;
-        continue;
-      }
-      const disk = m?.disk_percent;
-      const hasDisk = disk !== null && disk !== undefined && Number.isFinite(disk);
-      const maxReading = Math.max(cpu, mem, hasDisk ? disk : 0);
-      const tone: Tone = maxReading >= 90 ? 'bad' : maxReading >= 75 ? 'warn' : 'ok';
-      pts.push({
-        key: String(device.id),
-        label: device.name,
-        x: cpu,
-        y: mem,
-        size: hasDisk ? Math.max(6, disk) : 6,
-        tone,
-        detail: `${t('devices:columns.disk')}: ${hasDisk ? formatPercent(disk, 'percent') : '—'}`,
-      });
-    }
-    return { points: pts, missingCount: missing };
-  }, [items, t]);
+  const { points, missingCount } = useMemo(() => buildHostQuadrant(items, t('devices:columns.disk')), [items, t]);
 
   const hasCharts = resourceDist.hasAny || points.length > 0;
   const showCharts = chartsOpen && hasCharts;
@@ -196,8 +172,8 @@ function HostsOverviewPanel({
       action={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {abnormal > 0 && (
-            <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
-              <StatusDot tone="bad" size="xs" />
+            <Link to="/devices?health=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-warn hover:opacity-80')}>
+              <StatusDot tone="warn" size="xs" />
               <span>{t('overview.dashboard.abnormalHosts')}</span>
             </Link>
           )}
@@ -300,7 +276,7 @@ function HostsOverviewPanel({
       <ul className="grid grow shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);
-          const waiting = device.health === 'offline' && device.last_seen_at === null;
+          const waiting = device.status === 'offline' && device.last_seen_at === null;
           return (
             <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
               <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
@@ -309,13 +285,7 @@ function HostsOverviewPanel({
                   <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
                   {device.primary_ip && <span className="truncate font-mono text-xs text-dim">{device.primary_ip}</span>}
                 </span>
-                <TagCell>
-                  {device.health === 'offline' ? (
-                    <Badge tone={waiting ? 'neutral' : 'bad'}>{waiting ? t('devices:status.waiting') : t('devices:status.offline')}</Badge>
-                  ) : (
-                    <DeviceStatus device={device} />
-                  )}
-                </TagCell>
+                <TagCell><DeviceStatus device={device} compact /></TagCell>
                 {metrics ? (
                   <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
                     <Meter subject={device.name} label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
@@ -324,11 +294,14 @@ function HostsOverviewPanel({
                   </span>
                 ) : (
                   <span className="col-span-full text-xs text-muted @[520px]:col-auto @[520px]:text-right @[680px]:col-span-2">
-                    {device.last_seen_at ? <>{t('devices:columns.lastSeen')} <Ago at={device.last_seen_at} timezone={timezone} /></> : t('devices:values.never')}
+                    {device.status === 'online' && device.metrics?.at
+                      ? <>{t('devices:info.lastMetrics')} <Ago at={device.metrics.at} timezone={timezone} /></>
+                      : device.last_seen_at ? <>{t('devices:columns.lastSeen')} <Ago at={device.last_seen_at} timezone={timezone} /></> : t('devices:values.never')}
                   </span>
                 )}
                 {metrics && <span className="hidden text-right @[680px]:block">
-                  {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
+                  <span className="sr-only">{t('devices:info.lastMetrics')}</span>
+                  <Ago at={metrics.at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />
                 </span>}
               </Link>
             </li>

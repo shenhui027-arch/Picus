@@ -3,6 +3,7 @@ import type { ChartTheme } from './theme';
 import { areaLinearGradient, hexWithAlpha } from './chartUtils';
 import { chartWindow, formatScaledValue, formatUnitLabel } from './metricFormat';
 import type { ChartBlockData } from './chartData';
+import { chartSampling, SAMPLING_NOTE_HEIGHT } from './seriesSampling';
 import { classifySeries, pickScale, type ReportChartTheme, type ValueScale } from './reportChartTheme';
 import {
   type ChartAnnotation,
@@ -20,8 +21,6 @@ import {
   baseTooltip,
   resolveThreshold,
   valueAxisInterval,
-  inferStepMs,
-  insertGapNulls,
   resolveQueryWindow,
   computeNiceAxisMin,
   resolveLineSeriesVisuals,
@@ -129,8 +128,8 @@ export function buildLineOrAreaOption(
   const unit = data.unit || series[0]?.unit;
   const thresholdVal = resolveThreshold(data);
 
-  const seriesSteps = series.map(s => (s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points)));
-  const seriesShapes = series.map((s, idx) => classifySeries(s.points, spanMs, seriesSteps[idx]));
+  const sampling = chartSampling(data);
+  const seriesShapes = sampling.series.map(classifySeries);
 
   const hasAxis0 = visuals.some(v => v.axis === 0);
   const hasAxis1 = Boolean(data.axis_units && visuals.some(v => v.axis === 1));
@@ -138,7 +137,7 @@ export function buildLineOrAreaOption(
   const isSinglePanel = panelAxes.length === 1;
 
   // Single-panel degraded checks: zero & flat replace the big coordinate system (§3.6)
-  if (isSinglePanel && opts.selectedAt === undefined) {
+  if (isSinglePanel && !sampling.notice && opts.selectedAt === undefined) {
     const primaryName = series.length === 1 ? visuals[0]?.name : undefined;
     const totalSamples = visuals.reduce((acc, v) => acc + v.validCount, 0);
     const primaryUnit = visuals[0]?.unit || unit;
@@ -313,7 +312,8 @@ export function buildLineOrAreaOption(
     ]);
   }
 
-  const totalHeight = baseHeight + (showBottomLegend ? 28 : 0);
+  const noteHeight = opts.exportMode && !isSlide && sampling.notice ? SAMPLING_NOTE_HEIGHT : 0;
+  const totalHeight = baseHeight + (showBottomLegend ? 28 : 0) + noteHeight;
   const grids = isSinglePanel
     ? [
         {
@@ -327,7 +327,7 @@ export function buildLineOrAreaOption(
       ]
     : (() => {
         const bottomPad = showBottomLegend ? 54 : rt.grid.bottom;
-        const availH = Math.max(120, totalHeight - topPad - bottomPad - panelGap);
+        const availH = Math.max(40, (opts.height ?? totalHeight) - noteHeight - topPad - bottomPad - panelGap);
         const h0 = Math.round(availH * topFraction);
         const h1 = availH - h0;
         const fixedLeft = isSlide ? 62 : 56;
@@ -578,7 +578,7 @@ export function buildLineOrAreaOption(
       };
     }
 
-    const gapBrokenPoints = insertGapNulls(s.points, seriesSteps[idx]);
+    const gapBrokenPoints = sampling.series[idx].plot;
     const isContextSeries = vis.role === 'previous' || vis.role === 'baseline' || vis.role === 'forecast';
     const softInteractiveWash = !isStatic && !filled && !isContextSeries && series.length <= 2;
     const areaStyle = filled
@@ -597,7 +597,7 @@ export function buildLineOrAreaOption(
       type: 'line' as const,
       xAxisIndex: safePanelIdx,
       yAxisIndex: safePanelIdx,
-      showSymbol: vis.validCount <= 12,
+      showSymbol: vis.validCount <= 12 || sampling.series[idx].notice === 'gaps',
       symbol: 'circle',
       symbolSize: isSlide ? 6 : 4,
       smooth: false,
@@ -639,6 +639,7 @@ export function buildLineOrAreaOption(
 
   return {
     height: totalHeight,
+    samplingNotice: sampling.notice,
     usesEndLabel: useEndLabel,
     resolvedUnit: primaryScale.unit || formatUnitLabel(unit),
     summaryText: `${series.length} series, ${validValues.length} samples`,

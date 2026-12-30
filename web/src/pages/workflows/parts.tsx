@@ -3,15 +3,16 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
 import { formatClock, formatNumber } from '../../lib/format';
-import { useTimezone } from '../../lib/session';
+import { useCanOperate, useTimezone } from '../../lib/session';
 import { Badge, StaleStrip, type Tone } from '../../ui';
-import { useActionName } from '../actions/parts';
+import { McpArguments } from '../actions/McpCall';
+import { isMcp, RiskBadge, useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
 import { useCustomTemplates, usePageTemplates, usePersonalTemplates } from '../reports/api';
 import { usePageLabels } from '../reports/labels';
 import { customTemplateToPageTemplate, resolvePersonalTemplate } from '../reports/templatePreview';
 import type { CustomTemplate, PageTemplate, PersonalTemplate, TemplateScope } from '../reports/types';
-import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
+import type { Catalog, Issue, ProposeConfig, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
 import { plainRefs, unary } from './model';
 
 /** Literal class names so Tailwind can see them. */
@@ -252,6 +253,30 @@ export function useSeconds(): (seconds: number) => string {
 
 const opSigns: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<' };
 
+/** Show the saved write proposal without routing it through the device action editor. */
+export function McpProposal({ config }: { config: ProposeConfig }) {
+  const { t } = useTranslation('workflows');
+  const canOperate = useCanOperate();
+  return (
+    <div className="flex min-w-0 flex-col gap-2 text-[13px] leading-5 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-medium">{t('propose.mcpTool')}</span>
+        <RiskBadge risk="high" />
+      </div>
+      <code className="font-mono text-xs text-code-fg">{config.mcp_tool || '—'}</code>
+      {canOperate ? (
+        <>
+          <McpArguments call={{ arguments: config.mcp_arguments ?? {} }} className="max-h-[240px]" />
+          <div>
+            <span className="font-medium">{t('propose.reason')}</span>
+            <p className="m-0 whitespace-pre-wrap">{config.reason || '—'}</p>
+          </div>
+        </>
+      ) : <p className="m-0 text-muted">{t('propose.mcpHidden')}</p>}
+    </div>
+  );
+}
+
 /** One line under a step's name on its card: what it is set to do. */
 export function useStepSummary(catalog: Catalog | undefined): (step: Step) => string {
   const { t } = useTranslation('workflows');
@@ -284,7 +309,9 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
         const channel = step.config.channel_id ? catalog?.channels.find(item => item.id === step.config.channel_id)?.name ?? `#${step.config.channel_id}` : t('summary.noChannel');
         return step.config.title ? `${channel} · ${plainRefs(step.config.title)}` : channel;
       }
-      case 'propose': return step.config.action ? actionName(step.config.action) : t('summary.noAction');
+      case 'propose':
+        if (isMcp(step.config)) return step.config.mcp_tool || t('propose.mcpTool');
+        return step.config.action ? actionName(step.config.action) : t('summary.noAction');
       case 'wait': return t('summary.wait', { duration: seconds(step.config.seconds || 0) });
     }
   };

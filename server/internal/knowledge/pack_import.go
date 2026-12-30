@@ -21,6 +21,13 @@ func (m *Module) readJobPack(ctx context.Context, job packImportJob, visit packV
 
 func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor string) (packImportResult, error) {
 	result := packImportResult{VectorsDecision: "none", Failures: []packImportFailure{}}
+	// Ordinary imports may need the last connection before they can give up a slot.
+	select {
+	case m.importSlots <- struct{}{}:
+		defer func() { <-m.importSlots }()
+	case <-ctx.Done():
+		return result, ctx.Err()
+	}
 	// Keep collection and model switches out until references and vectors both exist.
 	conn, _, err := m.lockIndex(ctx, true)
 	if err != nil {
@@ -32,23 +39,17 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 	if err != nil {
 		return result, err
 	}
-	decision, target, err := m.packVectors(ctx, read)
+	decision, target, err := packVectors(ctx, conn, read)
 	if err != nil {
 		return result, err
 	}
 	result.VectorsDecision = decision.Decision
-	select {
-	case m.importSlots <- struct{}{}:
-		defer func() { <-m.importSlots }()
-	case <-ctx.Done():
-		return result, ctx.Err()
-	}
 	progress := job.Progress
 	advance := func(filePath string) error {
 		progress.Done++
 		progress.CurrentPath = filePath
 		if progress.Done%10 == 0 || progress.Done == progress.Total { // often enough for the progress bar to move
-			return m.savePackProgress(ctx, job.ID, progress)
+			return conn.savePackProgress(ctx, job.ID, progress)
 		}
 		return ctx.Err()
 	}
@@ -68,7 +69,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			p, err := m.store.packPath(ctx, d.Path)
+			p, err := packPath(ctx, conn, d.Path)
 			if err != nil {
 				return err
 			}
@@ -82,7 +83,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 				return advance(d.Path)
 			case "update":
 				if p.doc.SHA256 == d.SHA256 {
-					err := pgx.BeginFunc(ctx, m.store.pool, func(tx pgx.Tx) error {
+					err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 						tag, err := tx.Exec(ctx, `UPDATE knowledge_documents SET doc_type = $2, service = $3,
 							environment = $4, owner = $5, source = $6, verified_at = $7::text::date,
 							attrs_edited = ARRAY(SELECT a FROM unnest(attrs_edited) AS a WHERE a <> ALL($10::text[]))
@@ -117,7 +118,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			doc.service, doc.environment, doc.verifiedAt = d.Service, d.Environment, d.VerifiedAt
 			doc.updatedAt, doc.importedFrom = d.UpdatedAt, job.Origin
 			doc.fileAttrs = fileAttrs
-			stored, replaced, err := m.store.save(ctx, doc)
+			stored, replaced, err := m.store.saveOn(ctx, conn, doc)
 			if errors.Is(err, errPackConflict) {
 				result.Conflicts++
 			} else if err != nil {
@@ -138,7 +139,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 	}
 	if target != nil {
 		// Pack declarations do not prove ownership; use chunks saved by this job.
-		rows, err := m.store.pool.Query(ctx, `SELECT DISTINCT c.embed_key FROM knowledge_chunks c
+		rows, err := conn.Query(ctx, `SELECT DISTINCT c.embed_key FROM knowledge_chunks c
 			JOIN knowledge_documents d ON d.id = c.document_id WHERE c.embed_key IS NOT NULL
 			AND d.id = ANY($1::bigint[]) AND d.imported_from = $2`, documentIDs, job.Origin)
 		if err != nil {
@@ -157,7 +158,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			if batch.Len() == 0 {
 				return nil
 			}
-			replies := m.store.pool.SendBatch(ctx, batch)
+			replies := conn.SendBatch(ctx, batch)
 			defer replies.Close()
 			var inserted int64
 			for range batch.Len() {
@@ -196,14 +197,14 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			if err := ctx.Err(); err != nil {
 				return result, err
 			}
-			doc, err := m.store.packPath(ctx, p)
+			doc, err := packPath(ctx, conn, p)
 			if err != nil {
 				return result, err
 			}
 			if doc.id == 0 || !doc.imported || doc.origin != job.Origin {
 				continue
 			}
-			err = m.store.removeFrom(ctx, doc.id, actor, job.Origin)
+			err = m.store.removeFrom(ctx, conn, doc.id, actor, job.Origin)
 			if errors.Is(err, errNotFound) || errors.Is(err, errPackConflict) || errors.Is(err, errRepoDocument) {
 				continue
 			}
@@ -214,5 +215,5 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		}
 	}
 	progress.CurrentPath = ""
-	return result, m.savePackProgress(ctx, job.ID, progress)
+	return result, conn.savePackProgress(ctx, job.ID, progress)
 }

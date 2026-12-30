@@ -20,6 +20,14 @@ const snapshot = z.object({
   items: z.array(z.object({
     labels: z.record(z.string()),
     points: z.array(z.tuple([z.number().int(), z.number().finite().nullable()])).min(1).max(241),
+    step_ms: z.number().int().nonnegative().optional(),
+    sampling: z.literal('irregular').optional(),
+    coverage: z.object({
+      queried: z.tuple([z.number().int(), z.number().int()]),
+      observed: z.tuple([z.number().int(), z.number().int()]),
+      partial: z.boolean(),
+      gaps: z.array(z.tuple([z.number().int(), z.number().int()])).optional(),
+    }).optional(),
   })).min(1).max(8),
 });
 

@@ -764,9 +764,9 @@ func (m *Module) storeCompaction(ctx context.Context, user auth.User, id int64, 
 		return c, err
 	}
 	stored, err := scanCompaction(tx.QueryRow(ctx, `INSERT INTO assistant_compactions
-		(conversation_id, upto_message_id, summary, refs, language, model_id, model_name, input_tokens, output_tokens, tokens_before)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), $7, $8, $9, $10) RETURNING `+compactionColumns,
-		id, c.UptoMessageID, c.Summary, c.Refs, language, modelID, model, spent.InputTokens, spent.OutputTokens, before))
+		(conversation_id, upto_message_id, summary, refs, language, model_id, model_name, input_tokens, output_tokens, tokens_before, usage_complete)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), $7, $8, $9, $10, $11) RETURNING `+compactionColumns,
+		id, c.UptoMessageID, c.Summary, c.Refs, language, modelID, model, spent.InputTokens, spent.OutputTokens, before, spent.HasTokenCounts()))
 	if err != nil {
 		return c, err
 	}

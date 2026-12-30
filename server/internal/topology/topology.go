@@ -34,7 +34,8 @@ import (
 
 // Devices is what the topology needs from package devices.
 type Devices interface {
-	Devices(ctx context.Context) ([]devices.Device, error)
+	// TopologyDevices is the complete inventory in ascending ID order.
+	TopologyDevices(ctx context.Context) ([]devices.Device, error)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -97,8 +98,10 @@ type Module struct {
 	probeTimeout   time.Duration
 	walkTimeout    time.Duration
 
-	edgeSlots sync.Map // device id -> chan struct{}
-	resources resourceHistory
+	edgeSlots      sync.Map    // device id -> chan struct{}
+	edgeCursor     int64       // resume after this device ID; regular discovery rounds never overlap
+	edgeIncomplete atomic.Bool // the last round could not read the inventory or persist all outcomes/links
+	resources      resourceHistory
 
 	assets assetsCache // the resource pages' reading of the graph
 	fusion fusionCache // the view fault groups read (fusion.go)

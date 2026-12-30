@@ -77,11 +77,15 @@ export interface ChannelName {
   enabled: boolean;
 }
 
+/** Only a complete lookup can establish that a referenced channel is missing. */
+export type ChannelList = { items: ChannelName[]; complete: boolean } | 'pending' | 'error';
+
 /** Channel names for the policy forms: operators pick them without seeing the channels' settings. */
 export function useChannelNames() {
   return useQuery({
     queryKey: ['notify', 'channel-names'],
-    queryFn: () => api<{ items: ChannelName[] | null }>('/notify/channel-names').then(r => r.items ?? []),
+    queryFn: () => api<{ items: ChannelName[] | null; truncated?: boolean }>('/notify/channel-names')
+      .then(r => ({ items: r.items ?? [], complete: r.truncated === false })),
     staleTime: 30_000,
   });
 }
@@ -272,6 +276,8 @@ export interface SimulatePolicyRequest {
   synthetic_alerts?: SyntheticAlert[];
 }
 
+type ReplayChannelStatus = 'unknown' | 'none' | 'partial' | 'enabled' | 'conclusions_only';
+
 export interface PolicySimSample {
   fired_at?: string;
   ends_at?: string;
@@ -282,6 +288,8 @@ export interface PolicySimSample {
   labels: Record<string, string>;
   before_action: string;
   after_action: string;
+  before_channel_status?: ReplayChannelStatus;
+  after_channel_status?: ReplayChannelStatus;
   matched_rule?: string;
   inhibited_by?: string;
   silenced_by?: string;
@@ -292,6 +300,25 @@ export interface SimulatePolicyResponse {
   valid: boolean;
   issues: string[];
   lookback_days: number;
+  // Older replays did not record the historical window or sampling limits.
+  coverage?: {
+    window_start: string;
+    window_end: string;
+    history_available?: boolean;
+    real_alert_total: number;
+    targets_truncated: boolean;
+    sources_truncated: boolean;
+    complete: boolean;
+  };
+  interval_scope?: {
+    mode: 'global_assumption' | 'referenced';
+    referenced_policies: string[];
+  };
+  channel_scope?: {
+    status: 'unknown' | 'empty' | 'disabled' | 'enabled' | 'conclusions_only';
+    enabled_count?: number;
+    delivery_verified: false;
+  };
   total_replayed: number;
   real_alert_count: number;
   synthetic_count: number;

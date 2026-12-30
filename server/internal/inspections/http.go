@@ -28,6 +28,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/inspections/checks", "viewer", m.listChecks)
 	r.Handle("GET /api/v1/inspections/stats", "viewer", m.stats)
 	r.Handle("GET /api/v1/inspections/tasks", "viewer", m.listTasks)
+	r.Handle("GET /api/v1/inspections/tasks/{id}", "viewer", m.taskDetail)
 	r.Handle("POST /api/v1/inspections/tasks", "operator", m.createTask)
 	r.Handle("PUT /api/v1/inspections/tasks/{id}", "operator", m.updateTask)
 	r.Handle("DELETE /api/v1/inspections/tasks/{id}", "operator", m.deleteTask)
@@ -160,6 +161,12 @@ func (m *Module) createTask(w http.ResponseWriter, r *http.Request, user auth.Us
 	m.writeTask(w, r, id, http.StatusCreated)
 }
 
+func (m *Module) taskDetail(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	if id, ok := pathID(w, r); ok {
+		m.writeTask(w, r, id, http.StatusOK)
+	}
+}
+
 func (m *Module) writeTask(w http.ResponseWriter, r *http.Request, id int64, status int) {
 	task, err := getTask(r.Context(), m.pool, id)
 	if errors.Is(err, errNotFound) {
@@ -185,7 +192,7 @@ func (m *Module) updateTask(w http.ResponseWriter, r *http.Request, user auth.Us
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var existing []int64
-		err := tx.QueryRow(ctx, `SELECT device_ids FROM inspection_tasks WHERE id = $1 FOR UPDATE`, id).Scan(&existing)
+		err := tx.QueryRow(ctx, `SELECT device_ids FROM inspection_tasks WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id).Scan(&existing)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -198,7 +205,7 @@ func (m *Module) updateTask(w http.ResponseWriter, r *http.Request, user auth.Us
 		_, err = tx.Exec(ctx,
 			`UPDATE inspection_tasks
 			    SET name = $2, checks = $3, device_ids = $4, interval_minutes = $5, enabled = $6,
-			        next_run_at = CASE WHEN $6 AND (next_run_at IS NULL OR next_run_at < now())
+			        next_run_at = CASE WHEN NOT $6 THEN NULL WHEN next_run_at IS NULL OR next_run_at < now()
 			                           THEN now() + make_interval(mins => $5) ELSE next_run_at END
 			  WHERE id = $1`,
 			id, in.Name, checks, in.DeviceIDs, in.IntervalMinutes, in.Enabled)
@@ -229,14 +236,19 @@ func (m *Module) deleteTask(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM inspection_tasks WHERE id = $1`, id)
+		// Archive under the same row lock used by manual and scheduled starts. Existing runs
+		// still need the task definition to finish, publish and serve their evidence.
+		tag, err := tx.Exec(ctx, `UPDATE inspection_tasks
+			SET archived_at = now(), enabled = false, next_run_at = NULL
+			WHERE id = $1 AND archived_at IS NULL`, id)
 		if err != nil {
-			return fmt.Errorf("delete task: %w", err)
+			return fmt.Errorf("archive task: %w", err)
 		}
 		if tag.RowsAffected() == 0 {
 			return errNotFound
 		}
-		return auth.AuditIn(ctx, tx, user.Username, "inspection.task.delete", fmt.Sprintf("inspection_task:%d", id))
+		return auth.AuditDetailIn(ctx, tx, user.Username, "inspection.task.delete", fmt.Sprintf("inspection_task:%d", id),
+			map[string]any{"mode": "archive", "retention_days": retainFinishedRuns})
 	})
 	if errors.Is(err, errNotFound) {
 		notFound(w)
@@ -260,7 +272,7 @@ func (m *Module) runTask(w http.ResponseWriter, r *http.Request, user auth.User)
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		// Holding the task keeps a delete from slipping in between the check and the run.
 		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM inspection_tasks WHERE id = $1 FOR SHARE`, id).Scan(&one); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM inspection_tasks WHERE id = $1 AND archived_at IS NULL FOR SHARE`, id).Scan(&one); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNotFound
 			}
@@ -347,10 +359,10 @@ func (m *Module) openIncident(w http.ResponseWriter, r *http.Request, user auth.
 		)
 		err := tx.QueryRow(ctx,
 			`SELECT r.device_id, r.device_name, r.check_id, r.status, r.readings, r.incident_id, run.task_id, t.name
-			   FROM inspection_results r
-			   JOIN inspection_runs run ON run.id = r.run_id
+			   FROM inspection_runs run
+			   JOIN inspection_results r ON r.run_id = run.id
 			   JOIN inspection_tasks t ON t.id = run.task_id
-			  WHERE r.id = $1 FOR UPDATE OF r`, id).
+			  WHERE r.id = $1 FOR KEY SHARE OF run FOR UPDATE OF r`, id).
 			Scan(&res.DeviceID, &res.DeviceName, &res.CheckID, &res.Status, &readings, &res.IncidentID, &taskID, &taskName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound

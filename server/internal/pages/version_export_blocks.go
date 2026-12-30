@@ -106,7 +106,12 @@ func (p *exportProjection) block(kind string, src map[string]any) any {
 }
 
 func (p *exportProjection) ranking(src map[string]any) map[string]any {
-	dst := p.fields(src, "verdict alert_metric baseline_minutes baseline_required_minutes tentative note total")
+	dst := p.fields(src, "verdict alert_metric baseline_minutes baseline_required_minutes tentative note total scope_unverified")
+	for _, key := range []string{"requested_scope", "scoped"} {
+		if scope := record(src[key]); scope != nil {
+			dst[key] = p.fields(scope, "namespace environment")
+		}
+	}
 	p.strings(dst, src, "observed_metrics missing_metrics blind_spots affected")
 	p.rows(dst, src, "ambiguous_scope", "service", func(view, row map[string]any) {
 		p.rows(view, row, "scopes", "namespace environment", nil)
@@ -166,6 +171,19 @@ func (p *exportProjection) coverage(dst, src map[string]any) {
 				out[k] = p.pair(c[k], false)
 			}
 		}
+		if gaps := list(c["gaps"]); gaps != nil {
+			clean := make([]any, 0, len(gaps))
+			for _, raw := range gaps {
+				pair := p.pair(raw, false)
+				if pair == nil {
+					break
+				}
+				clean = append(clean, pair)
+			}
+			if len(clean) == len(gaps) {
+				out["gaps"] = clean
+			}
+		}
 		dst["coverage"] = out
 	}
 }
@@ -210,6 +228,11 @@ func (p *exportProjection) chart(src map[string]any) map[string]any {
 	case "", "line", "area":
 		p.strings(dst, src, "axis_units")
 		p.rows(dst, src, "series", "label label_key unit axis role semantic polarity", func(view, row map[string]any) {
+			if row["sampling"] == "irregular" {
+				view["sampling"] = "irregular"
+			} else if step, ok := editNumber(row["step_ms"]); ok && step > 0 {
+				view["step_ms"] = row["step_ms"]
+			}
 			if params := record(row["label_params"]); params != nil {
 				view["label_params"] = p.fields(params, exportMetricParams)
 			}

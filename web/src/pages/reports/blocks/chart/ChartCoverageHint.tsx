@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { dayKey, formatDateTime } from '../../../../lib/format';
 import { useTimezone } from '../../../../lib/session';
 import { Badge, Popover, PopoverContent, PopoverTrigger } from '../../../../ui';
+import { chartSampling } from '../../../../ui/chart/seriesSampling';
 import type { ChartBlockData } from '../../types';
 import { usePageRenderContext } from '../RichText';
 
@@ -23,10 +24,13 @@ export function ChartCoverageHint({ data, staticMode }: { data: ChartBlockData; 
   const { coverage } = data;
   if (!coverage) return null;
 
-  const summary = t(coverage.partial ? 'chart.coverage.summaryPartial' : 'chart.coverage.summaryFull', {
+  const sampling = chartSampling(data);
+  const partial = Math.max(coverage.partial, sampling.series.filter(s => s.notice === 'gaps').length);
+  const observedOnly = sampling.notice === 'unknownStep' || data.series?.some(s => s.sampling === 'irregular');
+  const summary = t(partial ? 'chart.coverage.summaryPartial' : observedOnly ? 'chart.coverage.observedOnly' : 'chart.coverage.summaryFull', {
     window: formatWindow(coverage.observed, timezone),
     total: coverage.total,
-    partial: coverage.partial,
+    partial,
   });
   if (staticMode) return <span className="max-w-[60%] truncate text-[11px] text-dim">{summary}</span>;
 
@@ -42,12 +46,13 @@ export function ChartCoverageHint({ data, staticMode }: { data: ChartBlockData; 
       <PopoverContent align="end" aria-label={t('chart.coverage.details')} className="max-h-[min(22rem,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-auto">
         <p className="m-0 font-semibold text-fg">{t('chart.coverage.details')}</p>
         <ul className="m-0 mt-2 list-none divide-y divide-panel-2 p-0">
-          {data.series?.map(({ label, coverage: detail }, index) => detail && (
+          {data.series?.map(({ label, coverage: detail, sampling: mode }, index) => detail && (
             <li key={index} className="space-y-1 py-2 last:pb-0">
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 break-words font-medium text-fg">{label}</span>
-                <Badge tone={detail.partial ? 'warn' : 'neutral'}>
-                  {t(detail.partial ? 'chart.coverage.partial' : 'chart.coverage.full')}
+                <Badge tone={sampling.series[index]?.notice === 'gaps' || detail.partial ? 'warn' : 'neutral'}>
+                  {t(detail.partial ? 'chart.coverage.partial' : mode === 'irregular' ? 'chart.coverage.irregular'
+                    : `chart.coverage.${sampling.series[index]?.notice ?? 'full'}`)}
                 </Badge>
               </div>
               <p className="m-0 text-xs tabular-nums text-muted">

@@ -3,11 +3,12 @@ import { Activity, Bell, CircleAlert, ListChecks, Server, type LucideIcon } from
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { ComponentStatus } from '../../lib/session';
+import { useTimezone, type ComponentStatus } from '../../lib/session';
 import { Count, StackBar, Swap, Tooltip, type ChartSegment } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useRestartSummary } from '../restarts/api';
+import type { useRestartSummary } from '../restarts/api';
 import { todoBreakdown, type HomeAssets, type HomeTodo } from './api';
+import { reading, readingDetail, type Reading } from './readings';
 import type { Situation } from './situation';
 
 type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet'; inline?: boolean } | null;
@@ -15,7 +16,7 @@ const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted'
 
 const ink = { bad: 'text-bad-text', warn: 'text-warn', accent: 'text-accent-text', neutral: 'text-fg' };
 
-function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral', bar }: {
+function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral', bar, source, restarts }: {
   to?: string;
   label: string;
   icon: LucideIcon;
@@ -24,15 +25,26 @@ function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral', bar
   note?: Note;
   tone?: keyof typeof ink;
   bar?: ChartSegment[];
+  source: Reading;
+  restarts?: Reading;
 }) {
   const { t } = useTranslation('home');
+  const timezone = useTimezone();
+  const detailTime = readingDetail(source, t, timezone);
+  const restartDetail = restarts && [t('dashboard.restarts'), readingDetail(restarts, t, timezone)].join(' · ');
+  if (source.state === 'denied') {
+    value = t('refresh.denied');
+    note = null;
+    bar = undefined;
+    tone = 'neutral';
+  }
   // Keep data quality warnings visible. The breakdown belongs to the whole tile.
   const warning = value === null ? t('loadFailed') : note?.inline ? note.text : null;
   const detail = typeof value === 'number' && note && !note.inline ? note : null;
   const hasBar = Boolean(bar?.some(seg => seg.value > 0));
   const body = (
     <>
-      <span className="watch-metric-name">
+      <span className="watch-metric-name" aria-busy={source.busy || restarts?.busy}>
         {label}
         <Icon size={16} aria-hidden className="shrink-0" />
       </span>
@@ -45,24 +57,32 @@ function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral', bar
               {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
             </span>}
           {warning && <Swap token={warning} className="text-xs text-warn">{warning}</Swap>}
+          {restarts?.failed && <span className="text-xs text-warn">{t('refresh.restartFailed')}</span>}
         </span>
         {hasBar && <StackBar segments={bar!} />}
+        <span className="sr-only">{detailTime}{restartDetail && ` · ${restartDetail}`}</span>
       </span>
     </>
   );
   const frame = 'watch-tile motion-fast transition-colors focus-visible:-outline-offset-2';
-  const tile = !to ? <div className={frame} data-tone={tone} tabIndex={detail ? 0 : undefined}>{body}</div>
+  const tile = !to ? <div className={frame} data-tone={tone} tabIndex={0}>{body}</div>
     : to.startsWith('#') ? <a href={to} className={frame} data-tone={tone}>{body}</a>
     : <Link to={to} className={frame} data-tone={tone}>{body}</Link>;
   return (
-    <Tooltip disabled={!detail} content={detail && <span className={noteColor[detail.tone ?? 'quiet']}>{detail.text}</span>}>
+    <Tooltip content={<>
+      {detail && <span className={noteColor[detail.tone ?? 'quiet']}>{detail.text}</span>}
+      <span className="block">{detailTime}</span>
+      {restartDetail && <span className="block">{restartDetail}</span>}
+    </>}>
       {tile}
     </Tooltip>
   );
 }
 
-export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
+export function Tiles({ status, incidentSource, assets, todo, components, restarts, viewer, showTodo }: {
   status: Situation;
+  incidentSource: Reading;
+  restarts: ReturnType<typeof useRestartSummary>;
   assets: UseQueryResult<HomeAssets>;
   todo: UseQueryResult<HomeTodo>;
   components: UseQueryResult<ComponentStatus[]>;
@@ -71,7 +91,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
 }) {
   const { t } = useTranslation(['home', 'restarts']);
   // Objects that restarted abnormally in the last day: a quiet note on the hosts, never a tile of its own.
-  const restarted = (useRestartSummary(24).data?.objects ?? []).filter(object => object.abnormal > 0).length;
+  const restarted = restarts.data?.objects?.filter(object => object.abnormal > 0).length;
 
   const { active, alerts, stale, state } = status;
   const p1 = active?.by_severity.P1 ?? 0;
@@ -94,7 +114,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
       }
     : hosts?.state === 'ok' && hosts.unknown > 0
       ? { text: t('notes.unknown', { count: hosts.unknown }), tone: 'quiet' as const }
-      : restarted > 0
+      : !restarts.isError && restarted
         ? { text: t('restarts:home.note', { count: restarted }), tone: 'warn' as const }
         : null;
 
@@ -107,7 +127,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     const down = list?.filter(component => component.status === 'down').length ?? 0;
     last = (
       <Tile
-        to="#home-components" icon={Activity} label={t('tiles.components')}
+        to="#home-components" icon={Activity} label={t('tiles.components')} source={reading(components)}
         value={list ? list.filter(component => component.status === 'ok').length : components.isError ? null : undefined} total={list?.length}
         note={components.isError ? previous : down > 0 ? { text: t('notes.down', { count: down }), tone: 'bad' } : null}
         tone={down > 0 ? 'bad' : 'neutral'}
@@ -131,7 +151,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     last = (
       <Tile
         to={showTodo ? '#home-todo' : undefined} icon={ListChecks} label={t('tiles.todo')}
-        value={todoValue}
+        value={todoValue} source={reading(todo, { partial: failed })}
         tone={typeof todoValue === 'number' && todoValue > 0 ? 'accent' : 'neutral'}
         bar={todoBar}
         note={
@@ -156,7 +176,7 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     <div className="watch-metrics">
       <Tile
         to={state === 'denied' ? undefined : '/incidents'} icon={CircleAlert} label={t('tiles.incidents')}
-        value={count(active?.total)}
+        value={count(active?.total)} source={incidentSource}
         bar={severityBar}
         note={stale ? previous : active?.total === 0 ? recorded
           : p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
@@ -165,12 +185,14 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
       />
       <Tile
         to={state === 'denied' ? undefined : '/incidents?view=alerts'} icon={Bell} label={t('tiles.alerts')}
-        value={count(alerts)}
+        value={count(alerts)} source={incidentSource}
         note={stale ? previous : alerts === 0 ? recorded : null}
         tone={alerts ? 'warn' : 'neutral'}
       />
       <Tile
         to={hostsTo} icon={Server} label={t('tiles.hosts')} value={hostValue} total={hosts?.state === 'ok' ? hosts.total : undefined}
+        source={reading(assets, { stale: hosts?.stale, lastSuccessAt: hosts?.lastSuccessAt, missing: hosts?.state === 'error' })}
+        restarts={reading(restarts)}
         note={hostsNote}
         tone={hosts?.state === 'ok' ? (hosts.bad > 0 ? 'bad' : hosts.warn > 0 ? 'warn' : 'neutral') : 'neutral'}
       />

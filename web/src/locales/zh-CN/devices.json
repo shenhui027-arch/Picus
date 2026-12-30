@@ -141,7 +141,7 @@
   "overview": {
     "label": "主机概览",
     "hostsOnline": "在线 {{online}} / {{total}}",
-    "abnormal": "异常 {{count}}",
+    "abnormal": "需关注 {{count}}",
     "avgCpu": "平均 CPU",
     "avgMemory": "平均内存",
     "avgDisk": "平均磁盘",
@@ -169,7 +169,7 @@
   "filters": {
     "searchLabel": "搜索主机",
     "searchPlaceholder": "搜索名称、#ID、IP、操作系统",
-    "onlyAbnormal": "只看异常 · {{count}}",
+    "onlyAbnormal": "只看需关注 · {{count}}",
     "clear": "清除筛选",
     "matches": "匹配 {{total}} 条"
   },
@@ -198,6 +198,11 @@
   },
   "status": {
     "online": "Edge 在线",
+    "healthy": "资源正常",
+    "healthUnknown": "健康未知",
+    "metricsMissing": "暂无采样",
+    "metricsStale": "采样已过期",
+    "metricsPartial": "采样不完整",
     "warning": "警告",
     "warningWith": "警告 · {{items}}",
     "separator": "、",

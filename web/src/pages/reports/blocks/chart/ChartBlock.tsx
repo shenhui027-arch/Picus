@@ -153,7 +153,12 @@ export function resolveChartHighlightTargets(
 
   if (hasCategories && rawSeries.length > 0) {
     categories.forEach((label, dataIndex) => {
-      if (matchesCrossHighlightEntity(highlightEntity, label)) {
+      if (!matchesCrossHighlightEntity(highlightEntity, label)) return;
+      if (rawSeries[0]?.type === 'bar') {
+        rawSeries.forEach((series, seriesIndex) => {
+          if (series.data?.[dataIndex] != null) targets.push({ seriesIndex, dataIndex });
+        });
+      } else {
         targets.push({ seriesIndex: 0, dataIndex });
       }
     });
@@ -588,20 +593,21 @@ function ChartContent({
           <FlatMiniSparkline degraded={degraded} fallbackColor={theme.colors.categorical[0]} />
         </Summary>
       ) : (
-        <>
-          <EChart
-            scatterSelection={scatterSelection}
-            timeSelection={mergedTimeSelection}
-            onMark={onMark && compiled.sourceRows ? handleMark : undefined}
-            {...selection}
-            option={compiled.option}
-            height={compiled.height}
-            ariaLabel={ariaLabel}
-          />
-          {degraded?.shape === 'sparse' && (
-            <p className="m-0 text-xs text-dim">{degraded.headline}</p>
-          )}
-        </>
+        <EChart
+          scatterSelection={scatterSelection}
+          timeSelection={mergedTimeSelection}
+          onMark={onMark && compiled.sourceRows ? handleMark : undefined}
+          {...selection}
+          option={compiled.option}
+          height={compiled.height}
+          ariaLabel={ariaLabel}
+        />
+      )}
+      {(compiled.samplingNotice || degraded?.shape === 'sparse') && (
+        <p className="m-0 text-xs text-muted">
+          {[degraded?.shape === 'sparse' && degraded.headline,
+            compiled.samplingNotice && t(`chart.coverage.${compiled.samplingNotice}`)].filter(Boolean).join(' · ')}
+        </p>
       )}
       {showInteractiveLegend && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-1.5 text-xs">

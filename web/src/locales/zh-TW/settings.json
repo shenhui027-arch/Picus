@@ -30,9 +30,9 @@
     "expiresAt": "到期時間",
     "lastUsed": "最後使用",
     "neverUsed": "未使用",
-    "allScopes": "所有可用範圍",
+    "noScopes": "未授予任何範圍",
     "scopeSeparator": "、",
-    "scopeHint": "不勾選時，允許讀取所有可用範圍。",
+    "scopeHint": "至少選擇一項。權杖只能讀取勾選的資源。",
     "expiryHint": "使用瀏覽器的本機時間，最長 365 天。",
     "scopes": {
       "incidents": "事件",
@@ -43,6 +43,7 @@
     "status": {
       "label": "狀態",
       "active": "有效",
+      "unusable": "不可用",
       "expired": "已到期",
       "revoked": "已撤銷"
     },
@@ -59,7 +60,7 @@
   },
   "errors": {
     "api_token_name": "名稱須為 1 到 60 個字元，且不能包含控制字元",
-    "api_token_scope": "資源範圍無效或重複",
+    "api_token_scope": "請至少選擇一個有效的資源範圍，且不能重複",
     "api_token_expiry": "到期時間須在未來 365 天內",
     "api_token_not_found": "權杖不存在或已撤銷"
   },

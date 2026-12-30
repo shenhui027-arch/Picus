@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -37,17 +36,18 @@ type Run struct {
 	Reason      string            `json:"reason,omitempty"`
 	RequestedBy string            `json:"requested_by"`
 	RequestedID int64             `json:"-"`
-	Note        string            `json:"note,omitempty"`
-	ExpiresAt   time.Time         `json:"expires_at"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
-	FinishedAt  *time.Time        `json:"finished_at,omitempty"`
-	Plan        RunPlan           `json:"plan"`
-	PlanDigest  string            `json:"plan_digest"`
-	ScopeKey    string            `json:"-"`
-	Precheck    []HostPrecheck    `json:"precheck,omitempty"`
-	PrecheckAt  *time.Time        `json:"precheck_at,omitempty"`
-	Steps       []StepRecord      `json:"steps,omitempty"`
+	delegate    auth.User
+	Note        string         `json:"note,omitempty"`
+	ExpiresAt   time.Time      `json:"expires_at"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	FinishedAt  *time.Time     `json:"finished_at,omitempty"`
+	Plan        RunPlan        `json:"plan"`
+	PlanDigest  string         `json:"plan_digest"`
+	ScopeKey    string         `json:"-"`
+	Precheck    []HostPrecheck `json:"precheck,omitempty"`
+	PrecheckAt  *time.Time     `json:"precheck_at,omitempty"`
+	Steps       []StepRecord   `json:"steps,omitempty"`
 
 	// RollbackExpiresAt is the deadline of a rollback plan, when one has been created.
 	RollbackExpiresAt *time.Time `json:"rollback_expires_at,omitempty"`
@@ -158,12 +158,15 @@ func (m *Module) Start(ctx context.Context, user auth.User, revisionID int64, re
 				params[p.Name] = value
 			}
 		}
+		if err := checkActor(ctx, tx, user); err != nil {
+			return err
+		}
 		err = tx.QueryRow(ctx, `INSERT INTO change_runs (revision_id, skill_name, revision, content_digest, component,
 			from_version, to_version, environment, deploy_form, bindings, params, plan, plan_digest, scope_key,
-			requested_by_id, requested_by, note, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+			requested_by_id, requested_by, note, expires_at, delegation_epoch) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 			RETURNING id`, pub.ID, pub.SkillName, pub.Revision, pub.Digest, pub.Component, plan.FromVersion, plan.ToVersion,
 			req.Environment, deployForm, req.Bindings, params, plan, digest, ScopeKey(plan, req.Environment, deployForm),
-			user.ID, user.Username, req.Note, m.now().Add(m.opts.RunTTL)).Scan(&runID)
+			user.ID, user.Username, req.Note, m.now().Add(m.opts.RunTTL), user.DelegationEpoch).Scan(&runID)
 		if err != nil {
 			return err
 		}
@@ -190,7 +193,7 @@ func (m *Module) Get(ctx context.Context, user auth.User, id int64) (Run, error)
 	var run Run
 	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		var err error
-		run, err = m.loadRun(ctx, tx, id, false)
+		run, err = loadRun(ctx, tx, id, false)
 		if err != nil {
 			return err
 		}
@@ -218,7 +221,8 @@ func (m *Module) Get(ctx context.Context, user auth.User, id int64) (Run, error)
 			}
 		}
 		run.CanRequestGroup = run.Status == RunReady && run.Mode == ModeStepwise && run.GroupRequestID == nil &&
-			now.Before(run.ExpiresAt) && run.Eligibility.Eligible && user.ID == run.RequestedID &&
+			now.Before(run.ExpiresAt) && run.Eligibility.Eligible && user.Can("operator") && user.ID == run.RequestedID &&
+			user.ID == run.delegate.ID && user.DelegationEpoch == run.delegate.DelegationEpoch &&
 			slices.ContainsFunc(run.Steps, func(s StepRecord) bool { return s.Action != "" && s.Approval == ApprovalGroupable })
 		return nil
 	})
@@ -328,6 +332,9 @@ func (m *Module) Resume(ctx context.Context, user auth.User, id int64) (Run, err
 		if !m.now().Before(run.executionDeadline()) {
 			return ErrState
 		}
+		if err := renewDelegation(ctx, tx, run, user); err != nil {
+			return err
+		}
 		if run.Status == RunPaused && resumable(run.Reason) {
 			step, ok := interruptedStep(run)
 			if !ok {
@@ -390,130 +397,11 @@ func (m *Module) Retry(ctx context.Context, user auth.User, runID, stepID int64)
 		if err := m.newAttempt(ctx, tx, run, step, user.Username); err != nil {
 			return err
 		}
+		if err := renewDelegation(ctx, tx, run, user); err != nil {
+			return err
+		}
 		return m.resumeIn(ctx, tx, run, user.Username, "retry")
 	})
-}
-
-// Resolution settles an unknown step.
-type Resolution struct {
-	// Empty settles only a refusal confirmed by a fresh ledger read and needs no note.
-	// Explicit outcomes are "succeeded", "failed", and "not_run".
-	Outcome string `json:"outcome"`
-	Note    string `json:"note"` // required for a manual outcome, <= 500 chars
-}
-
-// Resolve settles an unknown step for an operator (not the requester). It first asks the Edge
-// (change.op): a finished ledger entry constrains the outcome (ErrResolution). A refusal can be
-// settled immediately. For not_seen, "not_run" must wait until the dispatch expires; "succeeded"
-// still requires current verification. The step request is settled too (actions.FinishChangeStep).
-// The run's eligibility scope was already reset when the step became unknown and stays reset.
-func (m *Module) Resolve(ctx context.Context, user auth.User, runID, stepID int64, r Resolution) (Run, error) {
-	if !user.Can("operator") {
-		return Run{}, ErrNotRequester
-	}
-	r.Note = strings.TrimSpace(r.Note)
-	if (r.Outcome != "" && r.Note == "") || strings.ContainsRune(r.Note, 0) || utf8.RuneCountInString(r.Note) > 500 {
-		return Run{}, ErrResolution
-	}
-	return m.mutateRun(ctx, user, runID, func(tx pgx.Tx, run Run) error {
-		if user.ID == run.RequestedID || user.Username == run.RequestedBy {
-			return errSelfResolve
-		}
-		step, ok := interruptedStep(run)
-		if !ok || run.Status != RunUnknown || step.ID != stepID || step.Status != StepUnknown {
-			return ErrState
-		}
-		ledger, err := m.readOp(ctx, step)
-		if err != nil {
-			return err
-		}
-		switch ledger.Status {
-		case edgeproto.ChangeSucceeded, edgeproto.ChangeFailed:
-			if r.Outcome != ledger.Status {
-				return ErrResolution
-			}
-		case edgeproto.ChangeRefused:
-			if r.Outcome != "" && r.Outcome != "not_run" {
-				return ErrResolution
-			}
-		case edgeproto.ChangeNotSeen:
-			if r.Outcome != "not_run" {
-				return ErrResolution
-			}
-		case edgeproto.ChangeUnknown:
-			if r.Outcome != "succeeded" && r.Outcome != "failed" {
-				return ErrResolution
-			}
-		default:
-			return ErrResolution
-		}
-		status, reason, runStatus := StepFailed, ReasonStepFailed, RunFailed
-		if step.Direction == DirectionRollback {
-			runStatus = RunRollbackFailed
-		}
-		detail := ledger.Reason
-		if ledger.Status == edgeproto.ChangeRefused {
-			status, reason, detail = changeReceiptOutcome(ledger)
-			r.Outcome, runStatus = "not_run", RunPaused
-		} else if r.Outcome == "not_run" {
-			// A call whose answer was lost can still reach the Edge before its deadline.
-			var deadline *time.Time
-			if step.RequestID != nil {
-				if err := tx.QueryRow(ctx, `SELECT LEAST(execute_by, expires_at, $2) FROM action_requests WHERE id = $1`,
-					*step.RequestID, run.executionDeadline()).Scan(&deadline); err != nil {
-					return err
-				}
-			}
-			if deadline != nil && m.now().Before(deadline.Add(edgeproto.ChangeClockSkew)) {
-				return ErrResolution
-			}
-			status, reason, runStatus = StepRefused, ReasonEdgeRefused, RunPaused
-		} else if r.Outcome == "succeeded" {
-			if !satisfiesWrite(run, step, ledger) || !m.verifyStep(ctx, run, step) {
-				return ErrResolution
-			}
-			status, reason, runStatus = StepSucceeded, "", activeDirection(run)
-		}
-		if run.Reason == ReasonApprovalCancelled {
-			runStatus = RunCancelled
-		}
-		if err := storeChangeResult(ctx, tx, step, ledger, status, reason, detail, user.Username, r.Outcome); err != nil {
-			return err
-		}
-		if err := auditRun(ctx, tx, user.Username, "resolve", runID, map[string]any{
-			"step_id": step.ID, "op_id": step.OpID, "ledger_status": ledger.Status, "outcome": r.Outcome, "note": r.Note}); err != nil {
-			return err
-		}
-		if ledger.Status == edgeproto.ChangeRefused && runStatus == RunPaused && step.Direction == DirectionRollback {
-			if manual := rollbackRefusalReason(detail); manual != "" {
-				return m.stopRollback(ctx, tx, run, step, manual, detail)
-			}
-		}
-		if err := setRunStatus(ctx, tx, runID, runStatus, reason, user.Username, terminalRun(runStatus)); err != nil {
-			return err
-		}
-		if runStatus == RunRunning || runStatus == RunRollingBack {
-			return m.queue.InsertTx(ctx, tx, advanceArgs{RunID: runID}, nil)
-		}
-		return nil
-	})
-}
-
-// OpStatus asks the step's Edge for its ledger entry now (change.op), for the unknown dialog.
-func (m *Module) OpStatus(ctx context.Context, user auth.User, runID, stepID int64) (any, error) {
-	if !user.Can("operator") {
-		return nil, ErrNotRequester
-	}
-	run, err := m.readRun(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	for _, step := range run.Steps {
-		if step.ID == stepID {
-			return m.readOp(ctx, step)
-		}
-	}
-	return nil, ErrNotFound
 }
 
 // onApproved is the approval hook (actions.OnChangeApproved), in the approving transaction.
@@ -526,11 +414,18 @@ func (m *Module) onApproved(ctx context.Context, tx pgx.Tx, req actions.Request)
 	if req.Change == nil || req.OriginID == nil || req.Change.RunID != *req.OriginID || req.DecidedByID == nil {
 		return ErrState
 	}
-	run, err := m.loadRun(ctx, tx, req.Change.RunID, true)
+	run, err := loadRun(ctx, tx, req.Change.RunID, true)
 	if err != nil {
 		return err
 	}
-	if *req.DecidedByID == run.RequestedID || req.DecidedBy == run.RequestedBy {
+	if *req.DecidedByID == run.RequestedID || req.DecidedBy == run.RequestedBy || *req.DecidedByID == run.delegate.ID {
+		return ErrNotRequester
+	}
+	allowed, err := run.delegate.CanDelegate(ctx, tx, "operator")
+	if err != nil {
+		return err
+	}
+	if !allowed || !approvalForRun(run, req) {
 		return ErrNotRequester
 	}
 	now := m.now()
@@ -582,8 +477,23 @@ func (m *Module) onApproved(ctx context.Context, tx pgx.Tx, req actions.Request)
 // refusal before dispatch, a rejection or an expiry keep the count). A group request ending this
 // way only clears group_request_id.
 func (m *Module) onEnded(ctx context.Context, req actions.Request) {
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		return endApprovalIn(ctx, tx, req, m.now())
+	})
+	if err != nil {
+		m.log.Error("record ended change approval", "request_id", req.ID, "error", err)
+	}
+}
+
+// EndRevokedApproval is also used by the offline CLI. The caller already owns
+// the run and request locks and the cancellation must commit with its effects.
+func EndRevokedApproval(ctx context.Context, tx pgx.Tx, req actions.Request) error {
+	return endApprovalIn(ctx, tx, req, time.Now())
+}
+
+func endApprovalIn(ctx context.Context, tx pgx.Tx, req actions.Request, now time.Time) error {
 	if req.OriginID == nil || req.Source != actions.SourceChangeRun {
-		return
+		return nil
 	}
 	status, reason := StepCancelled, ReasonApprovalCancelled
 	switch req.Status {
@@ -593,60 +503,56 @@ func (m *Module) onEnded(ctx context.Context, req actions.Request) {
 		status, reason = StepExpired, ReasonApprovalExpired
 	case actions.StatusCancelled:
 	default:
-		return
+		return nil
 	}
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		run, err := m.loadRun(ctx, tx, *req.OriginID, true)
-		if errors.Is(err, ErrNotFound) {
+	run, err := loadRun(ctx, tx, *req.OriginID, true)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if req.Action == actions.ActionChangeGroup {
+		if run.GroupRequestID == nil || *run.GroupRequestID != req.ID {
 			return nil
 		}
-		if err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE change_runs SET group_request_id = NULL, mode='stepwise', updated_at = now() WHERE id = $1`, run.ID); err != nil {
 			return err
 		}
-		if req.Action == actions.ActionChangeGroup {
-			if run.GroupRequestID == nil || *run.GroupRequestID != req.ID {
-				return nil
-			}
-			if _, err := tx.Exec(ctx, `UPDATE change_runs SET group_request_id = NULL, updated_at = now() WHERE id = $1`, run.ID); err != nil {
-				return err
-			}
-			if err := auditRun(ctx, tx, "system", "group_ended", run.ID, map[string]any{"request_id": req.ID, "reason": reason}); err != nil {
-				return err
-			}
+		if err := auditRun(ctx, tx, "system", "group_ended", run.ID, map[string]any{"request_id": req.ID, "reason": reason}); err != nil {
+			return err
 		}
-		if run.Status != RunRunning && run.Status != RunRollingBack {
-			return nil
-		}
-		for _, step := range run.Steps {
-			if step.RequestID != nil && *step.RequestID == req.ID && (step.Status == StepAwaitingApproval || step.Status == StepApproved) {
-				if req.Status == actions.StatusExpired && step.Direction == DirectionRollback && step.Action == "config.restore" {
-					_, backup := rollbackRestoreSource(run, step)
-					if reason := restorePointReason(backup, m.now()); reason != "" {
-						return m.stopRollback(ctx, tx, run, step, reason, "")
-					}
-				}
-				if err := setStepStatus(ctx, tx, step, status, reason, "system", ""); err != nil {
-					return err
-				}
-				return setRunStatus(ctx, tx, run.ID, RunPaused, reason, "system", false)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		m.log.Error("record ended change approval", "request_id", req.ID, "error", err)
 	}
+	if run.Status != RunRunning && run.Status != RunRollingBack {
+		return nil
+	}
+	for _, step := range run.Steps {
+		if step.RequestID != nil && *step.RequestID == req.ID && (step.Status == StepAwaitingApproval || step.Status == StepApproved) {
+			if req.Status == actions.StatusExpired && step.Direction == DirectionRollback && step.Action == "config.restore" {
+				_, backup := rollbackRestoreSource(run, step)
+				if reason := restorePointReason(backup, now); reason != "" {
+					return stopRollback(ctx, tx, run, step, reason, "")
+				}
+			}
+			if err := setStepStatus(ctx, tx, step, status, reason, "system", ""); err != nil {
+				return err
+			}
+			return setRunStatus(ctx, tx, run.ID, RunPaused, reason, "system", false)
+		}
+	}
+	return nil
 }
 
 const runColumns = `id, revision_id, skill_name, revision, content_digest, component, from_version, to_version,
 	environment, params, mode, status, reason, requested_by, requested_by_id, note, expires_at, created_at, updated_at,
-	finished_at, plan, plan_digest, scope_key, precheck, precheck_at, group_request_id, rollback_expires_at`
+	finished_at, plan, plan_digest, scope_key, precheck, precheck_at, group_request_id, rollback_expires_at,
+	COALESCE(delegate_id, requested_by_id), COALESCE(delegate_name, requested_by), delegation_epoch`
 
 const stepColumns = `id, run_id, seq, direction, attempt, plan_step, role, device_id, device_name, phase,
 	action, params, params_digest, approval, request_id, COALESCE(op_id, ''), status, reason, pre, post, receipt, backup, already_at,
 	resolved_by, resolution, created_at, dispatched_at, finished_at`
 
-func (m *Module) loadRun(ctx context.Context, tx pgx.Tx, id int64, lock bool) (Run, error) {
+func loadRun(ctx context.Context, tx pgx.Tx, id int64, lock bool) (Run, error) {
 	var r Run
 	query := `SELECT ` + runColumns + ` FROM change_runs WHERE id = $1`
 	if lock {
@@ -655,7 +561,8 @@ func (m *Module) loadRun(ctx context.Context, tx pgx.Tx, id int64, lock bool) (R
 	err := tx.QueryRow(ctx, query, id).Scan(&r.ID, &r.RevisionID, &r.SkillName, &r.Revision, &r.Digest, &r.Component,
 		&r.FromVersion, &r.ToVersion, &r.Environment, &r.Params, &r.Mode, &r.Status, &r.Reason, &r.RequestedBy,
 		&r.RequestedID, &r.Note, &r.ExpiresAt, &r.CreatedAt, &r.UpdatedAt, &r.FinishedAt, &r.Plan, &r.PlanDigest,
-		&r.ScopeKey, &r.Precheck, &r.PrecheckAt, &r.GroupRequestID, &r.RollbackExpiresAt)
+		&r.ScopeKey, &r.Precheck, &r.PrecheckAt, &r.GroupRequestID, &r.RollbackExpiresAt,
+		&r.delegate.ID, &r.delegate.Username, &r.delegate.DelegationEpoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -680,7 +587,7 @@ func (m *Module) readRun(ctx context.Context, id int64) (Run, error) {
 	var r Run
 	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		var err error
-		r, err = m.loadRun(ctx, tx, id, false)
+		r, err = loadRun(ctx, tx, id, false)
 		return err
 	})
 	return r, err
@@ -688,7 +595,7 @@ func (m *Module) readRun(ctx context.Context, id int64) (Run, error) {
 
 func (m *Module) mutateRun(ctx context.Context, user auth.User, id int64, f func(pgx.Tx, Run) error) (Run, error) {
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		run, err := m.loadRun(ctx, tx, id, true)
+		run, err := loadRun(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
@@ -698,6 +605,38 @@ func (m *Module) mutateRun(ctx context.Context, user auth.User, id int64, f func
 		return Run{}, err
 	}
 	return m.Get(ctx, user, id)
+}
+
+func checkActor(ctx context.Context, tx pgx.Tx, user auth.User) error {
+	allowed, err := user.CanDelegate(ctx, tx, user.Role)
+	if err != nil {
+		return err
+	}
+	if !allowed || !user.Can("operator") {
+		return ErrNotRequester
+	}
+	return nil
+}
+
+// Only an explicit, authorized resume/retry/rollback may replace a lost
+// delegation. Keep the original requester and the existing self-approval bar.
+func renewDelegation(ctx context.Context, tx pgx.Tx, run Run, user auth.User) error {
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE id IN ($1, $2)
+		ORDER BY (role='admin') DESC, id FOR SHARE NOWAIT`, run.delegate.ID, user.ID); err != nil {
+		return err
+	}
+	if err := checkActor(ctx, tx, user); err != nil {
+		return err
+	}
+	allowed, err := run.delegate.CanDelegate(ctx, tx, "operator")
+	if err != nil || allowed {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE change_runs SET delegate_id=$2, delegate_name=$3, delegation_epoch=$4 WHERE id=$1`,
+		run.ID, user.ID, user.Username, user.DelegationEpoch); err != nil {
+		return err
+	}
+	return auditRun(ctx, tx, user.Username, "delegate", run.ID, map[string]any{"previous_delegate": run.delegate.Username})
 }
 
 func changeRunTarget(id int64) string { return "change_run:" + strconv.FormatInt(id, 10) }

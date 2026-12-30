@@ -26,7 +26,8 @@ import type {
   TopologyBlockData,
   WaterfallBlockData,
 } from '../types';
-import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { seriesSampling } from '../../../ui/chart/seriesSampling';
 import { GaugeBar } from './chart/GaugeBar';
 import { topologyShape } from './dashLayout';
 import { buildPhaseTimeline, hasPhaseTimeline, type PostmortemPhase } from './phaseModel';
@@ -418,7 +419,9 @@ function MosaicLine({
     const areas: string[] = [];
     let segment: [number, number][] = [];
     const flush = () => {
-      if (segment.length > 1) {
+      if (segment.length === 1) {
+        lines.push(`M${segment[0][0].toFixed(1)} ${segment[0][1].toFixed(1)} l0 0`);
+      } else if (segment.length > 1) {
         const line = segment.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
         lines.push(line);
         if (idx === 0) {
@@ -427,8 +430,7 @@ function MosaicLine({
       }
       segment = [];
     };
-    const step = s.step_ms && s.step_ms > 0 ? s.step_ms : inferStepMs(s.points);
-    for (const [ts, v] of insertGapNulls(s.points, step)) {
+    for (const [ts, v] of seriesSampling(s, data.time_x).plot) {
       if (v === null || !Number.isFinite(v) || !Number.isFinite(ts)) {
         flush();
       } else {

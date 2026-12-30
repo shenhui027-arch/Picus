@@ -395,7 +395,7 @@
     "notRecorded": "Not recorded",
     "openLeft": "{{time}} left",
     "noApproverTitle": "Needs another approver, and nobody else can approve it now",
-    "noApproverText": "Nobody may approve their own request. Until an admin adds or enables another operator (or admin) account, this request cannot be approved or run, and it expires when its time is up.",
+    "noApproverText": "Ask another operator or admin to review this request. Managed deliveries require an admin. The account must be enabled and any required password change completed. Nothing runs until approved.",
     "noApproverTag": "No approver",
     "fullReason": "Show the full text",
     "shortReason": "Show less",

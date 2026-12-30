@@ -10,6 +10,7 @@ import { BlockError, StatusPill, Tooltip, TrendComboChart, type TrendSeries } fr
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, formatTime, logLevelTone, useTelemetryConfig, type TimeRange } from '../telemetry/common';
 import { hostLogQuery, scopedLogsHref } from '../telemetry/links';
+import { scopedLokiQuery } from '../telemetry/logExplore';
 import { toLogBuckets } from '../telemetry/logBuckets';
 import { fetchLogs, fetchVolume } from '../telemetry/logsApi';
 import { Missing, Rows } from './blocks';
@@ -23,7 +24,7 @@ export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const timeZone = useTimezone();
   const config = useTelemetryConfig();
-  const query = hostLogQuery(host, config.data?.loki_service_label);
+  const query = scopedLokiQuery(hostLogQuery(host, config.data?.loki_service_label));
   // The same keys as the logs page, so following the link there finds these answers already in hand.
   const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !!config.data, placeholderData: keepPreviousData, staleTime: 30_000, retry: false });
   const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !!config.data, placeholderData: keepPreviousData, staleTime: 30_000, retry: false });

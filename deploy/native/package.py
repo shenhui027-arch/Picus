@@ -10,6 +10,9 @@ import sys
 import tarfile
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from distribution import MANIFEST, native_view, package_check, unique
+
 
 def digest(file):
     with file.open("rb") as f:
@@ -100,6 +103,14 @@ def build(src):
         if not (root / "bin/picus").is_file() or not (root / "conf/catalog.d").is_dir() or not (root / "BUILD_COMMIT").is_file():
             raise ValueError("缺少管理入口或现场规则目录")
         copy_image(verified("images/picus-" + version + ".tar.gz"), root, version, arch)
+        if MANIFEST not in checks:
+            raise ValueError("平台包缺少分发清单，旧版仅支持原包只读核验")
+        manifest = native_view(json.loads(verified(MANIFEST).read_bytes(), object_pairs_hook=unique))
+        package_check(manifest, version, arch, {
+            path: digest(root / path) for path in ("bin/picus-server", "lib/edge/picus-edge-linux-amd64",
+                                                   "lib/edge/picus-edge-linux-arm64")
+        })
+        (root / MANIFEST).write_bytes((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
         for path in ["install.sh", "conf/application.example.yaml", "lib/picus.service"]:
             shutil.copyfile(Path(__file__).parent / Path(path).name, root / path)
         (root / "NATIVE").write_bytes((arch + "\n").encode())

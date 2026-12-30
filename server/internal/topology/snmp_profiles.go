@@ -196,7 +196,7 @@ func (m *Module) profileViews(ctx context.Context, id int64) ([]profileView, err
 		return nil, err
 	}
 	names := map[int64]string{}
-	if devs, err := m.devices.Devices(ctx); err == nil {
+	if devs, err := m.devices.TopologyDevices(ctx); err == nil {
 		for _, d := range devs {
 			names[d.ID] = d.Name
 		}
@@ -314,7 +314,7 @@ func (m *Module) saveProfileHandler(w http.ResponseWriter, r *http.Request, user
 			sec.PrivPassword = ""
 		}
 	}
-	devs, err := m.devices.Devices(r.Context())
+	devs, err := m.devices.TopologyDevices(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return

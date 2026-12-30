@@ -13,16 +13,28 @@ import (
 
 // SourceMeta is the public description of a data source, for the appendix.
 type SourceMeta struct {
-	Kind        string `json:"kind,omitempty"`
-	CapturedAt  string `json:"captured_at,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Datasource  string `json:"datasource,omitempty"` // e.g. prometheus, loki, tempo, edge
-	Query       string `json:"query,omitempty"`      // masked like the body
-	WindowStart string `json:"window_start,omitempty"`
-	WindowEnd   string `json:"window_end,omitempty"`
-	StepSeconds int    `json:"step_seconds,omitempty"`
-	Samples     int    `json:"samples,omitempty"`
-	FetchedAt   string `json:"fetched_at,omitempty"`
+	Kind        string            `json:"kind,omitempty"`
+	CapturedAt  string            `json:"captured_at,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Datasource  string            `json:"datasource,omitempty"` // e.g. prometheus, loki, tempo, edge
+	Query       string            `json:"query,omitempty"`      // masked like the body
+	WindowStart string            `json:"window_start,omitempty"`
+	WindowEnd   string            `json:"window_end,omitempty"`
+	StepSeconds int               `json:"step_seconds,omitempty"`
+	Samples     int               `json:"samples,omitempty"`
+	FetchedAt   string            `json:"fetched_at,omitempty"`
+	Provenance  *FigureProvenance `json:"provenance,omitempty"`
+}
+
+// FigureProvenance describes the frozen display, independently of the number
+// of raw samples. Older show_ui sources have no recorded verification state.
+type FigureProvenance struct {
+	Origin         string `json:"origin"`
+	Verification   string `json:"verification"`
+	EvidenceRef    string `json:"evidence_ref,omitempty"`
+	OriginalCount  int    `json:"original_count"`
+	DisplayedCount int    `json:"displayed_count"`
+	UnitUnverified bool   `json:"unit_unverified,omitempty"`
 }
 
 // ReportChartQuery identifies a range query independently of the evidence ref that cites it.

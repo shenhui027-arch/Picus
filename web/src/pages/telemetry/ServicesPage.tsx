@@ -498,7 +498,7 @@ const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, tren
         const key = keys[index];
         return (
           <Tr key={key} data-asset-row={pages.get(key)} className="group align-middle">
-            <ServiceCells service={service} range={range} trendWindow={trendWindow} metrics={metrics} timeZone={timeZone}
+            <ServiceCells service={service} range={range} trendWindow={trendWindow} metrics={service.trace_metrics ?? metrics} timeZone={timeZone}
               assistantRange={assistantRange} labels={labels} />
           </Tr>
         );

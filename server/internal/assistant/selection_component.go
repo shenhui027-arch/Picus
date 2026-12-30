@@ -239,7 +239,11 @@ func (s uiSelection) chart(props map[string]any, snap uiSnapshot) any {
 	var start, end, observed bool
 	var series []telemetry.RangeSeries
 	for _, src := range snap.Items {
-		item := telemetry.RangeSeries{Labels: src.Labels}
+		item := telemetry.RangeSeries{Labels: src.Labels, StepMS: src.StepMS}
+		if src.Sampling == "irregular" {
+			item.Sampling, item.StepMS = "irregular", 0
+		}
+		var times []float64
 		for _, point := range src.Points {
 			ms := int64(point[0].(float64))
 			if ms < from || ms > to {
@@ -247,10 +251,14 @@ func (s uiSelection) chart(props map[string]any, snap uiSnapshot) any {
 			}
 			start = start || ms == from
 			end = end || ms == to
-			observed = observed || point[1] != nil
+			if point[1] != nil {
+				observed = true
+				times = append(times, float64(ms))
+			}
 			item.Points = append(item.Points, point)
 		}
 		if len(item.Points) != 0 {
+			item.Coverage = telemetry.MeasureSeriesCoverage([2]float64{float64(from), float64(to)}, float64(item.StepMS), times)
 			series = append(series, item)
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +25,7 @@ const (
 	callTimeout        = 35 * time.Second // each inspect.run call
 	runAttempts        = 2
 	maxDueTasks        = 50
-	staleRunAfter      = time.Hour // a run still unfinished after this has lost its job
+	staleRunAfter      = time.Hour // no progress for this long indicates a lost job
 	retainFinishedRuns = 90        // days
 	deleteBatch        = 100
 	maxErrorText       = 300
@@ -36,7 +35,8 @@ const (
 
 // Devices is what the module needs of the device module.
 type Devices interface {
-	Devices(ctx context.Context) ([]devices.Device, error)
+	InspectionTargets(ctx context.Context, ids []int64) ([]devices.InspectionTarget, error)
+	InspectionDevice(ctx context.Context, id int64) (devices.Device, error)
 	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
 }
 
@@ -100,21 +100,25 @@ func (w runWorker) Work(ctx context.Context, job *jobs.Job[runArgs]) error {
 
 type deviceWorker struct{ m *Module }
 
-// Work measures one device; a repeated job replaces only that device's results.
+// Work accounts for an exhausted job without cancelling other devices in the run.
 func (w deviceWorker) Work(ctx context.Context, job *jobs.Job[deviceArgs]) error {
 	err := w.m.inspectOne(ctx, job.Args)
 	if err != nil && job.Attempt >= job.MaxAttempts {
-		w.m.failRun(ctx, job.Args.RunID)
+		rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordDeadline)
+		defer cancel()
+		if recordErr := w.m.recordDevice(rec, job.Args, "aborted", nil); recordErr != nil {
+			return errors.Join(err, recordErr)
+		}
 	}
 	return err
 }
 
-// failRun unblocks the task after its last failed attempt, even if the job timed out.
+// failRun unblocks the task after the last failed planning attempt.
 func (m *Module) failRun(ctx context.Context, runID int64) {
 	rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordDeadline)
 	defer cancel()
 	if _, err := m.pool.Exec(rec,
-		`UPDATE inspection_runs SET status = 'failed', finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`,
+		`UPDATE inspection_runs SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'queued'`,
 		runID); err != nil {
 		m.log.Error("mark inspection run failed", "run", runID, "error", err)
 	}
@@ -145,21 +149,27 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, taskID int64, trigger
 // A task whose run is still going is left due, so it runs as soon as that one ends.
 func (m *Module) tick(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`UPDATE inspection_runs SET status = 'failed', finished_at = now()
-			  WHERE status IN ('queued', 'running') AND created_at < now() - make_interval(secs => $1)`,
-			staleRunAfter.Seconds()); err != nil {
-			return fmt.Errorf("fail stale runs: %w", err)
+		rows, err := tx.Query(ctx, `SELECT id FROM inspection_runs
+			WHERE status IN ('queued', 'running')
+			  AND COALESCE(progress_at, started_at, created_at) < now() - make_interval(secs => $1)
+			FOR NO KEY UPDATE SKIP LOCKED`, staleRunAfter.Seconds())
+		if err != nil {
+			return fmt.Errorf("lock stale runs: %w", err)
 		}
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM inspection_runs WHERE id IN (
-			 SELECT id FROM inspection_runs
-			  WHERE finished_at IS NOT NULL AND finished_at < now() - make_interval(days => $1)
-			  ORDER BY finished_at LIMIT $2)`, retainFinishedRuns, deleteBatch); err != nil {
-			return fmt.Errorf("delete expired runs: %w", err)
+		expired, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("read stale runs: %w", err)
 		}
-		rows, err := tx.Query(ctx,
-			`SELECT id, interval_minutes FROM inspection_tasks WHERE enabled AND next_run_at <= now()
+		for _, id := range expired {
+			if err := m.finish(ctx, tx, id, true); err != nil {
+				return err
+			}
+		}
+		if err := purgeExpired(ctx, tx); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx,
+			`SELECT id, interval_minutes FROM inspection_tasks WHERE enabled AND archived_at IS NULL AND next_run_at <= now()
 			  ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED`, maxDueTasks)
 		if err != nil {
 			return fmt.Errorf("find due tasks: %w", err)
@@ -194,37 +204,35 @@ func (m *Module) tick(ctx context.Context) error {
 
 // plan starts a queued run and files all of its device jobs atomically.
 func (m *Module) plan(ctx context.Context, runID int64) error {
-	var queued bool
-	if err := m.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM inspection_runs WHERE id = $1 AND status = 'queued')`, runID).Scan(&queued); err != nil {
-		return fmt.Errorf("check run: %w", err)
-	}
-	if !queued {
+	// Read IDs and checks together. An edit during enumeration applies to the next run.
+	var deviceIDs []int64
+	var checks []byte
+	err := m.pool.QueryRow(ctx,
+		`SELECT t.device_ids, t.checks FROM inspection_runs r JOIN inspection_tasks t ON t.id = r.task_id
+		  WHERE r.id = $1 AND r.status = 'queued'`, runID).Scan(&deviceIDs, &checks)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	// Load devices outside the transaction to avoid nested pool acquisition while holding row locks.
-	all, err := m.devs.Devices(ctx)
 	if err != nil {
-		return fmt.Errorf("list devices: %w", err)
+		return fmt.Errorf("read inspection plan: %w", err)
+	}
+	// Load devices outside the transaction to avoid nested pool acquisition while holding row locks.
+	targets, err := m.devs.InspectionTargets(ctx, deviceIDs)
+	if err != nil {
+		return fmt.Errorf("list inspection targets: %w", err)
 	}
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var deviceIDs []int64
-		err := tx.QueryRow(ctx,
-			`UPDATE inspection_runs r SET status = 'running', started_at = COALESCE(r.started_at, now()), checks = t.checks
-			  FROM inspection_tasks t
-			  WHERE r.id = $1 AND r.status = 'queued' AND t.id = r.task_id RETURNING t.device_ids`, runID).Scan(&deviceIDs)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // planned already, finished, or its task was deleted
-		}
+		tag, err := tx.Exec(ctx,
+			`UPDATE inspection_runs SET status = 'running', started_at = now(), checks = $2
+			  WHERE id = $1 AND status = 'queued'`, runID, checks)
 		if err != nil {
 			return fmt.Errorf("start run: %w", err)
 		}
-		// Devices removed since the task was written are skipped.
-		targets := slices.DeleteFunc(slices.Clone(all), func(d devices.Device) bool {
-			return len(deviceIDs) > 0 && !slices.Contains(deviceIDs, d.ID)
-		})
-		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET device_total = $2 WHERE id = $1`, runID, len(targets)); err != nil {
-			return fmt.Errorf("set device total: %w", err)
+		if tag.RowsAffected() == 0 {
+			return nil // another attempt planned it already
+		}
+		if err := planDevices(ctx, tx, runID, deviceIDs, targets); err != nil {
+			return err
 		}
 		for _, d := range targets {
 			if err := m.queue.InsertTx(ctx, tx, deviceArgs{RunID: runID, DeviceID: d.ID, DeviceName: d.Name},
@@ -233,7 +241,7 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 			}
 		}
 		if len(targets) == 0 {
-			return m.finish(ctx, tx, runID)
+			return m.finish(ctx, tx, runID, false)
 		}
 		return nil
 	})
@@ -243,8 +251,9 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 func (m *Module) inspectOne(ctx context.Context, args deviceArgs) error {
 	var rawChecks []byte
 	err := m.pool.QueryRow(ctx,
-		`SELECT checks FROM inspection_runs
-		  WHERE id = $1 AND status = 'running' AND checks IS NOT NULL`, args.RunID).Scan(&rawChecks)
+		`SELECT r.checks FROM inspection_runs r JOIN inspection_run_devices d ON d.run_id = r.id
+		  WHERE r.id = $1 AND r.status = 'running' AND r.checks IS NOT NULL
+		    AND d.device_id = $2 AND d.state = 'pending'`, args.RunID, args.DeviceID).Scan(&rawChecks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -255,69 +264,48 @@ func (m *Module) inspectOne(ctx context.Context, args deviceArgs) error {
 	if err != nil {
 		return err
 	}
-	all, err := m.devs.Devices(ctx)
-	if err != nil {
-		return fmt.Errorf("list devices: %w", err)
+	d, err := m.devs.InspectionDevice(ctx, args.DeviceID)
+	if errors.Is(err, devices.ErrNotFound) {
+		return m.recordDevice(ctx, args, "skipped", nil)
 	}
-	d := devices.Device{ID: args.DeviceID, Name: args.DeviceName}
-	for _, candidate := range all {
-		if candidate.ID == args.DeviceID {
-			d = candidate
-			break
-		}
+	if err != nil {
+		return fmt.Errorf("read inspection device: %w", err)
 	}
 	inspectCtx, cancel := context.WithTimeout(ctx, deviceBudget)
 	outs := m.inspectDevice(inspectCtx, d, checks)
 	cancel()
 
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var total int
-		err := tx.QueryRow(ctx,
-			`SELECT device_total FROM inspection_runs WHERE id = $1 AND status = 'running' FOR UPDATE`, args.RunID).Scan(&total)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("lock run: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM inspection_results WHERE run_id = $1 AND device_id = $2`, args.RunID, d.ID); err != nil {
-			return fmt.Errorf("clear device results: %w", err)
-		}
-		batch := &pgx.Batch{}
-		for _, o := range outs {
-			readings, err := json.Marshal(o.Readings)
-			if err != nil {
-				return err
-			}
-			batch.Queue(`INSERT INTO inspection_results (run_id, device_id, device_name, check_id, status, readings, error_code, error_text)
-			             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				args.RunID, d.ID, d.Name, o.CheckID, o.Status, readings, o.ErrorCode, o.ErrorText)
-		}
-		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-			return fmt.Errorf("save device results: %w", err)
-		}
-		var completed int
-		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT device_id) FROM inspection_results WHERE run_id = $1`, args.RunID).Scan(&completed); err != nil {
-			return fmt.Errorf("count completed devices: %w", err)
-		}
-		if completed == total {
-			return m.finish(ctx, tx, args.RunID)
-		}
-		return nil
-	})
+	args.DeviceName = d.Name
+	return m.recordDevice(ctx, args, deviceState(outs), outs)
 }
 
-// finish summarizes a run while its row is locked by the caller.
-func (m *Module) finish(ctx context.Context, tx pgx.Tx, runID int64) error {
+// finish summarizes committed checks for every terminal run while its row is
+// locked. Only expired runs can still have pending devices.
+func (m *Module) finish(ctx context.Context, tx pgx.Tx, runID int64, expired bool) error {
+	if expired {
+		if _, err := tx.Exec(ctx, `UPDATE inspection_run_devices SET state = 'aborted'
+			WHERE run_id = $1 AND state = 'pending'`, runID); err != nil {
+			return fmt.Errorf("abort stale inspection targets: %w", err)
+		}
+	}
 	counts, err := countResults(ctx, tx, runID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE inspection_runs SET status = 'done', finished_at = now(),
+	var status string
+	if err := tx.QueryRow(ctx,
+		`UPDATE inspection_runs SET status = CASE WHEN $6 OR EXISTS (
+		        SELECT 1 FROM inspection_run_devices WHERE run_id = $1 AND state = 'aborted'
+		    ) THEN 'failed' ELSE 'done' END, finished_at = now(),
+		        device_failed = device_failed + COALESCE(device_total - device_completed, 0),
+		        device_completed = CASE WHEN device_completed IS NOT NULL THEN device_total END,
 		        pass_count = $2, warn_count = $3, fail_count = $4, nodata_count = $5
-		  WHERE id = $1 AND status = 'running'`, runID, counts.Pass, counts.Warn, counts.Fail, counts.NoData); err != nil {
+		  WHERE id = $1 AND status IN ('queued', 'running') RETURNING status`,
+		runID, counts.Pass, counts.Warn, counts.Fail, counts.NoData, expired).Scan(&status); err != nil {
 		return fmt.Errorf("finish run: %w", err)
+	}
+	if status == "failed" {
+		return nil
 	}
 	return m.publishRunPage(ctx, tx, runID)
 }

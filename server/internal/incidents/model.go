@@ -109,6 +109,8 @@ const (
 
 	ChangeCycleOpened  ChangeKind = "cycle_opened"
 	ChangeCycleSettled ChangeKind = "cycle_settled"
+	// A complete snapshot retracted the inferred recovery of the same cycle.
+	ChangeCycleRecoveryRetracted ChangeKind = "cycle_recovery_retracted"
 	// ChangeCycleTriggered is a further firing in an active cycle. Cycle carries the latest count.
 	// Only notifications use it.
 	ChangeCycleTriggered ChangeKind = "cycle_triggered"
@@ -123,6 +125,8 @@ type Change struct {
 	Kind     ChangeKind
 	Incident Incident
 	Cycle    *AlertCycle
+	// Escalated marks a strict severity increase within an existing alert cycle.
+	Escalated bool
 	// Quiet: the module that made the change asked for no notification (NewIncident.Quiet,
 	// ResolveSystem); the notify hook skips it.
 	Quiet bool

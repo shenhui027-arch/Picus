@@ -200,11 +200,12 @@ function deriveFigureCaption(
           if (pt[1] < minPt[1]) minPt = pt;
           if (pt[1] > maxPt[1]) maxPt = pt;
         }
-        if (valid.every(([, v]) => v === 0)) {
+        const continuous = !quality.samplingNotice && s0.sampling !== 'irregular';
+        if (continuous && valid.every(([, v]) => v === 0)) {
           return t.tr('doc.figure.zeroCaption', { name });
         }
         const denom = Math.max(Math.abs(maxPt[1]), Math.abs(minPt[1]));
-        if (denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
+        if (continuous && denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
           const low = captionMetric(minPt[1], unit, t);
           const high = captionMetric(maxPt[1], unit, t);
           const range = low === high ? low : `${low}–${high}`;

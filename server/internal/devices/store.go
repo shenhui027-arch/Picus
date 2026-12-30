@@ -37,13 +37,14 @@ type store struct {
 
 // row is a device as stored; the HTTP layer turns it into a Device with status and health.
 type row struct {
-	ID          int64
-	Name        string
-	Facts       edgeproto.HostFacts
-	Metrics     *edgeproto.Metrics
-	EdgeVersion string
-	EnrolledAt  time.Time
-	LastSeenAt  *time.Time
+	ID            int64
+	Name          string
+	Facts         edgeproto.HostFacts
+	Metrics       *edgeproto.Metrics
+	MetricsStatus string
+	EdgeVersion   string
+	EnrolledAt    time.Time
+	LastSeenAt    *time.Time
 	// MachineConflict: see Device.MachineConflict.
 	MachineConflict bool
 	// Online and now come from the database clock, the one that wrote last_seen_at, so a skewed
@@ -52,20 +53,36 @@ type row struct {
 	now    time.Time
 }
 
-// rowColumns ends with the online flag and the database time; $1 is the offline window in seconds.
-const rowColumns = `id, name, facts, metrics, edge_version, enrolled_at, last_seen_at, machine_conflict,
-	(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1)), now()`
+// Ignore undated, empty and future samples, including snapshots written by older servers.
+// The database compares instants, not the lexical order of RFC3339 offsets or fractions.
+const sampleTimeSQL = `(metrics->>'at')::timestamptz`
+const validSampleSQL = `(` + sampleTimeSQL + ` > '0001-01-01T00:00:00Z'::timestamptz
+	AND ` + sampleTimeSQL + ` <= statement_timestamp()
+	AND COALESCE(metrics->>'cpu_percent', metrics->>'memory_percent', metrics->>'disk_percent') IS NOT NULL)`
+
+// MetricsStatusSQL classifies a devices.metrics snapshot independently of the last frame.
+// $1 is the three-heartbeat window in seconds, also used by the disk brief.
+const MetricsStatusSQL = `CASE WHEN ` + validSampleSQL + ` THEN
+	CASE WHEN ` + sampleTimeSQL + ` > now() - make_interval(secs => $1) THEN 'fresh' ELSE 'stale' END
+	ELSE 'missing' END`
+
+// $1 is the offline window in seconds. Inspections use the same database clock as the console.
+const onlineSQL = `(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1))`
+
+// rowColumns ends with the online flag and the database time.
+const rowColumns = `id, name, facts, metrics, ` + MetricsStatusSQL + `, edge_version, enrolled_at, last_seen_at, machine_conflict,
+	` + onlineSQL + `, now()`
 
 func scanRow(scanner pgx.Row) (row, error) {
 	var r row
 	var facts, metrics []byte
-	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt, &r.MachineConflict, &r.Online, &r.now); err != nil {
+	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.MetricsStatus, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt, &r.MachineConflict, &r.Online, &r.now); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal(facts, &r.Facts); err != nil {
 		return r, fmt.Errorf("decode facts of device %d: %w", r.ID, err)
 	}
-	if metrics != nil {
+	if metrics != nil && r.MetricsStatus != "missing" {
 		r.Metrics = &edgeproto.Metrics{}
 		if err := json.Unmarshal(metrics, r.Metrics); err != nil {
 			return r, fmt.Errorf("decode metrics of device %d: %w", r.ID, err)
@@ -243,7 +260,7 @@ func (s *store) agentByCredential(ctx context.Context, credential string) (agent
 	return 0, 0, "", ErrUnknownCredential
 }
 
-// list returns every device and the database time the answer is relative to.
+// list returns the console's bounded list and the database time the answer is relative to.
 func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
 	out, err := s.listRows(ctx, "")
 	if err != nil {

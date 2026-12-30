@@ -120,21 +120,23 @@ func reportRunID(ctx context.Context, db llm.Querier, id int64) (*int64, error) 
 
 // newReport records a report that waits to run (queued) or that never will (skipped).
 type newReport struct {
-	incidentID  int64
-	trigger     string
-	requestedBy string
-	status      string
-	reasonCode  string
-	reason      string
-	language    string // what the report is to be written in
+	incidentID      int64
+	trigger         string
+	requestedBy     string
+	requestedByID   int64
+	delegationEpoch int64
+	status          string
+	reasonCode      string
+	reason          string
+	language        string // what the report is to be written in
 }
 
 func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
 	r, err := scanReport(tx.QueryRow(ctx,
-		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language)
-		 SELECT i.id, $2, $3, $4, $5, $6, $7 FROM (SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE) i
+		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language, requested_by_id, delegation_epoch)
+		 SELECT i.id, $2, $3, $4, $5, $6, $7, NULLIF($8::bigint, 0), $9 FROM (SELECT id FROM incidents WHERE id = $1 FOR KEY SHARE) i
 		 RETURNING `+reportColumns,
-		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language))
+		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language, n.requestedByID, n.delegationEpoch))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return r, errBusy
@@ -156,6 +158,7 @@ func claim(ctx context.Context, db llm.Querier, id int64) (incidentID int64, ok 
 // finished is everything a run leaves on its report.
 type finished struct {
 	outcome
+	related    pendingJudgments
 	modelName  string
 	promptHash string
 	runID      *int64
@@ -188,7 +191,7 @@ func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) err
 		        candidate = $16, refutation = $17, ruled_out = $18, trace_resume = $19, truncated_fields = $20,
 		        reason_params = (SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb) FROM jsonb_each(investigation_reports.reason_params) WHERE key = ANY($26)) || $21::jsonb,
 		        rca_agreement = $22, rca_top_object = $23, no_fault = $24,
-		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = now(),
+		        system_gaps = $25, headline = $27, refutation_checks = $28, prompt_hash = $29, finished_at = clock_timestamp(),
 		        mode = $30, earlier_runs = CASE WHEN $31::bigint IS NULL THEN earlier_runs ELSE array_append(earlier_runs, $31) END
 		  WHERE id = $1`,
 		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,

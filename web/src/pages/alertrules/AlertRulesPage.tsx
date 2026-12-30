@@ -3,7 +3,7 @@ import { Activity, AlertTriangle, Copy, Inbox, LineChart, Lock, MoreHorizontal, 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { errorText } from '../../lib/api';
+import { errorText, readSessionDraft, type SessionDraft } from '../../lib/api';
 import { useCatalogRestore } from '../../lib/catalog';
 import { useCanOperate, useIsAdmin } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
@@ -115,9 +115,10 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const service = apmService ?? apmServices[0] ?? '';
 
   useEffect(() => {
-    const navState = location.state as { ruleSeed?: Partial<RuleInput> } | null;
+    const navState = location.state as { ruleSeed?: SessionDraft<Partial<RuleInput>> } | null;
     if (navState?.ruleSeed) {
-      setEditing({ target: { mode: 'create', seed: navState.ruleSeed }, key: Date.now(), open: true });
+      const seed = readSessionDraft(navState.ruleSeed);
+      if (seed) setEditing({ target: { mode: 'create', seed }, key: Date.now(), open: true });
       void navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
     }
   }, [location, navigate]);

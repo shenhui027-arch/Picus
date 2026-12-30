@@ -15,8 +15,8 @@ import (
 // has, and its specialists stop at their next turn and hand back their text and the refs and
 // summaries of their findings (partial.go). Only the final tool and read_result may run after
 // that. A run with a FinalTool that has spent the whole budget without a final answer ends as
-// StopBudget, which the caller settles as it settles a run out of time. Every input the service
-// counted is in r.usage: the specialists', the retries'.
+// StopBudget, which the caller settles as it settles a run out of time. Each attempt charges
+// reported input or, when absent, the same estimate sent with the request.
 //
 // A call the same as one already carried out in the run, of a read-only tool, over a window that
 // ended before the run began, is answered from that call instead of being carried out again: the
@@ -37,11 +37,11 @@ const (
 // just before the loop would enter closing, too late for another evidence turn.
 func (r *run) tokenClosingDue() bool {
 	limit := r.limits.MaxInputTokens
-	used := r.usage.InputTokens
+	used := r.usage.budgetInput()
 	if r.batch != nil {
-		used = int(r.batch.input.Load())
+		used = r.batch.input.Load()
 	}
-	return limit > 0 && used >= limit*closeAtPercent/100
+	return limit > 0 && used >= int64(limit)*closeAtPercent/100
 }
 
 func (r *run) turnCount() int { return int(r.attempts.Load()) }
@@ -87,7 +87,7 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	}
 	// A specialist may have reached the threshold before the coordinator's next turn.
 	const closingPrompt = "closing_prompt"
-	if r.usage.InputTokens >= limit && l.final != nil {
+	if r.usage.budgetInput() >= int64(limit) && l.final != nil {
 		// A draft the final tool's check rejected is a conclusion one correction away: it gets one
 		// more turn, in which only the final tool and read_result run.
 		if r.draft != nil && !r.draftGrace {
@@ -95,7 +95,7 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 			return outcome{}, false
 		}
 		r.notice(l, StopBudget)
-		return outcome{status: StatusLimit, stop: StopBudget}, true
+		return outcome{status: StatusLimit, stop: StopBudget, inputBudget: limit}, true
 	}
 	if !r.notified[closingPrompt] {
 		r.notified[closingPrompt] = true

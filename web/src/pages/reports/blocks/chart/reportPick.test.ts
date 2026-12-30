@@ -34,6 +34,17 @@ it('keeps the observed span of visible samples, preserves zero and ignores empty
   expect(pick.clear).toHaveBeenCalledOnce();
 });
 
+it('keeps synthetic plot breaks out of a replay selection', () => {
+  const points: [number, number][] = [[0, 0], [15_000, 1], [3_600_000, 2]];
+  const { timeSelection, pick } = setup({ kind: 'line', series: [{ label: 'api', step_ms: 15_000, points }] });
+  timeSelection!.onSelect(20_000, 60_000, false);
+  expect(pick.select).not.toHaveBeenCalled();
+  timeSelection!.onSelect(0, 3_600_000, false);
+  expect(pick.select).toHaveBeenCalledWith(expect.objectContaining({
+    samples: points.map(([at, value]) => ({ at, value, series: 'api', unit: undefined })),
+  }), false);
+});
+
 it('selects only the real slices of a collapsed donut mark after sorting and filtering', () => {
   const { onMark, pick } = setup({ kind: 'donut', slices: [0, 1, 9, 2, 4, 7, 3].map(value => ({ label: 's' + value, value })) });
   onMark!(0, 4, undefined, false);

@@ -96,7 +96,7 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if who == "" {
 		who = user.Username
 	}
-	note := SteerNote{At: time.Now(), Who: who, Text: content}
+	note := SteerNote{At: time.Now(), Who: who, Text: content}.redacted()
 	kept, full, err := m.keepSteer(r.Context(), id, user, note)
 	switch {
 	case err != nil:
@@ -401,7 +401,8 @@ func (m *Module) startManual(ctx context.Context, user auth.User, incidentID int
 		return Report{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	report, err := insertReport(ctx, tx, newReport{incidentID: incidentID, trigger: "manual", requestedBy: user.Username, status: StatusQueued, language: language})
+	report, err := insertReport(ctx, tx, newReport{incidentID: incidentID, trigger: "manual", requestedBy: user.Username,
+		requestedByID: user.ID, delegationEpoch: user.DelegationEpoch, status: StatusQueued, language: language})
 	if err != nil {
 		return report, err
 	}

@@ -8,9 +8,10 @@ import { useTimezone } from '../../../lib/session';
 import { Badge, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useChartPick } from '../../../ui/chart/useChartPick';
+import { chartSampling } from '../../../ui/chart/seriesSampling';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
 import { evidenceRows } from '../../investigate/rcaMessages';
-import { hasMixedEvidence } from '../../investigate/RcaEvidence';
+import { hasMixedEvidence, RcaScope, ScopeNotice } from '../../investigate/RcaEvidence';
 import { formatSpan } from '../../investigate/format';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
@@ -31,7 +32,6 @@ import { hasPhaseTimeline } from './phaseModel';
 import { BlockFold, RefChips, usePageRenderContext } from './RichText';
 import type {
   ChartBlockData,
-  ChartSeries,
   LogExcerptBlockData,
   RankingBlockData,
   RcaCandidateItem,
@@ -378,23 +378,23 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
 
   if (isRcaRanking(data)) {
     const items = (data.items ?? []) as RcaCandidateItem[];
-    if (data.verdict === 'insufficient_evidence') {
-      return <p className="m-0 text-[13px] leading-5 text-warn">{rcaVerdictText(data, tInv)}</p>;
-    }
-    if (data.verdict === 'no_anomaly') {
+    const verdict = rcaVerdictText(data, tInv);
+    if (verdict) {
       const note = rcaVerdictNote(data);
       return (
         <div className="flex flex-col gap-0.5">
-          <p className="m-0 text-[13px] leading-5 text-muted">{rcaVerdictText(data, tInv)}</p>
+          <ScopeNotice data={data} />
+          <p className={cx('m-0 text-[13px] leading-5', data.verdict === 'insufficient_evidence' ? 'text-warn' : 'text-muted')}>{verdict}</p>
           {note && (
             staticMode ? (
-              <p className="m-0 truncate text-[12px] text-dim">{note}</p>
+              <p className="m-0 break-words text-[12px] text-dim">{note}</p>
             ) : (
               <Tooltip content={note}>
                 <p className="m-0 truncate text-[12px] text-dim">{note}</p>
               </Tooltip>
             )
           )}
+          <RcaScope data={data} staticMode={staticMode} />
         </div>
       );
     }
@@ -412,9 +412,7 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
             })}
           </p>
         )}
-        {data.ambiguous_scope && data.ambiguous_scope.length > 0 && (
-          <p className="m-0 text-[12px] text-warn">{tInv('reason.ambiguous_scope')}</p>
-        )}
+        <ScopeNotice data={data} />
         {!staticMode && data.verdict === 'candidates' && items.length > 1 && <CandidateComparison items={items} />}
         {items.length === 0 ? (
           <p className="m-0 text-[13px] text-dim">{tInv('noCandidates')}</p>
@@ -425,6 +423,7 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
             ))}
           </ol>
         )}
+        <RcaScope data={data} staticMode={staticMode} />
       </div>
     );
   }
@@ -858,8 +857,8 @@ export function LogExcerptBlock({
   );
 }
 
-function buildLinePaths(
-  series: ChartSeries[],
+export function buildLinePaths(
+  series: ReturnType<typeof chartSampling>['series'],
   minT: number,
   maxT: number,
   minV: number,
@@ -885,7 +884,7 @@ function buildLinePaths(
       const lineCmds = current
         .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`)
         .join(' ');
-      segments.push(lineCmds);
+      segments.push(current.length === 1 ? lineCmds + ' l0 0' : lineCmds);
       if (current.length > 1) {
         const first = current[0];
         const last = current[current.length - 1];
@@ -894,8 +893,8 @@ function buildLinePaths(
       }
       current = [];
     };
-    for (const [t, val] of s.points) {
-      if (val === null || Number.isNaN(val)) {
+    for (const [t, val] of s.plot) {
+      if (val === null || !Number.isFinite(val)) {
         flush();
       } else {
         current.push([xOf(t), yOf(val)]);
@@ -949,7 +948,8 @@ function LineOrAreaChart({
   const h = compact ? 116 : 148;
   const padX = 8;
   const padY = 12;
-  const paths = buildLinePaths(series, minT, maxT, minV, maxV, w, h, padX, padY);
+  const sampling = chartSampling(data);
+  const paths = buildLinePaths(sampling.series, minT, maxT, minV, maxV, w, h, padX, padY);
   const unit = data.unit || series[0]?.unit;
 
   const hlStart = data.highlight?.start;
@@ -1123,6 +1123,7 @@ function LineOrAreaChart({
         </span>
         <span>{formatDateTime(maxT, timezone, timeFmt)}</span>
       </div>
+      {sampling.notice && <p className="m-0 text-xs text-muted">{t(`chart.coverage.${sampling.notice}`)}</p>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/catalog"
+	"picus/internal/redact"
 )
 
 // Edit changes the UI layer: write Value, remove it with Restore, or restore its state at RollbackTo.
@@ -41,9 +42,9 @@ type Applied struct {
 	Op      string
 }
 
-// ConfirmEntry reconciles an interrupted approval without publishing again.
-// External publication precedes its ledger row. For local domains activation
-// follows commit, so a receipt alone cannot prove the process has switched.
+// ConfirmEntry is read-only. External publication precedes its ledger row.
+// For local domains activation follows commit, so a receipt alone cannot
+// prove the process has switched. Only an absent receipt returns false, nil.
 func (s *Service) ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error) {
 	d, err := editableDomain(dir)
 	if err != nil {
@@ -57,18 +58,38 @@ func (s *Service) ConfirmEntry(ctx context.Context, executionID, dir, key string
 	}
 	defer rollbackTx(ctx, tx)
 	found, err := proposalRecorded(ctx, tx, executionID, dir, key, version, actor)
-	if err != nil || !found || d.Publish != nil {
-		return found, err
+	if err != nil {
+		return false, err
+	}
+	unconfirmed := errors.New("目录回执与执行目标或生效状态不一致")
+	if !found {
+		var other bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM catalog_versions WHERE proposal_execution_id=$1::uuid)`, executionID).Scan(&other); err != nil {
+			return false, err
+		}
+		if other {
+			return false, unconfirmed
+		}
+		return false, nil
+	}
+	if d.Publish != nil {
+		return true, nil
 	}
 	latest, err := EntryVersion(ctx, tx, dir, key)
-	if err != nil || latest.Version != version {
+	if err != nil {
 		return false, err
 	}
-	// Build from a private snapshot. Never activate a different, unrecorded
-	// edit in the same directory while attempting to confirm this proposal.
+	if latest.Version != version || dir != "redaction" {
+		return false, unconfirmed
+	}
+	// Compare the whole verified snapshot with the loaded redactor. A stale
+	// or not-yet-activated snapshot must never trigger a reload here.
 	saved, err := fingerprints(ctx, tx, dir)
-	if err != nil || saved[uiPath(key)].hash == "" {
+	if err != nil {
 		return false, err
+	}
+	if saved[uiPath(key)].hash == "" {
+		return false, unconfirmed
 	}
 	tmp, err := copyCategory(s.root, dir)
 	if err != nil {
@@ -76,25 +97,27 @@ func (s *Service) ConfirmEntry(ctx context.Context, executionID, dir, key string
 	}
 	defer os.RemoveAll(tmp)
 	files, err := catalog.SiteFiles(tmp, dir)
-	if err != nil || len(files) != len(saved) {
+	if err != nil {
 		return false, err
+	}
+	if len(files) != len(saved) {
+		return false, unconfirmed
 	}
 	for _, file := range files {
 		data, err := os.ReadFile(filepath.Join(tmp, dir, file.Path))
-		if err != nil || sha(data) != saved[file.Path].hash {
+		if err != nil {
 			return false, err
 		}
+		if sha(data) != saved[file.Path].hash {
+			return false, unconfirmed
+		}
 	}
-	activate, buildErr := d.Build(tmp)
-	problems, warnings := catalog.SplitIssues(buildErr)
-	if activate == nil || len(problems) != 0 {
-		return false, problems.Err()
+	if !redact.SiteActive(tmp) {
+		return false, unconfirmed
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	activate()
-	catalog.ActivatedBy(dir, actor, activate, warnings)
 	return true, nil
 }
 

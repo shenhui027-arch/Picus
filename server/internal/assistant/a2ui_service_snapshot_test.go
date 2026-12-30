@@ -147,7 +147,9 @@ func TestInboundRankingBindsOneObservation(t *testing.T) {
 		if block.Type == "table" {
 			want = "32.07%"
 		}
-		if s.Meta.WindowStart != "2026-12-17T07:36:57Z" || s.Meta.WindowEnd != "2026-12-17T07:41:57Z" || s.Meta.Samples != 2 || !strings.Contains(string(s.Result), want) {
+		p := s.Meta.Provenance
+		if p == nil || p.Origin != "ranking" || p.EvidenceRef != "E2" || p.Verification != "verified" ||
+			s.Meta.WindowStart != "2026-12-17T07:36:57Z" || s.Meta.WindowEnd != "2026-12-17T07:41:57Z" || s.Meta.Samples != 2 || !strings.Contains(string(s.Result), want) {
 			t.Fatalf("lost source precision or interval: %+v %s", s.Meta, s.Result)
 		}
 	}

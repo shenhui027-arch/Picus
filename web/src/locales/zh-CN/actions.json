@@ -393,7 +393,7 @@
     "notRecorded": "不录制",
     "openLeft": "还剩 {{time}}",
     "noApproverTitle": "需要另一位审批人，当前没有可用的审批人",
-    "noApproverText": "不能批准自己提出的申请。在管理员添加或启用一位运维（operator 以上）账号之前，这个申请不会被批准、也不会执行，到期后自动过期。",
+    "noApproverText": "请安排另一位运维人员或管理员审批，托管下发须由管理员审批。审批账号须已启用并完成强制改密。申请获批前不会执行。",
     "noApproverTag": "无人可审批",
     "fullReason": "查看全文",
     "shortReason": "收起",

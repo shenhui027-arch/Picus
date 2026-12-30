@@ -62,7 +62,7 @@ func TestProposalBaseVersionAndReceipt(t *testing.T) {
 	}
 }
 
-func TestProposalConfirmActivatesRecordedRedactor(t *testing.T) {
+func TestProposalConfirmOnlyObservesRecordedRedactor(t *testing.T) {
 	ctx := t.Context()
 	d, ok := catalog.Lookup("redaction")
 	if !ok || d.Publish != nil {
@@ -84,21 +84,29 @@ func TestProposalConfirmActivatesRecordedRedactor(t *testing.T) {
 	if _, err := f.Apply(ctx, d.Dir, []Edit{edit}, "reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate a lost commit response followed by failed confirmation. The
-	// ledger and file survived, but the local process still uses its old rules.
-	redact.SetDefault(prev)
-	if _, n := redact.String("maskthis123"); n != 0 {
-		t.Fatal("fixture already masks the sample")
+	// The ledger and file survived, but a same-name rule from the previous
+	// activation is still live. Checking the receipt cannot activate anything.
+	stale, err := redact.New(redact.Config{Builtin: true, Names: []string{key}, Patterns: []string{"previous[0-9]+"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if found, err := f.ConfirmEntry(ctx, id, d.Dir, key, 1, "reviewer"); err != nil || !found {
+	redact.SetDefault(stale)
+	if found, err := f.ConfirmEntry(ctx, id, d.Dir, key, 1, "reviewer"); err == nil || found || redact.Default() != stale {
+		t.Fatalf("unconfirmed snapshot changed the live redactor: found=%v err=%v", found, err)
+	}
+	// A normal site load is still allowed to activate the recorded snapshot.
+	if _, err := catalog.Reload(f.root, d.Dir); err != nil {
+		t.Fatal(err)
+	}
+	activated := redact.Default()
+	if found, err := f.ConfirmEntry(ctx, id, d.Dir, key, 1, "reviewer"); err != nil || !found || redact.Default() != activated {
 		t.Fatalf("confirm local activation: found=%v err=%v", found, err)
 	}
 	if _, n := redact.String("maskthis123"); n != 1 {
 		t.Fatal("recorded redactor was not activated")
 	}
-	redact.SetDefault(prev)
 	f.write(t, uiPath(key), "name: recovered-mask\npattern: other[0-9]+\n")
-	if found, err := f.ConfirmEntry(ctx, id, d.Dir, key, 1, "reviewer"); err != nil || found || redact.Default() != prev {
+	if found, err := f.ConfirmEntry(ctx, id, d.Dir, key, 1, "reviewer"); err == nil || found || redact.Default() != activated {
 		t.Fatalf("stale receipt activated unrecorded changes: found=%v err=%v", found, err)
 	}
 }

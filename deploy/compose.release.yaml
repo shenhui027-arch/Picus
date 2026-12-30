@@ -53,7 +53,11 @@ services:
       picus-config:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O - http://127.0.0.1:8080/readyz |
+          grep -Fxq -e '{"status":"ready"}' -e '{"status":"degraded"}'
       interval: 5s
       timeout: 3s
       retries: 20

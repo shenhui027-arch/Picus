@@ -393,7 +393,7 @@
     "notRecorded": "不錄製",
     "openLeft": "還剩 {{time}}",
     "noApproverTitle": "需要另一位審批人，當前沒有可用的審批人",
-    "noApproverText": "不能批准自己提出的申請。在管理員新增或啟用一位維運（operator 以上）帳號之前，這個申請不會被批准、也不會執行，到期後自動過期。",
+    "noApproverText": "請安排另一位維運人員或管理員審批，託管下發須由管理員審批。審批帳號須已啟用並完成強制改密。申請獲批前不會執行。",
     "noApproverTag": "無人可審批",
     "fullReason": "檢視全文",
     "shortReason": "收起",

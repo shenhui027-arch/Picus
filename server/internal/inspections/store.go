@@ -59,26 +59,35 @@ func countResults(ctx context.Context, q db, runID int64) (Counts, error) {
 }
 
 type Run struct {
-	ID          int64      `json:"id"`
-	TaskID      int64      `json:"task_id"`
-	Trigger     string     `json:"trigger"`
-	TriggeredBy string     `json:"triggered_by"`
-	Status      string     `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	StartedAt   *time.Time `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at"`
-	Counts      Counts     `json:"counts"`
+	ID          int64           `json:"id"`
+	TaskID      int64           `json:"task_id"`
+	Trigger     string          `json:"trigger"`
+	TriggeredBy string          `json:"triggered_by"`
+	Status      string          `json:"status"`
+	CreatedAt   time.Time       `json:"created_at"`
+	StartedAt   *time.Time      `json:"started_at"`
+	FinishedAt  *time.Time      `json:"finished_at"`
+	Counts      Counts          `json:"counts"`
+	Progress    *DeviceProgress `json:"progress"`
 }
 
 // runColumns expects the table aliased as r.
 const runColumns = `r.id, r.task_id, r.trigger, r.triggered_by, r.status, r.created_at, r.started_at, r.finished_at,
-	r.pass_count, r.warn_count, r.fail_count, r.nodata_count`
+	r.pass_count, r.warn_count, r.fail_count, r.nodata_count,
+	r.device_total, r.device_completed, r.device_covered, r.device_skipped, r.device_failed`
 
 // scanRun reads runColumns, then whatever else the query selected after them.
 func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
+	var p DeviceProgress
+	var completed *int
 	err := row.Scan(append([]any{&r.ID, &r.TaskID, &r.Trigger, &r.TriggeredBy, &r.Status, &r.CreatedAt, &r.StartedAt, &r.FinishedAt,
-		&r.Counts.Pass, &r.Counts.Warn, &r.Counts.Fail, &r.Counts.NoData}, extra...)...)
+		&r.Counts.Pass, &r.Counts.Warn, &r.Counts.Fail, &r.Counts.NoData,
+		&p.Requested, &completed, &p.Covered, &p.Skipped, &p.Failed}, extra...)...)
+	if err == nil && completed != nil {
+		p.Completed = *completed
+		r.Progress = &p
+	}
 	return r, err
 }
 
@@ -92,22 +101,22 @@ type Task struct {
 	NextRunAt       *time.Time  `json:"next_run_at"`
 	CreatedBy       string      `json:"created_by"`
 	CreatedAt       time.Time   `json:"created_at"`
+	ArchivedAt      *time.Time  `json:"archived_at"`
 	LastRun         *Run        `json:"last_run"`
 }
 
-// listTasks returns the tasks (just the one with that id when id is not nil) with their latest run,
-// found for all of them in one query.
+// The active list omits archives. A historical link by ID still resolves the task and its last run.
 func listTasks(ctx context.Context, q db, id *int64) ([]Task, error) {
 	rows, err := q.Query(ctx,
-		`SELECT id, name, checks, device_ids, interval_minutes, enabled, next_run_at, created_by, created_at
-		   FROM inspection_tasks WHERE $1::bigint IS NULL OR id = $1 ORDER BY id`, id)
+		`SELECT id, name, checks, device_ids, interval_minutes, enabled, next_run_at, created_by, created_at, archived_at
+		   FROM inspection_tasks WHERE ($1::bigint IS NULL AND archived_at IS NULL) OR id = $1 ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list tasks: %w", err)
 	}
 	tasks, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) {
 		var t Task
 		var checks []byte
-		if err := r.Scan(&t.ID, &t.Name, &checks, &t.DeviceIDs, &t.IntervalMinutes, &t.Enabled, &t.NextRunAt, &t.CreatedBy, &t.CreatedAt); err != nil {
+		if err := r.Scan(&t.ID, &t.Name, &checks, &t.DeviceIDs, &t.IntervalMinutes, &t.Enabled, &t.NextRunAt, &t.CreatedBy, &t.CreatedAt, &t.ArchivedAt); err != nil {
 			return t, err
 		}
 		t.Checks, err = decodeChecks(checks)

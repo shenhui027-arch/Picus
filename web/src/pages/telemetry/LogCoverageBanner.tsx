@@ -11,6 +11,7 @@ import type { LogCoverage, LogQueryResult } from './logsApi';
 export type LogCoverageStateKind =
   | 'ok'
   | 'verified_empty'
+  | 'partial'
   | 'partial_shards_failed'
   | 'cursor_expired'
   | 'forbidden'
@@ -48,11 +49,10 @@ export function classifyLogState(
   if (status === 'timeout' || cov?.timed_out === true) return 'timeout';
   if (status === 'partial_shards_failed' || (cov && cov.shards_failed > 0)) return 'partial_shards_failed';
   if (status === 'unreachable') return 'unreachable';
+  if (status === 'partial' || cov?.complete === false) return 'partial';
 
   if (result.items.length === 0 && result.total === 0) {
     if (cov && cov.complete === true && status === 'complete') return 'verified_empty';
-    // If coverage exists and is NOT complete, never treat 0 items as verified zero hits.
-    if (cov && !cov.complete) return 'partial_shards_failed';
   }
   return 'ok';
 }
@@ -98,8 +98,9 @@ export function LogCoverageBanner({
     );
   }
 
-  if (state === 'partial_shards_failed') {
-    const errors = coverage?.shard_errors ?? [];
+  if (state === 'partial' || state === 'partial_shards_failed') {
+    const failedShards = state === 'partial_shards_failed';
+    const errors = failedShards ? coverage?.shard_errors ?? [] : [];
     const okCount = coverage?.shards_successful ?? 0;
     const totalCount = coverage?.shards_total ?? 0;
     const failedCount = coverage?.shards_failed ?? errors.length;
@@ -112,19 +113,19 @@ export function LogCoverageBanner({
           <AlertTriangle size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-fg">{t('logs.coverage.partialShardsTitle')}</span>
-              <Badge tone="warn">
+              <span className="font-semibold text-fg">{t(failedShards ? 'logs.coverage.partialShardsTitle' : 'logs.coverage.partialTitle')}</span>
+              {failedShards && <Badge tone="warn">
                 <span className="tabular-nums">
                   {t('logs.coverage.shardsRatio', { successful: okCount, total: totalCount })}
                 </span>
-              </Badge>
-              {failedCount > 0 && (
+              </Badge>}
+              {failedShards && failedCount > 0 && (
                 <span className="text-xs tabular-nums text-warn">
                   {t('logs.coverage.shardsFailed', { count: failedCount })}
                 </span>
               )}
             </div>
-            <p className="m-0 text-xs text-muted">{t('logs.coverage.partialShardsHint')}</p>
+            <p className="m-0 text-xs text-muted">{t(failedShards ? 'logs.coverage.partialShardsHint' : 'logs.coverage.partialHint')}</p>
             {errors.length > 0 && (
               <div className="pt-1">
                 <button
@@ -277,15 +278,15 @@ export function StructuredLogEmptyOrError({
     );
   }
 
-  if (state === 'partial_shards_failed') {
+  if (state === 'partial' || state === 'partial_shards_failed') {
     return (
       <EmptyState
         tone="bad"
         icon={<AlertTriangle size={24} />}
-        title={t('logs.coverage.partialZeroTitle')}
+        title={t(state === 'partial' ? 'logs.coverage.unverifiedEmpty' : 'logs.coverage.partialZeroTitle')}
         action={<Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>}
       >
-        {t('logs.coverage.partialZeroHint', {
+        {state === 'partial' ? t('logs.coverage.partialHint') : t('logs.coverage.partialZeroHint', {
           successful: coverage?.shards_successful ?? 0,
           total: coverage?.shards_total ?? 0,
         })}

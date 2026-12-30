@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -29,7 +30,7 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 		MinRole:     "viewer",
 		Source:      "builtin",
 		ReadOnly:    true,
-		Description: "只读模拟候选 Alertmanager 通知策略（policy）、抑制规则（inhibit）、静默（silence）或静默时间窗（interval）在最近历史告警及合成告警上的路由/静默/抑制影响，自动检测 P1/critical 告警漏报风险。不修改任何线上配置。",
+		Description: "只读模拟候选 Alertmanager 通知策略（policy）、抑制规则（inhibit）、静默（silence）或静默时间窗（interval）。报告 coverage 的可用性、时间窗、回放数与目标总量、目标及抑制源截断和影响未知数。history_available=false 时历史影响未知。interval_scope 区分全局静默假设与当前策略引用。channel_scope 与样例中的渠道状态只表示配置，未验证送达。samples 仅为明细样例，不能由覆盖不完整的样本推断全量安全。",
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -80,8 +81,53 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
-			summary := fmt.Sprintf("回放 %d 条告警，风险等级 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d，影响未知 %d）",
-				res.TotalReplayed, res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount, res.UnknownCount)
+			if !res.Valid {
+				return agent.ToolResult{Content: string(raw), Summary: "候选规则校验失败，未执行回放"}, nil
+			}
+			c := res.Coverage
+			history := "告警历史不可用，历史影响未知"
+			if c.HistoryAvailable {
+				history = fmt.Sprintf("真实目标回放 %d/%d", res.RealAlertCount, c.RealAlertTotal)
+			}
+			summary := fmt.Sprintf("%s 至 %s，%s，合成 %d", c.WindowStart.Format(time.RFC3339Nano), c.WindowEnd.Format(time.RFC3339Nano), history, res.SyntheticCount)
+			if scope := res.IntervalScope; scope != nil {
+				if scope.Mode == "global_assumption" {
+					summary += "，当前无策略引用，仅假设全局静默"
+				} else {
+					summary += fmt.Sprintf("，按当前 %d 条引用策略回放", len(scope.ReferencedPolicies))
+				}
+			}
+			if res.TotalReplayed > 0 {
+				summary += fmt.Sprintf("，样本风险 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d，影响未知 %d）",
+					res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount, res.UnknownCount)
+			} else {
+				summary += "，没有可回放的样本"
+			}
+			switch res.ChannelScope.Status {
+			case "enabled":
+				summary += fmt.Sprintf("，当前启用 %d 个渠道", *res.ChannelScope.EnabledCount)
+			case "disabled":
+				summary += "，渠道均已停用"
+			case "empty":
+				summary += "，未配置渠道"
+			case "conclusions_only":
+				summary += "，仅发送调查结论"
+			default:
+				summary += "，渠道状态未知"
+			}
+			if res.ChannelScope.Truncated {
+				summary += "，渠道清单已截断"
+			}
+			summary += "，未验证送达"
+			if c.TargetsTruncated {
+				summary += "，仅回放最近的目标"
+			}
+			if c.SourcesTruncated {
+				summary += "，抑制源已截断"
+			}
+			if !c.Complete {
+				summary += "，证据不足，无法判断全量 P1 影响"
+			}
 			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
 		},
 	}

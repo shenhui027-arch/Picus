@@ -10,6 +10,7 @@ import type { TerminalSettings } from './settings';
 import { commandOf, type Command } from './shortcuts';
 import { fontStacks, schemeById } from './themes';
 import i18n from '../../../i18n';
+import { sessionForWrite } from '../../../lib/api';
 import { copyToClipboard } from '../../../lib/clipboard';
 import { toast } from '../../../ui';
 import { readText } from './util';
@@ -358,7 +359,7 @@ export class TerminalPane {
   }
 
   /** Opens the socket: for a new shell, or (`resume`) to get back the one whose connection was lost. */
-  private open(resume: boolean) {
+  private async open(resume: boolean) {
     if (this.disposed || this.socket) return;
     this.fitNow();
     const session = this.state.sessionId;
@@ -366,7 +367,16 @@ export class TerminalPane {
       this.received = 0;
       this.set({ phase: 'connecting', ending: null, sessionId: null });
     }
-    const ws = new WebSocket(connectUrl(this.hooks.windowId, this.term.cols, this.term.rows, resume && session ? { session, received: this.received } : undefined));
+    let generation: string | undefined;
+    try {
+      generation = await sessionForWrite();
+    } catch {
+      this.finish('connection_lost', '');
+      return;
+    }
+    if (this.disposed || this.socket || this.state.phase === 'ended') return;
+    const url = connectUrl(this.hooks.windowId, this.term.cols, this.term.rows, resume && session ? { session, received: this.received } : undefined);
+    const ws = new WebSocket(generation ? `${url}&session_generation=${encodeURIComponent(generation)}` : url);
     ws.binaryType = 'arraybuffer';
     this.socket = ws;
     // Events of a socket this pane has let go of (ended, closed, replaced) are no longer its own.
@@ -502,9 +512,17 @@ export class TerminalPane {
     this.send(this.broadcastMark(on));
   }
 
-  private send(data: Uint8Array<ArrayBuffer> | string) {
+  private async send(data: Uint8Array<ArrayBuffer> | string) {
     const ws = this.socket;
-    if (ws && ws.readyState === WebSocket.OPEN && this.state.phase === 'live') ws.send(data);
+    if (!ws || ws.readyState !== WebSocket.OPEN || this.state.phase !== 'live') return;
+    try {
+      await sessionForWrite();
+    } catch {
+      // Do not discard individual bytes of a command and continue on a failed identity check.
+      if (this.socket === ws) this.endLocally('connection_lost');
+      return;
+    }
+    if (this.socket === ws && ws.readyState === WebSocket.OPEN) ws.send(data);
   }
 
   private needsConfirm(text: string) {

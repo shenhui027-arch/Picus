@@ -5,6 +5,15 @@
     "colon": ": ",
     "dash": "—"
   },
+  "resourceHistory": {
+    "about": "Edge samples container usage. The server keeps up to {{buckets}} intervals in memory. History starts over after a restart or more than {{seconds}} seconds without a sample. Reconnecting does not backfill gaps.",
+    "totals": "All containers since server start · Samples dropped (capacity {{capacity}}, late or duplicate {{late}}, invalid {{invalid}}) · Series cleared (expired {{expired}}, container restart {{restarted}})",
+    "range": "Samples {{first}} – {{last}}",
+    "gaps_one": "{{count}} interval without samples",
+    "gaps_other": "{{count}} intervals without samples",
+    "missed_one": "{{count}} instance had no sample in its latest report",
+    "missed_other": "{{count}} instances had no sample in their latest report"
+  },
   "page": {
     "title": "Topology",
     "actions": "Topology actions",
@@ -560,7 +569,22 @@
     "retryLater": "Retrying next round",
     "sourceMetrics": "Prometheus metrics",
     "overdue": "Overdue",
-    "overdueHint": "Missed a round (runs every {{minutes}} min)"
+    "overdueHint": "Missed a round (runs every {{minutes}} min)",
+    "deferred": "Not scheduled this round, {{age}}",
+    "partial": "Incomplete collection, {{age}}",
+    "coverage": {
+      "partial": "Partial coverage",
+      "unknown": "Coverage unknown",
+      "failed": "Collection failed"
+    },
+    "unverified": "Incomplete lists · {{resources}}",
+    "lastComplete": "Last full collection {{age}}",
+    "backlog": "Pending {{total}}",
+    "unscheduled": "Unscheduled {{total}}",
+    "timedOut": "Timed out {{total}}",
+    "neverCollected": "No successful samples {{total}}",
+    "oldestPending": "Oldest pending since {{age}}",
+    "oldestSample": "Oldest sample {{age}}"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -570,7 +594,9 @@
     "upstream_unreachable": "Can't reach the data source",
     "no_responders": "No device answered SNMP",
     "failed": "Collection failed",
-    "cluster_unreachable": "Can't reach the cluster"
+    "cluster_unreachable": "Can't reach the cluster",
+    "edge_timeout": "Edge collection timed out",
+    "edge_not_scheduled": "Not scheduled this round"
   },
   "kubeReason": {
     "unreachable": "The API address did not answer",

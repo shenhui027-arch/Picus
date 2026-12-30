@@ -125,7 +125,7 @@ func TestResourceHistoryBoundsAndValidity(t *testing.T) {
 		m.recordResources(1, []edgeproto.Container{c}, at)
 	}
 	memory = 0
-	if got := m.resources.series[key]; len(got) != resourceBuckets || got[0].CPUCores != nil || *got[0].MemoryBytes != 17 || !got[0].At.Equal(testNow.Add(2*time.Minute)) {
+	if got := m.resources.series[key].points; len(got) != resourceBuckets || got[0].CPUCores != nil || *got[0].MemoryBytes != 17 || !got[0].At.Equal(testNow.Add(2*time.Minute)) {
 		t.Fatalf("unbounded or mutable series: %d", len(got))
 	}
 	if m.latestResource(key, at.Add(time.Second), at) != nil || m.latestResource(key, time.Time{}, at.Add(4*time.Minute)) != nil {
@@ -152,5 +152,115 @@ func TestResourceHistoryBoundsAndValidity(t *testing.T) {
 	m.recordResources(42, []edgeproto.Container{c}, at)
 	if len(m.resources.series) != 1 || m.latestResource(key, time.Time{}, at) != nil {
 		t.Fatal("capacity was not reclaimed by expiry")
+	}
+}
+
+func TestResourceReconnectAndRestart(t *testing.T) {
+	m := &Module{interval: time.Minute, freshnessFactor: 3}
+	key := resourceKey{1, "docker", "web"}
+	keys := map[resourceKey]time.Time{key: {}}
+	at, memory := testNow, uint64(27)
+	c := edgeproto.Container{ID: key.id, Runtime: key.runtime, State: "running", SampledAt: &at, MemoryBytes: &memory}
+	m.recordResources(key.device, []edgeproto.Container{c}, at)
+
+	// Explicitly listed without a reading. Do not replace a real sample with a
+	// fabricated zero, or present that sample as this round's current value.
+	empty := edgeproto.Container{ID: key.id, Runtime: key.runtime, State: "running"}
+	m.recordResources(key.device, []edgeproto.Container{empty}, at.Add(time.Minute))
+	got := m.resourceSeries(keys, at.Add(time.Minute))
+	if got.History.MissedLatest != 1 || len(got.Points) != 1 || *got.Points[0].MemoryBytes != 27 ||
+		m.latestResource(key, time.Time{}, at.Add(time.Minute)) != nil || len(got.History.Gaps) != 0 {
+		t.Fatalf("last observation promoted or open interval counted as lost: %+v", got.History)
+	}
+
+	at, memory = testNow.Add(2*time.Minute), 0
+	m.recordResources(key.device, []edgeproto.Container{c}, at)
+	got = m.resourceSeries(keys, at)
+	if got.History.Source != "edge" || got.History.Storage != "memory" || got.History.WindowBuckets != resourceBuckets ||
+		got.History.FreshForMS != (3*time.Minute).Milliseconds() || got.History.MissedLatest != 0 ||
+		!got.History.FirstAt.Equal(testNow) || !got.History.LastAt.Equal(at) || len(got.History.Gaps) != 1 ||
+		!got.History.Gaps[0].Equal(testNow.Add(time.Minute)) || len(got.Points) != 2 || *got.Points[1].MemoryBytes != 0 {
+		t.Fatalf("reconnect did not preserve the observed gap and zero: %+v, %+v", got.History, got.Points)
+	}
+	if p := m.latestResource(key, time.Time{}, at); p == nil || *p.MemoryBytes != 0 || p.CPUCores != nil {
+		t.Fatalf("current reading did not resume: %+v", p)
+	}
+
+	for _, delta := range []time.Duration{0, -time.Minute, time.Hour} {
+		replay := c
+		old := at.Add(delta)
+		replay.SampledAt = &old
+		if delta > 0 {
+			badStart := at.Add(time.Second)
+			replay.StartedAt = &badStart
+		}
+		m.recordResources(key.device, []edgeproto.Container{replay}, at)
+	}
+	got = m.resourceSeries(keys, at.Add(2*time.Minute))
+	if got.History.Process.OutOfOrderDrops != 2 || got.History.Process.InvalidDrops != 1 ||
+		len(got.Points) != 2 || len(got.History.Gaps) != 2 || !got.History.Gaps[1].Equal(at.Add(time.Minute)) {
+		t.Fatalf("replay filled a hole or obscured the trailing gap: %+v", got.History)
+	}
+
+	// A new container start without cgroup data cannot retain the previous run.
+	start := at.Add(2 * time.Minute)
+	empty.StartedAt = &start
+	m.recordResources(key.device, []edgeproto.Container{empty}, start)
+	if got = m.resourceSeries(keys, start); len(got.Points) != 0 || got.History.Process.RestartedSeries != 1 {
+		t.Fatalf("old run survived restart: %+v", got)
+	}
+	at, memory = start.Add(time.Second), 61
+	c.StartedAt = &start
+	m.recordResources(key.device, []edgeproto.Container{c}, at)
+	if got = m.resourceSeries(keys, at); len(got.Points) != 1 || *got.Points[0].MemoryBytes != 61 || len(got.History.Gaps) != 0 {
+		t.Fatalf("new run inherited history: %+v", got)
+	}
+
+	// A platform restart loses the cache, including its process counters.
+	m = &Module{interval: time.Minute, freshnessFactor: 3}
+	if got = m.resourceSeries(keys, at); got.Covered != 0 || len(got.Points) != 0 || got.History.FirstAt != nil ||
+		got.History.LastAt != nil || len(got.History.Gaps) != 0 || got.History.Process != (resourceCacheStats{}) {
+		t.Fatalf("empty process claimed observations: %+v", got.History)
+	}
+	at = at.Add(time.Minute)
+	m.recordResources(key.device, []edgeproto.Container{c}, at)
+	if got = m.resourceSeries(keys, at); len(got.Points) != 1 || !got.History.FirstAt.Equal(at) || len(got.History.Gaps) != 0 {
+		t.Fatalf("restart backfilled a previous session: %+v", got.History)
+	}
+}
+
+func TestResourceCapacityAndReentry(t *testing.T) {
+	m := &Module{interval: time.Minute, freshnessFactor: 3}
+	active, extra := resourceKey{1, "docker", "same"}, resourceKey{resourceCapacity + 1, "docker", "same"}
+	keys := map[resourceKey]time.Time{active: {}, extra: {}}
+	at, memory := testNow, uint64(10)
+	c := edgeproto.Container{ID: active.id, Runtime: active.runtime, State: "running", SampledAt: &at, MemoryBytes: &memory}
+	for device := int64(1); device <= extra.device; device++ {
+		m.recordResources(device, []edgeproto.Container{c}, at)
+	}
+	at, memory = at.Add(time.Minute), 20
+	m.recordResources(active.device, []edgeproto.Container{c}, at)
+	got := m.resourceSeries(keys, at)
+	if got.History.Process.CapacityDrops != 1 || got.Total != 2 || got.Covered != 1 || len(got.Points) != 2 ||
+		got.Points[1].MemoryBytes != nil || m.latestResource(extra, time.Time{}, at) != nil {
+		t.Fatalf("over-capacity sample displaced a fresh identity or fabricated a sum: %+v", got)
+	}
+	if latest := m.latestResource(active, time.Time{}, at); latest == nil || *latest.MemoryBytes != 20 {
+		t.Fatalf("active identity could not update at capacity: %+v", latest)
+	}
+	at, memory = at.Add(3*time.Minute), 30
+	m.recordResources(extra.device, []edgeproto.Container{c}, at)
+	got = m.resourceSeries(map[resourceKey]time.Time{extra: {}}, at)
+	if got.History.Process.ExpiredSeries != resourceCapacity-1 || got.History.Process.CapacityDrops != 1 ||
+		len(got.Points) != 1 || !got.Points[0].At.Equal(at) || *got.Points[0].MemoryBytes != 30 || len(got.History.Gaps) != 0 {
+		t.Fatalf("new identity inherited evicted history: %+v, %+v", got.History, got.Points)
+	}
+	// The active series now expires between sweeps. Its next reading starts
+	// a fresh history even though the next full sweep is not yet due.
+	at = at.Add(time.Second)
+	m.recordResources(active.device, []edgeproto.Container{c}, at)
+	got = m.resourceSeries(map[resourceKey]time.Time{active: {}}, at)
+	if len(got.Points) != 1 || !got.Points[0].At.Equal(at) || got.History.Process.ExpiredSeries != resourceCapacity {
+		t.Fatalf("expired measurements returned on reconnect: %+v", got)
 	}
 }

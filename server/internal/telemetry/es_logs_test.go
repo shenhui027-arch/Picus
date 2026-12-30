@@ -43,6 +43,33 @@ func (d fakeESDoc) fieldString(name string) string {
 	return ""
 }
 
+// Model keyword doc values. Searches match any value, while terms count a
+// distinct value once per document (even if the input repeats that value).
+func (d fakeESDoc) fieldValues(name string) []string {
+	switch name {
+	case "_index":
+		return []string{d.Index}
+	case "_id":
+		return []string{d.ID}
+	}
+	values, indexed := d.Indexed[name]
+	if !indexed {
+		v, _ := lookupField(d.Source, name)
+		if list, ok := v.([]any); ok {
+			values = list
+		} else if v != nil {
+			values = []any{v}
+		}
+	}
+	var out []string
+	for _, v := range values {
+		if v != nil && !slices.Contains(out, fmt.Sprint(v)) {
+			out = append(out, fmt.Sprint(v))
+		}
+	}
+	return out
+}
+
 type fakeESCluster struct {
 	*httptest.Server
 	engine  string // "elasticsearch" or "opensearch"
@@ -346,6 +373,7 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 
 	// search_after changes the page, not the hit count for the query.
 	total := int64(len(matched))
+	aggs := buildFakeAggs(matched, req.Aggs)
 	if len(req.SearchAfter) >= 2 {
 		var afterTS int64
 		if formatted {
@@ -418,7 +446,7 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	if len(req.Aggs) > 0 {
-		resp["aggregations"] = buildFakeAggs(matched, req.Aggs)
+		resp["aggregations"] = aggs
 	}
 	_ = json.NewEncoder(w).Encode(resp)
 }
@@ -478,8 +506,7 @@ func matchesFakeQuery(d fakeESDoc, query map[string]any) bool {
 func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	if exists, ok := clause["exists"].(map[string]any); ok {
 		field, _ := exists["field"].(string)
-		v, present := lookupField(d.Source, field)
-		return present && v != nil || len(d.Indexed[field]) > 0
+		return len(d.fieldValues(field)) > 0
 	}
 	if rng, ok := clause["range"].(map[string]any); ok {
 		for _, v := range rng {
@@ -499,14 +526,7 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if term, ok := clause["term"].(map[string]any); ok {
 		for field, val := range term {
-			got := d.fieldString(field)
-			switch field {
-			case "_index":
-				got = d.Index
-			case "_id":
-				got = d.ID
-			}
-			if got != fmt.Sprint(val) {
+			if !slices.Contains(d.fieldValues(field), fmt.Sprint(val)) {
 				return false
 			}
 		}
@@ -514,11 +534,11 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if terms, ok := clause["terms"].(map[string]any); ok {
 		for field, vals := range terms {
-			got := d.fieldString(field)
+			got := d.fieldValues(field)
 			arr, _ := vals.([]any)
 			found := false
 			for _, v := range arr {
-				if got == fmt.Sprint(v) {
+				if slices.Contains(got, fmt.Sprint(v)) {
 					found = true
 					break
 				}
@@ -547,25 +567,45 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 	out := map[string]any{}
 	for name, raw := range aggs {
 		spec, _ := raw.(map[string]any)
+		if filter, ok := spec["filter"].(map[string]any); ok {
+			var filtered []fakeESDoc
+			for _, d := range docs {
+				if matchesFakeClause(d, filter) {
+					filtered = append(filtered, d)
+				}
+			}
+			result := buildFakeAggs(filtered, spec["aggs"].(map[string]any))
+			result["doc_count"] = len(filtered)
+			out[name] = result
+		}
+		if count, ok := spec["value_count"].(map[string]any); ok {
+			var n int
+			for _, d := range docs {
+				n += len(d.fieldValues(count["field"].(string)))
+			}
+			out[name] = map[string]any{"value": n}
+		}
 		if terms, ok := spec["terms"].(map[string]any); ok {
 			field, _ := terms["field"].(string)
 			missing, _ := terms["missing"].(string)
-			counts := map[string]int64{}
+			include, _ := terms["include"].([]any)
+			exclude, _ := terms["exclude"].([]any)
+			groups := map[string][]fakeESDoc{}
 			for _, d := range docs {
-				if v := cmp.Or(d.fieldString(field), missing); v != "" {
-					counts[v]++
+				values := d.fieldValues(field)
+				if len(values) == 0 && missing != "" {
+					values = []string{missing}
+				}
+				for _, v := range values {
+					if (include == nil || slices.Contains(include, any(v))) && !slices.Contains(exclude, any(v)) {
+						groups[v] = append(groups[v], d)
+					}
 				}
 			}
-			buckets := make([]map[string]any, 0, len(counts))
-			for k, cnt := range counts {
-				b := map[string]any{"key": k, "doc_count": cnt}
+			buckets := make([]map[string]any, 0, len(groups))
+			for k, subDocs := range groups {
+				b := map[string]any{"key": k, "doc_count": int64(len(subDocs))}
 				if sub, ok := spec["aggs"].(map[string]any); ok {
-					var subDocs []fakeESDoc
-					for _, d := range docs {
-						if cmp.Or(d.fieldString(field), missing) == k {
-							subDocs = append(subDocs, d)
-						}
-					}
 					for sn, sv := range buildFakeAggs(subDocs, sub) {
 						b[sn] = sv
 					}
@@ -575,7 +615,14 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 			slices.SortFunc(buckets, func(a, b map[string]any) int {
 				return cmp.Or(cmp.Compare(b["doc_count"].(int64), a["doc_count"].(int64)), cmp.Compare(a["key"].(string), b["key"].(string)))
 			})
-			out[name] = map[string]any{"buckets": buckets}
+			var other int64
+			if size, err := strconv.Atoi(fmt.Sprint(terms["size"])); err == nil && size < len(buckets) {
+				for _, b := range buckets[size:] {
+					other += b["doc_count"].(int64)
+				}
+				buckets = buckets[:size]
+			}
+			out[name] = map[string]any{"buckets": buckets, "sum_other_doc_count": other}
 		}
 		if hist, ok := spec["date_histogram"].(map[string]any); ok {
 			if hist["fixed_interval"] == "60s" && hist["offset"] != nil {
@@ -968,6 +1015,195 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 		if rec := call(m.logRecord, ref+id+"&environment=prod"); rec.Code != http.StatusForbidden {
 			t.Fatalf("unbound %s: %d %s", id, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestESLogMultiValueScope(t *testing.T) {
+	for _, engine := range []struct{ name, version, envField string }{
+		{"Elasticsearch", "8.19.0", ""},
+		{"OpenSearch", "2.19.0", "env.keyword"},
+	} {
+		t.Run(engine.name, func(t *testing.T) {
+			kind := strings.ToLower(engine.name)
+			doc := func(seq int64, name string, env ...any) fakeESDoc {
+				d := makeDoc("logs-test", name, seq, fixedNow.Add(-time.Minute+time.Duration(seq)*time.Second), false, "api", "ERR", "", "", "", name)
+				if engine.envField == "" {
+					d.Source["service"].(map[string]any)["environment"] = env
+				} else {
+					d.Indexed = map[string][]any{engine.envField: env}
+				}
+				return d
+			}
+			cluster := newFakeESCluster(kind, engine.version, []fakeESDoc{
+				doc(5, "single", "prod"), doc(4, "same", "prod", "prod"),
+				doc(3, "empty", []any{}...), doc(2, "wrong", "dev"),
+			})
+			defer cluster.Close()
+			cfg := &config.LogSourceConfig{Engine: kind, Indices: []string{"logs-test"}, Environment: "prod", Fields: config.LogFieldConfig{Environment: engine.envField}}
+			m := newESTestModule(config.Component{Name: engine.name, URL: cluster.URL, LogSource: cfg})
+			target := "/?source=" + kind + "&query=" + url.QueryEscape(`{app="api",env="prod"} | level="error"`) + rangeQuery
+			want := float64(2)
+			if engine.envField == "" {
+				// A pinned implicit mapping can supply a missing environment.
+				want++
+			}
+			page := decode(t, call(m.logQuery, target))
+			stats := decode(t, call(m.logStats, target))
+			if page["total"] != want || page["hits_total"] != want || page["status"] != "complete" ||
+				stats["total"] != want || stats["status"] != "complete" ||
+				stats["services"].([]any)[0].(map[string]any)["count"] != want {
+				t.Fatalf("single-valued scope: page %v stats %v", page, stats)
+			}
+			// The mixed hit is outside the first page and its lookahead. A
+			// second search with a keyword must still be scoped independently.
+			cluster.addDoc(doc(1, "mixed", "dev", "prod"))
+			first := decode(t, call(m.logSearch, target+"&limit=1"))
+			if first["total"] != float64(1) || first["next_cursor"] == "" || first["hits_total"] != nil || first["status"] != "partial" {
+				t.Fatalf("ambiguous later hit: %v", first)
+			}
+			last := decode(t, call(m.logSearch, target+"&cursor="+url.QueryEscape(first["next_cursor"].(string))))
+			if last["total"] != want-1 || last["hits_total"] != nil || last["status"] != "partial" || last["next_cursor"] != "" {
+				t.Fatalf("mixed hit was published or promoted to an exact count: %v", last)
+			}
+			for name, handler := range map[string]handlerFunc{
+				"search": m.logSearch, "query": m.logQuery, "samples": m.logSamples,
+				"stats": m.logStats, "volume": m.logVolume, "facets": m.logFacets, "labels": m.logLabels,
+			} {
+				body := decode(t, call(handler, target+"&keyword=mixed"))
+				if body["status"] != "partial" || body["coverage"].(map[string]any)["complete"] != false || body["hits_total"] != nil || body["count"] != nil {
+					t.Fatalf("%s unexpectedly verified an ambiguous scope: %v", name, body)
+				}
+				switch name {
+				case "stats":
+					if body["total"] != nil || len(body["services"].([]any))+len(body["levels"].([]any))+len(body["points"].([]any)) != 0 {
+						t.Fatalf("unverified stats: %v", body)
+					}
+				case "facets", "labels":
+					for _, item := range body["items"].([]any) {
+						if len(item.(map[string]any)["values"].([]any)) != 0 {
+							t.Fatalf("%s disclosed out-of-scope labels: %v", name, body)
+						}
+					}
+				default:
+					if body["total"] != float64(0) {
+						t.Fatalf("%s exposed ambiguous rows: %v", name, body)
+					}
+				}
+			}
+			if narrowed := decode(t, call(m.logStats, target+"&keyword=single")); narrowed["status"] != "complete" || narrowed["total"] != float64(1) {
+				t.Fatalf("original keyword lost: %v", narrowed)
+			}
+			for i, pair := range []struct{ field, value string }{{"service.name", "api"}, {"log.level", "ERR"}} {
+				d := doc(int64(i+6), "array-"+pair.field, "prod")
+				d.Source[pair.field] = []any{pair.value, "other"}
+				cluster.addDoc(d)
+				q := target + "&keyword=" + d.ID
+				rows := decode(t, call(m.logSearch, q))
+				stats := decode(t, call(m.logStats, q))
+				if rows["total"] != float64(0) || rows["status"] != "partial" || stats["total"] != nil || stats["status"] != "partial" {
+					t.Fatalf("mixed %s: rows %v stats %v", pair.field, rows, stats)
+				}
+			}
+		})
+	}
+}
+
+func TestESLogSeverityFacetsAndLabels(t *testing.T) {
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", nil)
+	defer cluster.Close()
+	m := newESTestModule(config.Component{Name: "Elasticsearch", URL: cluster.URL, LogSource: &config.LogSourceConfig{
+		Indices: []string{"logs-test"},
+	}})
+	var seq int64
+	add := func(service, level string) {
+		seq++
+		d := makeDoc("logs-test", fmt.Sprint(seq), seq, fixedNow.Add(-time.Minute), false, service, level, "", "", "", "event")
+		if level == "" {
+			delete(d.Source, "log")
+		}
+		cluster.addDoc(d)
+	}
+	add("api", "")
+	add("api", "FATAL")
+	for i := range 20 {
+		for range 2 {
+			add("api", fmt.Sprintf("custom-%03d", i))
+		}
+	}
+	target := "/?source=elasticsearch&service=api" + rangeQuery
+	check := func(query, status string) []facetValue {
+		t.Helper()
+		var resp struct {
+			LogEvidence
+			Items []facet
+		}
+		rec := call(m.logFacets, query)
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Status != status ||
+			resp.Coverage == nil || resp.Coverage.Complete != (status == "complete") || len(resp.Items) != 2 {
+			t.Fatalf("facets, want %s: %s", status, rec.Body.String())
+		}
+		return resp.Items[1].Values
+	}
+	for _, status := range []string{"complete", "partial"} {
+		if status == "partial" {
+			add("api", "rare-custom")
+		}
+		values := check(target, status)
+		if len(values) != 21 || values[20] != (facetValue{Value: "FATAL", Count: 1}) {
+			t.Fatalf("raw selectable levels: %v", values)
+		}
+		hits := decode(t, call(m.logSearch, target+"&level="+url.QueryEscape(values[20].Value)))
+		if hits["hits_total"] != float64(1) || hits["items"].([]any)[0].(map[string]any)["level"] != "fatal" {
+			t.Fatalf("facet failed to select its source record: %v", hits)
+		}
+	}
+	// Service-only truncation also makes the facet result partial.
+	for i := range 21 {
+		add(fmt.Sprintf("svc-%02d", i), "WARN")
+	}
+	check("/?source=elasticsearch&level=warn"+rangeQuery, "partial")
+	for i := 20; i < 200; i++ {
+		for range 2 {
+			add("api", fmt.Sprintf("custom-%03d", i))
+		}
+	}
+	labels := decode(t, call(m.logLabels, target+"&label=severity_text"))
+	values := labels["items"].([]any)[0].(map[string]any)["values"].([]any)
+	if len(values) != 200 || !slices.Contains(values, any("FATAL")) || labels["status"] != "partial" ||
+		labels["coverage"].(map[string]any)["complete"] != false {
+		t.Fatalf("capped level labels: %v", labels)
+	}
+}
+
+func TestESLogScopeWithoutDocValues(t *testing.T) {
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", []fakeESDoc{
+		makeDoc("logs-test", "1", 1, fixedNow.Add(-time.Minute), false, "api", "INFO", "prod", "", "", "ready"),
+		makeDoc("logs-test", "2", 2, fixedNow.Add(-time.Minute), false, "other", "INFO", "prod", "", "", "outside"),
+	})
+	defer cluster.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_search") {
+			raw, _ := io.ReadAll(r.Body)
+			var request struct{ Aggs map[string]any }
+			if json.Unmarshal(raw, &request) == nil && len(request.Aggs) != 0 {
+				http.Error(w, `{"error":{"type":"illegal_argument_exception","reason":"fielddata is disabled"}}`, http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		}
+		cluster.serve(w, r)
+	}))
+	defer server.Close()
+	m := newESTestModule(config.Component{Name: "Elasticsearch", URL: server.URL, LogSource: &config.LogSourceConfig{
+		Indices: []string{"logs-test"}, Environment: "prod",
+	}})
+	target := "/?source=elasticsearch&service=api" + rangeQuery
+	page := decode(t, call(m.logSearch, target))
+	stats := decode(t, call(m.logStats, target))
+	if page["status"] != "partial" || page["hits_total"] != nil || page["total"] != float64(1) ||
+		page["items"].([]any)[0].(map[string]any)["line"] != "ready" || stats["status"] != "partial" ||
+		stats["total"] != nil || len(stats["services"].([]any)) != 0 {
+		t.Fatalf("unverifiable fields: page %v stats %v", page, stats)
 	}
 }
 
@@ -1402,6 +1638,66 @@ func TestESLogIncompleteSearchCannotAdvanceSnapshot(t *testing.T) {
 			cursor, _ := page["next_cursor"].(string)
 			if page["status"] != tc.status || page["coverage"].(map[string]any)["complete"] != false || cursor != "" || !closed.Load() {
 				t.Fatalf("status=%v coverage=%v cursor present=%t closed=%t", page["status"], page["coverage"], cursor != "", closed.Load())
+			}
+		})
+	}
+}
+
+func TestESLogAmbiguousContextAnchor(t *testing.T) {
+	for _, tc := range []struct{ name, version, serviceField string }{
+		{"Elasticsearch", "8.19.0", ""},
+		{"OpenSearch", "2.19.0", "app.keyword"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind := strings.ToLower(tc.name)
+			doc := func(id string, seq int64, mixed bool) fakeESDoc {
+				d := makeDoc("logs-test", id, seq, fixedNow.Add(-time.Minute+time.Duration(seq)*time.Second), false, "api", "INFO", "prod", "n1", "", id)
+				values := []any{"api"}
+				if mixed {
+					values = append(values, "other")
+				}
+				if tc.serviceField == "" {
+					d.Source["service"].(map[string]any)["name"] = values
+				} else {
+					d.GetSeqNo = &seq
+					d.Indexed = map[string][]any{tc.serviceField: values}
+				}
+				return d
+			}
+			cluster := newFakeESCluster(kind, tc.version, []fakeESDoc{doc("safe", 1, false), doc("mixed", 2, true), doc("later", 3, false)})
+			defer cluster.Close()
+			m := newESTestModule(config.Component{Name: tc.name, URL: cluster.URL, LogSource: &config.LogSourceConfig{
+				Engine: kind, Indices: []string{"logs-test"}, Environment: "prod", Fields: config.LogFieldConfig{Service: tc.serviceField},
+			}})
+			target := "/?source=" + kind + "&index=logs-test&doc_id="
+			raw := decode(t, call(m.logRecord, target+"mixed&context=1"))
+			if raw["available"] != true || raw["document"].(map[string]any)["message"] != "mixed" ||
+				raw["item"] != nil || raw["context"] != nil || raw["status"] != "partial" || raw["coverage"].(map[string]any)["complete"] != false {
+				t.Fatalf("mixed source promoted to one service: %v", raw)
+			}
+			blocked := decode(t, call(m.logContext, target+"mixed"))
+			if blocked["available"] != false || blocked["status"] != "partial" || blocked["anchor"] != nil || blocked["before"] != nil || blocked["after"] != nil {
+				t.Fatalf("mixed anchor returned neighbors: %v", blocked)
+			}
+			neighbors := decode(t, call(m.logContext, target+"safe&after=2"))
+			after := neighbors["after"].([]any)
+			if neighbors["status"] != "partial" || len(after) != 1 || after[0].(map[string]any)["line"] != "later" {
+				t.Fatalf("mixed neighbor used: %v", neighbors)
+			}
+			// The realtime GET and PIT can observe different versions.
+			store, err := m.resolveESStore(kind, "prod")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := m.fetchESRecord(t.Context(), store, "logs-test", "safe", "prod")
+			if err != nil || record.Item == nil {
+				t.Fatalf("initial anchor: %+v, %v", record, err)
+			}
+			cluster.purgeDoc("logs-test", "safe")
+			cluster.addDoc(doc("safe", 1, true))
+			got, err := m.fetchESContext(t.Context(), store, *record.Item, 2, 2, 60)
+			if err != nil || got.Coverage.Complete || got.Coverage.Status != "partial" || len(got.Before)+len(got.SameTime)+len(got.After) != 0 {
+				t.Fatalf("unverified PIT anchor: %+v, %v", got, err)
 			}
 		})
 	}

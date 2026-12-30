@@ -76,7 +76,7 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 			}
 			return err
 		}
-		run, err := m.loadRun(ctx, tx, runID, true)
+		run, err := loadRun(ctx, tx, runID, true)
 		if err != nil {
 			return err
 		}
@@ -120,7 +120,7 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 		if step.Direction == DirectionRollback && step.Action == "config.restore" {
 			_, backup := rollbackRestoreSource(run, step)
 			if reason := restorePointReason(backup, now); reason != "" {
-				return m.stopRollback(ctx, tx, run, step, reason, "")
+				return stopRollback(ctx, tx, run, step, reason, "")
 			}
 		}
 		if step.RequestID == nil || step.ParamsDigest == "" || step.ParamsDigest != ParamsDigest(step.Action, step.Params) {
@@ -138,7 +138,7 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 		if group {
 			bound = groupBound(run, step, approval) && stepMatchesPlan(run, step)
 		}
-		if !bound || approval.DecidedByID == nil || *approval.DecidedByID == run.RequestedID {
+		if !bound || approval.DecidedByID == nil || *approval.DecidedByID == run.RequestedID || *approval.DecidedByID == run.delegate.ID {
 			return refuseStep(ctx, tx, run, step, StepRefused, ReasonBindingMismatch, "")
 		}
 		if approval.Status == actions.StatusCancelled || approval.Status == actions.StatusRejected {
@@ -375,7 +375,7 @@ func groupableStep(step StepRecord) bool {
 
 func approvalForRun(run Run, req actions.Request) bool {
 	return req.Source == actions.SourceChangeRun && req.OriginKind == actions.OriginChangeRun &&
-		req.OriginID != nil && *req.OriginID == run.ID && req.RequestedByID != nil && *req.RequestedByID == run.RequestedID &&
+		req.OriginID != nil && *req.OriginID == run.ID && req.RequestedByID != nil && *req.RequestedByID == run.delegate.ID &&
 		req.Change != nil && req.Change.RunID == run.ID && req.Change.Digest == run.Digest
 }
 
@@ -431,7 +431,7 @@ func (m *Module) retryDispatch(ctx context.Context, tx pgx.Tx, step StepRecord, 
 
 func (m *Module) recordDispatch(ctx context.Context, step StepRecord, receipt *edgeproto.ChangeReceipt, status, reason, detail string) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		run, err := m.loadRun(ctx, tx, step.RunID, true)
+		run, err := loadRun(ctx, tx, step.RunID, true)
 		if err != nil {
 			return err
 		}
@@ -470,7 +470,7 @@ func (m *Module) recordDispatch(ctx context.Context, step StepRecord, receipt *e
 			if runStatus == "" {
 				if step.Direction == DirectionRollback {
 					if manual := rollbackRefusalReason(detail); manual != "" {
-						return m.stopRollback(ctx, tx, run, step, manual, detail)
+						return stopRollback(ctx, tx, run, step, manual, detail)
 					}
 				}
 				runStatus = RunPaused
@@ -597,7 +597,7 @@ func (m *Module) sweep(ctx context.Context, now time.Time) error {
 			return err
 		}
 		for _, id := range ids {
-			run, err := m.loadRun(ctx, tx, id, true)
+			run, err := loadRun(ctx, tx, id, true)
 			if err != nil {
 				return err
 			}

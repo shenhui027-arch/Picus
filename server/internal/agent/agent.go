@@ -211,8 +211,8 @@ type Limits struct {
 	// of the final tool before it, also sent back, ends the run at once: the model is not correcting itself.
 	MaxFinalRejections int
 	// MaxInputTokens is a soft budget of the input of the whole run, cached input included, the turns
-	// of the specialists and every model retry counted. Past closeAtPercent of it the run goes into
-	// its closing turn: the coordinator is told to conclude with the evidence it has and the gaps,
+	// of the specialists and every model retry counted. Missing input counts use the request estimate.
+	// Past closeAtPercent the coordinator is told to conclude with the evidence it has and the gaps,
 	// and other calls are no longer carried out (closing.go). A run with a FinalTool still without an
 	// answer once all of it is spent ends as StopBudget. 0: no budget.
 	MaxInputTokens int
@@ -354,6 +354,11 @@ type Result struct {
 	ToolCalls   int             // calls of the coordinator and its specialists, refused ones and delegation included; not the final tool
 	Duration    time.Duration
 	Usage       llm.Usage
+	// UsageCoverage keeps budget estimates separate from the reported Usage.
+	UsageCoverage llm.UsageCounts
+	// ExhaustedInputBudget is the input limit that stopped the run. Other
+	// StopBudget causes, such as context exhaustion, leave it zero.
+	ExhaustedInputBudget int `json:"-"`
 	// ContextTokens is the input of the last model turn of the coordinator: the current size of the
 	// context. ContextParts is what that request was made of. Both are zero when the provider does
 	// not report usage.

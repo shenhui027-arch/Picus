@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -82,7 +83,7 @@ func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
-func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := m.pathID(w, r, "id")
 	if !ok {
 		return
@@ -92,6 +93,7 @@ func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
 }
 
@@ -175,7 +177,7 @@ func (m *Module) versionsHTTP(w http.ResponseWriter, r *http.Request, _ auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
-func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := m.pathID(w, r, "id")
 	if !ok {
 		return
@@ -193,6 +195,7 @@ func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
 }
 
@@ -256,12 +259,106 @@ func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, user auth
 	if err == nil {
 		item.Steps, err = runSteps(ctx, m.pool, runID)
 	}
+	if err == nil {
+		err = m.refreshDeliveryReceipts(ctx, item.Steps)
+	}
 	if err != nil {
 		m.writeError(w, r, err)
 		return
 	}
+	item.Definition = item.Definition.forUser(user)
 	hideDetails(item.Steps, user)
 	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+// A send already in flight can finish after cancellation or timeout. Show
+// confirmed receipts without rewriting the step decision or its stored output.
+func (m *Module) refreshDeliveryReceipts(ctx context.Context, steps []RunStep) error {
+	if m.deps.Notifier == nil {
+		return nil
+	}
+	type receipt struct {
+		Deliveries []notify.DeliveryState `json:"deliveries"`
+	}
+	var ids []int64
+	pending := make(map[int]receipt)
+	unsettled := make(map[int64]*notify.DeliveryState)
+	for i, s := range steps {
+		if s.Type != StepNotify || s.ReasonCode != "delivery_unknown" {
+			continue
+		}
+		var out receipt
+		if json.Unmarshal(s.Output, &out) != nil {
+			continue // older or truncated outputs may have no delivery list
+		}
+		for j := range out.Deliveries {
+			d := &out.Deliveries[j]
+			// Older timeouts saved the pre-abandon snapshot, before the
+			// in-flight marker existed. Never refresh a terminal receipt.
+			if d.ID > 0 && (d.Status == "pending" || d.Status == "retrying" ||
+				(d.Status == "skipped" && d.ErrorCode == "notify.delivery_unknown")) {
+				ids = append(ids, d.ID)
+				unsettled[d.ID] = d
+				pending[i] = out
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	deliveries, err := m.deps.Notifier.Deliveries(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, d := range deliveries {
+		if old := unsettled[d.ID]; old != nil && (d.Status == "sent" || d.Status == "failed" || d.Status == "skipped") {
+			d.Channel, d.Recipient = old.Channel, old.Recipient
+			*old = d
+		}
+	}
+	for i, out := range pending {
+		raw, cut, err := encodeOutput(out)
+		if err != nil {
+			return err
+		}
+		steps[i].Output = raw
+		steps[i].OutputTruncated = steps[i].OutputTruncated || len(cut) > 0
+	}
+	return nil
+}
+
+// Keep the version used by the engine intact. As on the approval, only operators
+// and admins may inspect an MCP write's arguments and reason.
+func (def *Definition) forUser(user auth.User) *Definition {
+	if def == nil || user.Can("operator") {
+		return def
+	}
+	view := *def
+	view.Steps = slices.Clone(def.Steps)
+	for i, step := range view.Steps {
+		if step.Type == StepPropose {
+			view.Steps[i].Config, _ = viewerProposal(step.Config)
+		}
+	}
+	return &view
+}
+
+// Read only the target: oversized inputs can contain truncation markers in
+// place of whole argument objects. Missing or unreadable inputs also require
+// a restricted receipt since they cannot identify a catalog action.
+func viewerProposal(raw json.RawMessage) (json.RawMessage, bool) {
+	var target struct {
+		Action  string `json:"action"`
+		MCPTool string `json:"mcp_tool"`
+	}
+	if json.Unmarshal(raw, &target) != nil || target.Action == "" {
+		return nil, true
+	}
+	if target.Action != actions.ActionMCPCall && target.MCPTool == "" {
+		return raw, false
+	}
+	view, _ := json.Marshal(ProposeConfig{Action: target.Action, MCPTool: target.MCPTool})
+	return view, true
 }
 
 func hideDetails(steps []RunStep, user auth.User) {
@@ -274,11 +371,33 @@ func hideDetails(steps []RunStep, user auth.User) {
 		if canOperate && step.Type != StepNotify {
 			continue
 		}
+		var restrictReceipt bool
+		if step.Type == StepPropose {
+			step.Input, restrictReceipt = viewerProposal(step.Input)
+			if code, ok := step.ReasonParams["code"].(string); ok && restrictReceipt {
+				// The external tool's refusal can echo its arguments.
+				step.ReasonParams = map[string]any{"code": code}
+			}
+		}
 		var output map[string]any
 		if decodeJSON(step.Output, &output) != nil {
+			if restrictReceipt {
+				step.Output = nil
+			}
 			continue
 		}
 		changed := false
+		if restrictReceipt {
+			// Only the approval receipt is public, never a nested call or result.
+			for key := range output {
+				switch key {
+				case "request_id", "existing", "status", "mcp_tool", "decided_by", "decision_note", "exit_code", "error_text":
+				default:
+					delete(output, key)
+					changed = true
+				}
+			}
+		}
 		_, hasRequest := output["request_id"]
 		if _, hasError := output["error_text"]; hasError && !canOperate && (step.Type == StepPropose || hasRequest) {
 			output["error_text"] = ""
@@ -290,6 +409,15 @@ func hideDetails(steps []RunStep, user auth.User) {
 				delivery, _ := value.(map[string]any)
 				if _, hasError := delivery["error"]; hasError {
 					delivery["error"] = ""
+					changed = true
+				}
+				if params, ok := delivery["error_params"].(map[string]any); ok {
+					// Provider responses may include the same private detail as error.
+					delete(delivery, "error_params")
+					switch reason := params["reason"]; reason {
+					case "workflow_cancelled", "workflow_owner_unverified", "step_timeout", "channel_disabled", "target_changed", "recipient_removed":
+						delivery["error_params"] = map[string]any{"reason": reason}
+					}
 					changed = true
 				}
 			}

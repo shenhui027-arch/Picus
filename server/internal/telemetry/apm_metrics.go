@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -90,6 +91,68 @@ func (s apmSelector) metricGroup() traceMetricGroup {
 		return s.trace.graph
 	}
 	return s.trace.span
+}
+
+// An omitted scope dimension is unconstrained. An explicitly empty one
+// selects series without that label, just like the services page.
+func serviceMatchers(q url.Values, trace traceMetrics) string {
+	var match []string
+	if name := q.Get("service"); name != "" {
+		match = append(match, trace.service+"="+strconv.Quote(name))
+	}
+	for _, pair := range [][2]string{{"namespace", "service_namespace"}, {"environment", "deployment_environment"}} {
+		if q.Has(pair[0]) {
+			match = append(match, pair[1]+"="+strconv.Quote(q.Get(pair[0])))
+		}
+	}
+	return strings.Join(match, ",")
+}
+
+// Choose the dialect before applying an endpoint, instance, percentile or
+// baseline filter. Missing breakdown labels cannot move a service to a second
+// collector. Graph queries retain the independently detected graph dialect.
+func (m *Module) serviceTraceMetrics(ctx context.Context, prom v1.API, base config.Component, tr timeRange, q url.Values) (traceMetricSet, error) {
+	set, err := m.traceMetricProbeAt(ctx, prom, base, tr)
+	if err != nil || set.alt == nil || q.Get("service") == "" {
+		return set, err
+	}
+	_, err = m.selectSpanServices(ctx, prom, tr.end, &set, func(trace traceMetrics) string {
+		return serviceSeen(trace, traceInboundKinds+","+serviceMatchers(q, trace), tr.seconds(), 0)
+	})
+	if err != nil {
+		return set, err
+	}
+	// A partial scope can span collectors. Keep the exact decisions for
+	// breakdowns and capability checks instead of dropping entire environments.
+	var primary, secondary bool
+	for _, alternate := range set.alternate {
+		primary = primary || !alternate
+		secondary = secondary || alternate
+	}
+	if primary && secondary {
+		return set, nil
+	}
+	if secondary {
+		set.traceMetrics = *set.alt
+	}
+	return traceMetricSet{traceMetrics: set.traceMetrics}, nil
+}
+
+func (m *Module) bindAPMTrace(ctx context.Context, prom v1.API, base config.Component, tr timeRange, q url.Values, s *apmSelector) error {
+	if s.edges {
+		q = nil
+	}
+	set, err := m.serviceTraceMetrics(ctx, prom, base, tr, q)
+	if err != nil {
+		return err
+	}
+	// A single latency distribution or rule cannot combine different bucket
+	// layouts or units. Require an unambiguous source for these views.
+	if !s.edges && set.alt != nil {
+		return badRequest("telemetry.apm_scope_required", "同名服务来自多个采集来源，请指定命名空间和环境后重试")
+	}
+	s.bindTrace(set.traceMetrics)
+	return nil
 }
 
 func apmSelect(q url.Values, mode string) (apmSelector, error) {
@@ -279,8 +342,86 @@ func (m *Module) apmBreakdown(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
-	selector.bindTrace(dialects.traceMetrics)
+	scope := q
+	if selector.edges {
+		scope = nil
+	}
+	set, err := m.serviceTraceMetrics(ctx, prom, base, tr, scope)
+	if err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
+	var ranked []*apmRow
+	var warnings []v1.Warnings
+	mixed := !selector.edges && set.alt != nil
+	for i, source := range []*traceMetrics{&set.traceMetrics, set.alt} {
+		if i > 0 && !mixed {
+			break
+		}
+		s := selector
+		if mixed {
+			s.match = slices.Clone(s.match)
+			s.group += "," + traceServiceDims
+		}
+		s.bindTrace(*source)
+		items, warn, err := m.apmBreakdownRows(ctx, prom, tr, s)
+		if err != nil {
+			m.fail(w, r, prometheusSource, err)
+			return
+		}
+		warnings = append(warnings, warn...)
+		for _, item := range items {
+			if mixed {
+				id := serviceIdentity{item.Labels["service_namespace"], item.Labels["deployment_environment"], q.Get("service")}
+				if alt, ok := set.alternate[id]; !ok || alt != (i == 1) {
+					continue
+				}
+			}
+			ranked = append(ranked, item)
+		}
+	}
+	valueOf := func(item *apmRow) float64 {
+		value := item.Requests
+		switch order {
+		case "error_rate":
+			value = item.ErrorRate
+		case "p50":
+			value = item.P50
+		case "p95":
+			value = item.P95
+		case "p99":
+			value = item.P99
+		}
+		if value == nil {
+			return math.Inf(-1)
+		}
+		return *value
+	}
+	tieLabels := strings.Split(apmEdgeLabels, ",")
+	if mixed {
+		tieLabels = []string{"service_namespace", "deployment_environment"}
+	}
+	slices.SortFunc(ranked, func(a, b *apmRow) int {
+		if c := cmp.Compare(valueOf(b), valueOf(a)); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Labels[selector.group], b.Labels[selector.group]); c != 0 {
+			return c
+		}
+		for _, label := range tieLabels {
+			if c := cmp.Compare(a.Labels[label], b.Labels[label]); c != 0 {
+				return c
+			}
+		}
+		return 0
+	})
+	body := list(ranked[:min(limit, len(ranked))])
+	body["source"], body["warnings"], body["matched"] = base.Label, apmWarnings(warnings), len(ranked)
+	body["truncated"], body["sort"], body["window"] = len(ranked) > limit, order, apmWindow(tr)
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+func (m *Module) apmBreakdownRows(ctx context.Context, prom v1.API, tr timeRange, selector apmSelector) (map[model.Fingerprint]*apmRow, []v1.Warnings, error) {
 	calls, errorRate, histogram := selector.red("increase", tr.seconds(), 0)
 	queries := []string{calls, errorRate, selector.quantile("0.50", histogram), selector.quantile("0.95", histogram), selector.quantile("0.99", histogram)}
 	vectors := make([]model.Vector, len(queries))
@@ -294,8 +435,7 @@ func (m *Module) apmBreakdown(w http.ResponseWriter, r *http.Request, _ auth.Use
 		})
 	}
 	if err := g.Wait(); err != nil {
-		m.fail(w, r, prometheusSource, err)
-		return
+		return nil, nil, err
 	}
 	items := map[model.Fingerprint]*apmRow{}
 	for i, vector := range vectors {
@@ -324,46 +464,7 @@ func (m *Module) apmBreakdown(w http.ResponseWriter, r *http.Request, _ auth.Use
 			}
 		}
 	}
-	ranked := make([]*apmRow, 0, len(items))
-	for _, item := range items {
-		ranked = append(ranked, item)
-	}
-	valueOf := func(item *apmRow) float64 {
-		value := item.Requests
-		switch order {
-		case "error_rate":
-			value = item.ErrorRate
-		case "p50":
-			value = item.P50
-		case "p95":
-			value = item.P95
-		case "p99":
-			value = item.P99
-		}
-		if value == nil {
-			return math.Inf(-1)
-		}
-		return *value
-	}
-	edgeLabels := strings.Split(apmEdgeLabels, ",")
-	slices.SortFunc(ranked, func(a, b *apmRow) int {
-		if c := cmp.Compare(valueOf(b), valueOf(a)); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Labels[selector.group], b.Labels[selector.group]); c != 0 {
-			return c
-		}
-		for _, label := range edgeLabels {
-			if c := cmp.Compare(a.Labels[label], b.Labels[label]); c != 0 {
-				return c
-			}
-		}
-		return 0
-	})
-	body := list(ranked[:min(limit, len(ranked))])
-	body["source"], body["warnings"], body["matched"] = base.Label, apmWarnings(warnings), len(ranked)
-	body["truncated"], body["sort"], body["window"] = len(ranked) > limit, order, apmWindow(tr)
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	return items, warnings, nil
 }
 
 func apmWindow(tr timeRange) [2]int64 { return [2]int64{tr.start.UnixMilli(), tr.end.UnixMilli()} }
@@ -394,20 +495,45 @@ func (m *Module) apmCapabilities(w http.ResponseWriter, r *http.Request, _ auth.
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	trace, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
-	metrics := map[string]string{"requests": trace.span.requests + "{" + apmServerKind + "}", "errors": trace.span.requests + "{" + apmServerKind + "," + trace.statusCode + `!=""}`,
-		"endpoints": trace.span.requests + "{" + apmServerKind + `,span_name!=""}`, "instances": trace.span.requests + "{" + apmServerKind + `,service_instance_id!=""}`,
-		"latency": trace.span.duration + "{" + apmServerKind + "}", "edges": trace.graph.requests, "edge_errors": trace.graph.failed, "edge_latency": trace.graph.duration}
-	if service := r.URL.Query().Get("service"); service != "" {
-		for name, metric := range metrics {
-			if strings.HasPrefix(metric, trace.span.requests+"{") || strings.HasPrefix(metric, trace.span.duration+"{") {
-				metrics[name] = strings.TrimSuffix(metric, "}") + "," + trace.service + "=" + strconv.Quote(service) + "}"
-			}
-		}
+	q := r.URL.Query()
+	trace, err := m.serviceTraceMetrics(ctx, prom, base, tr, q)
+	if err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
 	}
+	mixed := trace.alt != nil && q.Get("service") != ""
+	if !mixed {
+		body["trace_metrics"] = trace.labelsAndMetrics()
+	}
+	available := map[string]bool{}
 	var terms []string
-	for name, metric := range metrics {
-		terms = append(terms, fmt.Sprintf(`label_replace(count(present_over_time(%s[%ds])), "capability", %q, "", "")`, metric, tr.seconds(), name))
+	add := func(name, metric, origin string) {
+		available[name] = false
+		group := ""
+		if mixed && origin != "" {
+			group = " by (" + traceServiceDims + ")"
+			name = origin + "/" + name
+		}
+		terms = append(terms, fmt.Sprintf(`label_replace(count%s(present_over_time(%s[%ds])), "capability", %q, "", "")`, group, metric, tr.seconds(), name))
+	}
+	add("edges", trace.graph.requests, "")
+	add("edge_errors", trace.graph.failed, "")
+	add("edge_latency", trace.graph.duration, "")
+	addSpan := func(t traceMetrics, origin string) {
+		match := apmServerKind
+		if scope := serviceMatchers(q, t); scope != "" {
+			match += "," + scope
+		}
+		calls := t.span.requests + "{" + match
+		add("requests", calls+"}", origin)
+		add("errors", calls+","+t.statusCode+`!=""}`, origin)
+		add("endpoints", calls+`,span_name!=""}`, origin)
+		add("instances", calls+`,service_instance_id!=""}`, origin)
+		add("latency", t.span.duration+"{"+match+"}", origin)
+	}
+	addSpan(trace.traceMetrics, "primary")
+	if trace.alt != nil {
+		addSpan(*trace.alt, "alternate")
 	}
 	slices.Sort(terms)
 	vector, warnings, err := m.instantVector(ctx, prom, strings.Join(terms, " or "), tr.end)
@@ -415,13 +541,17 @@ func (m *Module) apmCapabilities(w http.ResponseWriter, r *http.Request, _ auth.
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
-	available := make(map[string]bool, len(metrics))
-	for name := range metrics {
-		available[name] = false
-	}
 	for _, sample := range vector {
-		if name := string(sample.Metric["capability"]); metrics[name] != "" {
-			available[name] = sample.Value > 0
+		name := string(sample.Metric["capability"])
+		if origin, capability, scoped := strings.Cut(name, "/"); scoped {
+			id := serviceIdentity{string(sample.Metric["service_namespace"]), string(sample.Metric["deployment_environment"]), q.Get("service")}
+			if alt, ok := trace.alternate[id]; !ok || alt != (origin == "alternate") {
+				continue
+			}
+			name = capability
+		}
+		if _, known := available[name]; known && sample.Value > 0 {
+			available[name] = true
 		}
 	}
 	body["source"], body["metrics_status"], body["metrics"], body["warnings"] = base.Label, "ok", available, nonNil(warnings)

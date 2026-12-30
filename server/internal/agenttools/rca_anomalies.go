@@ -73,6 +73,7 @@ type rcaBudgetOutput struct {
 }
 
 type rcaAnomaliesOutput struct {
+	rcaEvidenceScope
 	Window          windowOut           `json:"window"`
 	AlertAt         string              `json:"alert_at"`
 	Baseline        windowOut           `json:"baseline"`
@@ -89,8 +90,28 @@ type rcaAnomaliesOutput struct {
 	Incomplete      []string            `json:"incomplete"`
 	Note            string              `json:"note"`
 	alert           string
+	measured        bool
 
 	AmbiguousScope []telemetry.RCAScopeConflict `json:"ambiguous_scope,omitempty"`
+}
+
+// Keep the requested scope separate from what the source could establish.
+// Old responses without a scope may supply clues, but cannot clear an alert.
+type rcaEvidenceScope struct {
+	RequestedScope  *telemetry.RCAScope `json:"requested_scope,omitempty"`
+	Scoped          *telemetry.RCAScope `json:"scoped,omitempty"`
+	ScopeUnverified bool                `json:"scope_unverified,omitempty"`
+}
+
+func (a rcaArgs) scopeOutput(scoped *telemetry.RCAScope, unverified bool) rcaEvidenceScope {
+	want := telemetry.RCAScope{Environment: a.Environment}
+	if a.Service != "" {
+		want.Namespace = a.Namespace
+	}
+	if want == (telemetry.RCAScope{}) {
+		return rcaEvidenceScope{}
+	}
+	return rcaEvidenceScope{RequestedScope: &want, Scoped: scoped, ScopeUnverified: unverified || scoped == nil || *scoped != want}
 }
 
 func (t *toolset) rcaTime(at time.Time) any {
@@ -267,7 +288,7 @@ func rcaMergeTraceScope(metrics *telemetry.RCAAnomaliesResponse, traces telemetr
 			if !known {
 				obj.Missing = []string{"metrics"}
 			}
-		} else if traced[name] {
+		} else if traced[name] && rca.HasFaultEvidence(traces.FaultKnown, traces.Failed, traces.Slow) {
 			missing := obj.Missing[:0]
 			for _, what := range obj.Missing {
 				if what != "traces" {
@@ -438,14 +459,13 @@ func rcaAlertHistory(metrics telemetry.RCAAnomaliesResponse, alert string) (time
 	return -1, nil
 }
 
-// rcaServiceLabels names a service observed under a scoped request: every service carries the
-// environment the store was filtered by, the alert service also its namespace.
-func rcaServiceLabels(name, alert string, scoped *telemetry.RCAScope) map[string]string {
+// Only assign confirmed dimensions to the evidence targets.
+func (s rcaEvidenceScope) serviceLabels(name, alert string) map[string]string {
 	var scope incidents.Scope
-	if scoped != nil {
-		scope.Environment = scoped.Environment
+	if s.Scoped != nil && !s.ScopeUnverified {
+		scope.Environment = s.Scoped.Environment
 		if name == alert {
-			scope.ServiceNamespace = scoped.Namespace
+			scope.ServiceNamespace = s.Scoped.Namespace
 		}
 	}
 	labels := scope.ServiceLabels()
@@ -476,13 +496,17 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		resp.Missing = append(resp.Missing, "调用链拓扑不可用："+traceErr.Error())
 	}
 	out := rcaAnomaliesOutput{
-		Window:      windowOut{t.formatTime(resp.Window.Start), t.formatTime(resp.Window.End)},
-		AlertAt:     t.formatTime(a.alertAt),
-		Baseline:    windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
-		StepSeconds: resp.Budget.StepSeconds, Budget: &rcaBudgetOutput{resp.Budget, windowOut{t.formatTime(resp.Budget.Baseline.Start), t.formatTime(resp.Budget.Baseline.End)}},
+		rcaEvidenceScope: a.scopeOutput(resp.Scoped, resp.ScopeUnverified || traces.ScopeUnverified && len(traces.Services) > 0),
+		Window:           windowOut{t.formatTime(resp.Window.Start), t.formatTime(resp.Window.End)},
+		AlertAt:          t.formatTime(a.alertAt),
+		Baseline:         windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
+		StepSeconds:      resp.Budget.StepSeconds, Budget: &rcaBudgetOutput{resp.Budget, windowOut{t.formatTime(resp.Budget.Baseline.Start), t.formatTime(resp.Budget.Baseline.End)}},
 		Services: []rcaServiceOutput{}, Edges: []rcaEdgeOutput{}, Resources: []rcaResourceOutput{},
 		Changes: []rcaObjectChange{}, Missing: append([]string{}, resp.Missing...), Incomplete: []string{}, Note: rcaNote,
 		alert: a.Service,
+	}
+	if out.ScopeUnverified {
+		out.Incomplete = append(out.Incomplete, "作用域未确认，缺少标签的样本仅供参考")
 	}
 	history, baselineBlind := rcaAlertHistory(resp, a.Service)
 	out.Missing = append(out.Missing, baselineBlind...)
@@ -510,21 +534,20 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		res.Observation = agent.ObservationAmbiguousScope
 		return fault.withSpan(res, err)
 	}
-	// The route can name objects whose metrics are all missing, including the requested service.
+	// One missing series makes the object incomplete, even when another
+	// series was judged. Keep those measurements distinct from no data.
 	hasData := func(obj telemetry.RCAObject) bool {
 		return len(obj.Changes) > 0 || slices.ContainsFunc(obj.Metrics, func(metric telemetry.RCAMetric) bool {
-			switch metric.Onset.Status {
-			case rca.StatusNormal, rca.StatusAnomalous, rca.StatusInsufficient:
-				return true
-			}
-			return false
+			return metric.Onset.Status == rca.StatusNormal || metric.Onset.Status == rca.StatusAnomalous
 		})
 	}
 	var targets []agent.Target
 	alertRecurring := false
 	for _, obj := range resp.Services {
-		if obj.Kind == rca.KindService && hasData(obj) {
-			targets = appendTarget(targets, rcaServiceLabels(obj.Name, a.Service, resp.Scoped))
+		measured := hasData(obj)
+		out.measured = out.measured || measured
+		if obj.Kind == rca.KindService && measured {
+			targets = appendTarget(targets, out.serviceLabels(obj.Name, a.Service))
 		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {
@@ -621,7 +644,9 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if obj.Kind == rca.KindHost && !hostResourcesKnown {
 			continue
 		}
-		if obj.Kind == rca.KindHost && hasData(obj) {
+		measured := hasData(obj)
+		out.measured = out.measured || measured
+		if obj.Kind == rca.KindHost && measured {
 			targets = appendTarget(targets, map[string]string{"host": obj.Name})
 		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
@@ -660,36 +685,37 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	out.Normal = normal
 	sort.Strings(out.Normal)
 	out.Missing = rcaCompactBlindSpots(out.Missing)
-	verdict := t.anomaliesVerdict(a, fault, out)
+	verdict, observation := t.anomaliesVerdict(a, fault, out)
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
 	summary := fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services))
-	finish := fault.withTargets(targets)
-	if verdict != "" {
-		return finish(concluded(out, summary, verdict))
+	if observation == agent.ObservationNoData {
+		summary = summaryNoData
 	}
-	return finish(result(out, summary))
+	res, err := result(out, summary)
+	res.Conclusion, res.Observation = verdict, observation
+	return fault.withTargets(targets)(res, err)
 }
 
 // anomaliesVerdict is the conclusion of a comparison that found no object, edge or resource with an
 // anomaly or a change of state; "" when it found one. Objects whose data was missing or too short to
 // judge are no evidence either way: they are named as blind spots, and when nothing at all could be
 // judged the conclusion says there is no data.
-func (t *toolset) anomaliesVerdict(a rcaArgs, fault window, out rcaAnomaliesOutput) string {
-	if t.verdicts.Off || len(out.Edges) > 0 || len(out.Changes) > 0 {
-		return ""
+func (t *toolset) anomaliesVerdict(a rcaArgs, fault window, out rcaAnomaliesOutput) (string, string) {
+	if len(out.Edges) > 0 || len(out.Changes) > 0 {
+		return "", ""
 	}
 	var unjudged []string
 	for _, row := range out.Services {
 		if row.Status == rca.StatusAnomalous {
-			return ""
+			return "", ""
 		}
 		unjudged = append(unjudged, row.Service+"（"+rcaStatusText(row.Status)+"）")
 	}
 	for _, row := range out.Resources {
 		if row.Status == rca.StatusAnomalous {
-			return ""
+			return "", ""
 		}
 		unjudged = append(unjudged, row.Object+"（"+rcaStatusText(row.Status)+"）")
 	}
@@ -699,16 +725,32 @@ func (t *toolset) anomaliesVerdict(a rcaArgs, fault window, out rcaAnomaliesOutp
 	}
 	blind = append(blind, out.Missing...)
 	blind = append(blind, out.Incomplete...)
+	if out.Budget != nil {
+		blind = append(blind, out.Budget.Incomplete...)
+	}
+	// Coverage is recorded even when conclusions are disabled or the brief is trimmed.
+	observation := ""
+	if len(out.Normal) == 0 {
+		if out.measured {
+			return "", agent.ObservationPartialScan
+		}
+		observation = agent.ObservationNoData
+	} else if out.ScopeUnverified || len(out.Incomplete) > 0 || out.Budget != nil && len(out.Budget.Incomplete) > 0 {
+		observation = agent.ObservationPartialScan
+	}
+	if t.verdicts.Off || out.ScopeUnverified {
+		return "", observation
+	}
 	source := fmt.Sprintf("指标，对照基线 %s 至 %s", out.Baseline.Start, out.Baseline.End)
 	if len(out.Normal) == 0 {
 		return noDataConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source,
-			"没有一个对象的指标可以判断", "可能是指标没有采集、基线不足，或服务没有上报调用链。", blind...)
+			"没有一个对象的指标可以判断", "可能是指标没有采集、基线不足，或服务没有上报调用链。", blind...), observation
 	}
 	found := fmt.Sprintf("%d 个对象（%s）的请求量、错误率、P99 与资源指标都没有异常起点或状态变化", len(out.Normal), strings.Join(out.Normal[:min(len(out.Normal), 12)], "、"))
 	if len(out.Normal) > 12 {
 		found = fmt.Sprintf("%d 个对象（%s 等）的请求量、错误率、P99 与资源指标都没有异常起点或状态变化", len(out.Normal), strings.Join(out.Normal[:12], "、"))
 	}
-	return noChangeConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source, found, blind...)
+	return noChangeConclusion("service_anomalies", rcaSubject(a.Service), t.span(fault), source, found, blind...), observation
 }
 
 // rcaStatusText words a status that is neither normal nor anomalous.
@@ -781,7 +823,7 @@ func (out *rcaAnomaliesOutput) fit() error {
 	}
 	for stage := 0; ; {
 		if omitted > 0 {
-			out.Incomplete = append(append([]string{}, baseIncomplete...), fmt.Sprintf("输出大小受限，已压缩或省略 %d 项明细；保留全部异常、缺失对象和异常边，正常名单省略数见 normal_omitted，可缩小 service 范围补查。", omitted))
+			out.Incomplete = append(append([]string{}, baseIncomplete...), fmt.Sprintf("输出大小受限，已压缩或省略 %d 项明细。正常名单省略数见 normal_omitted，可缩小 service 范围补查。", omitted))
 		}
 		size, err := logJSONSize(out)
 		if err != nil || size <= rcaAnomaliesLimit {
@@ -851,7 +893,11 @@ func (out *rcaAnomaliesOutput) fit() error {
 			stage++
 		case 3:
 			visit(func(m *rcaMetricOutput) {
-				m.OnsetStart, m.Direction = nil, ""
+				// Without its start a historical anomaly can look like part of the incident.
+				if m.Status != rca.StatusAnomalous {
+					m.OnsetStart = nil
+				}
+				m.Direction = ""
 			})
 			for i := range out.Changes {
 				out.Changes[i].At = nil

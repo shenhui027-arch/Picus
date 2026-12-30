@@ -38,6 +38,7 @@ import { Monogram } from '../ui/Monogram';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
 import { AssistantDrawer, AssistantEntry } from './AssistantDrawer';
+import { useAssistantModal } from './assistantFocus';
 import { CommandPalette, CommandPaletteTrigger, commandPalette, preloadCommandPalette } from './CommandPalette';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
@@ -551,7 +552,13 @@ function NarrowBar({ user, pathname, showPasswordDot }: { user: User; pathname: 
             (panel.querySelector<HTMLElement>('[aria-current="page"]') ?? panel).focus({ preventScroll: true });
           }}
           onCloseAutoFocus={event => {
-            if (assistantOpenRef.current) event.preventDefault();
+            if (!assistantOpenRef.current) return;
+            event.preventDefault();
+            // The outgoing navigation's focus trap may have held on to the opener until unmount.
+            if (document.activeElement === document.body) {
+              const drawer = document.getElementById('assistant-dock');
+              (drawer?.querySelector<HTMLTextAreaElement>('textarea:enabled') ?? drawer)?.focus({ preventScroll: true });
+            }
           }}
           onClick={event => {
             if ((event.target as Element).closest('a, [data-assistant-trigger]')) setOpen(false);
@@ -592,7 +599,10 @@ export function AppShell({ user }: { user: User }) {
   };
   const showPasswordBanner = Boolean(user.initial_password && !passwordNoticeDismissed);
   const showPasswordDot = Boolean(user.initial_password && passwordNoticeDismissed);
-  const { session } = useAssistantDock();
+  const { session, open: assistantOpen } = useAssistantDock();
+  const printView = reportDetail && new URLSearchParams(search).get('print') === '1';
+  const assistantPanel = useRef<HTMLDivElement>(null);
+  const assistantModal = useAssistantModal(assistantPanel, assistantOpen && !printView);
   const workspaceKey = `${user.id}:${session}`;
   // Only the page animation and route content remount when the top-level module changes.
   const routeKey = topRouteKey(pathname);
@@ -625,18 +635,18 @@ export function AppShell({ user }: { user: User }) {
   }, [pathname, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
-  if (reportDetail && new URLSearchParams(search).get('print') === '1') {
+  if (printView) {
     return <ErrorBoundary resetKey={resetKey}><Outlet /></ErrorBoundary>;
   }
 
   return (
     <div className={`shell-enter flex ${reportDetail ? 'min-h-full print:block' : 'h-full'}`}>
       {!narrow && (
-        <nav aria-label={t('nav.label')} data-folded={folded || undefined} className={`workspace-nav ${reportDetail ? 'sticky top-0 h-dvh self-start print:hidden' : ''}`}>
+        <nav inert={assistantModal} aria-label={t('nav.label')} data-folded={folded || undefined} className={`workspace-nav ${reportDetail ? 'sticky top-0 h-dvh self-start print:hidden' : ''}`}>
           <SidebarContent user={user} pathname={pathname} foldable showPasswordDot={showPasswordDot} />
         </nav>
       )}
-      <div className={`flex min-w-0 flex-1 flex-col ${reportDetail ? 'print:block' : ''}`}>
+      <div inert={assistantModal} className={`flex min-w-0 flex-1 flex-col ${reportDetail ? 'print:block' : ''}`}>
         {narrow && <NarrowBar user={user} pathname={pathname} showPasswordDot={showPasswordDot} />}
         {site && (
           <div className="flex shrink-0 items-center gap-2 bg-accent-soft px-(--page-gutter) py-1.5 text-[13px] font-semibold leading-5 text-accent-text print:hidden">
@@ -674,7 +684,7 @@ export function AppShell({ user }: { user: User }) {
           </ChartWorkspace>
         </main>
       </div>
-      <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} />
+      <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} panelRef={assistantPanel} modal={assistantModal} />
       <CommandPalette user={user} />
     </div>
   );

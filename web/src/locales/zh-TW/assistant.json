@@ -44,9 +44,11 @@
     "earlier": "載入更早的訊息",
     "earlierLoading": "正在載入…",
     "earlierFailed": "載入失敗：{{error}}",
-    "interrupted": "連線中斷，顯示的是已儲存的內容",
     "sendFailed": "傳送失敗，請重試",
     "stopFailed": "停止失敗，請重試",
+    "recovering": "正在核對回覆狀態…",
+    "recoveryPending": "暫時無法確認回覆狀態",
+    "refreshReply": "重新整理狀態",
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，結論需人工確認。"
   },

@@ -1,4 +1,5 @@
 import type { ChartKind, ChartPalette, ResolvedField } from '../../ui/chart/chartData';
+import type { EvidenceScope } from '../investigate/RcaEvidence';
 export type { ChartKind, ChartPalette, ResolvedComparison, ResolvedField, ChartSeries, ChartCategory, ChartThresholdLine, ChartSlice, ChartPoint, ChartSankeyLink, ChartHighlight, ChartBlockData } from '../../ui/chart/chartData';
 export type PageKind = 'investigation' | 'inspection' | 'brief' | 'conversation' | 'postmortem';
 export type PageTab = 'all' | PageKind;
@@ -55,7 +56,15 @@ export interface SnapshotSource {
   kind: string;
   min_role: string;
   meta?: {
-    kind?: 'historical' | 'reference';
+    kind?: 'historical' | 'reference' | 'show_ui';
+    provenance?: {
+      origin: 'model' | 'scenario' | 'query' | 'source' | 'derived' | 'operation' | 'ranking' | 'unknown';
+      verification: 'unverified' | 'verified' | 'unknown';
+      evidence_ref?: string;
+      original_count: number;
+      displayed_count: number;
+      unit_unverified?: boolean;
+    };
     captured_at?: string;
     title?: string;
     datasource?: string;
@@ -579,7 +588,7 @@ export interface ValueRankingItem {
   level?: string;
 }
 
-export interface RankingBlockData {
+export interface RankingBlockData extends EvidenceScope {
   verdict?: string;
   alert_metric?: string;
   observed_metrics?: string[];
@@ -589,7 +598,6 @@ export interface RankingBlockData {
   tentative?: boolean;
   note?: string;
   blind_spots?: string[];
-  ambiguous_scope?: { service?: string; scopes?: { namespace?: string; environment?: string }[] }[];
   affected?: string[];
   items?: (RcaCandidateItem | ValueRankingItem)[];
   total?: number;
@@ -709,11 +717,15 @@ export interface HeaderDiff {
 
 export type BlockChangeKind = 'added' | 'removed' | 'moved' | 'changed';
 
+export interface DiffBlock extends ResolvedBlock {
+  provenance?: NonNullable<SnapshotSource['meta']>['provenance'];
+}
+
 export interface BlockChange {
   key: string;
   changes: BlockChangeKind[];
-  before?: ResolvedBlock;
-  after?: ResolvedBlock;
+  before?: DiffBlock;
+  after?: DiffBlock;
   before_index?: number;
   after_index?: number;
 }

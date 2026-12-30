@@ -17,8 +17,9 @@ import (
 
 // How a run moves.
 //
-// A run and one row per step (pending) are written, with the advance job, in the transaction of
-// whatever triggered it (createRun). The advance job only claims the run (queued or waiting ->
+// A run and one row per step (pending) are written in the transaction of whatever triggered it.
+// The queued runs are the durable backlog. Only the oldest runs that fit get advance jobs, on
+// admission or as drivers release their slots. The advance job only claims the run (queued ->
 // running) and hands it to a goroutine of this process (drive): a step may take longer than one job
 // attempt. drive starts ready steps as workers finish, then either ends the run
 // or, when a started step still waits for something outside (an approval, a delivery, a timer),
@@ -35,7 +36,8 @@ import (
 const (
 	maxDriving         = 4                // runs driven at once in this process
 	maxStepConcurrency = 4                // concurrent steps within one run
-	tickInterval       = 5 * time.Second  // how often parked runs, schedules and lost jobs are looked at
+	tickInterval       = 5 * time.Second  // how often parked runs and schedules are checked
+	repairInterval     = 30 * time.Second // fallback for lost jobs and drivers
 	maxOutputBytes     = 64 << 10         // a step's input or output as stored; larger values are shrunk
 	maxFieldBytes      = 64 << 10         // one expanded string field
 	maxInputBytes      = 4 << 10          // one manual input value
@@ -60,8 +62,7 @@ func (advanceArgs) Kind() string { return "workflow_advance" }
 
 type advanceWorker struct{ m *Module }
 
-// Work claims the run and sets it going when a driver slot is free. Otherwise the run is left
-// alone; a released driver slot or the periodic requeue will submit another advance job.
+// A job is a wake-up. The run remains durable even if a stale wake-up loses a slot race.
 func (w advanceWorker) Work(ctx context.Context, job *jobs.Job[advanceArgs]) error {
 	return w.m.start(ctx, job.Args.RunID)
 }
@@ -82,23 +83,24 @@ type newRun struct {
 	dedupeKey   string // "" = never deduplicated (manual)
 	triggeredBy string // username, "" for automatic runs
 	// Whom proposals are filed for: the person who ran it by hand, else whoever enabled the workflow.
-	onBehalfOf   string
-	onBehalfOfID *int64
+	onBehalfOf      string
+	onBehalfOfID    *int64
+	delegationEpoch int64
 }
 
-func delegateRestricted(ctx context.Context, db querier, userID *int64) (bool, error) {
-	if userID == nil {
-		return false, nil
-	}
-	var restricted bool
-	err := db.QueryRow(ctx, `SELECT disabled OR must_change_password FROM users WHERE id = $1`, *userID).Scan(&restricted)
+// A trigger holds its workflow row until admission commits. Revocation disables
+// that row under the user lock, so do not take those locks in reverse order here.
+func enablerEpoch(ctx context.Context, db querier, w Workflow) (int64, bool, error) {
+	var epoch int64
+	err := db.QueryRow(ctx, `SELECT delegation_epoch FROM users WHERE id = $1 AND username = $2
+		AND NOT disabled AND NOT must_change_password AND role = 'admin'`, w.enabledByID, w.EnabledBy).Scan(&epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read workflow delegate: %w", err)
+		return 0, false, fmt.Errorf("read workflow enabler: %w", err)
 	}
-	return restricted, nil
+	return epoch, true, nil
 }
 
 // createRun files a run in tx. Under an advisory transaction lock on the workflow:
@@ -108,8 +110,8 @@ func delegateRestricted(ctx context.Context, db querier, userID *int64) (bool, e
 //     run returns errConcurrency; an automatic one is recorded as a run with status "skipped" and
 //     reason concurrency_limit (created = true), with no steps and no job;
 //   - otherwise the run (queued), one pending step row per step, the audit row ("workflow.run",
-//     target "workflow_run:<id>", detail: workflow id and name, version, trigger kind) and the
-//     advance job are written.
+//     target "workflow_run:<id>", detail: workflow id and name, version, trigger kind) and
+//     any advance jobs that fit are written.
 //
 // Every recorded run copies its pinned version's author and author id.
 func (m *Module) createRun(ctx context.Context, tx pgx.Tx, n newRun) (run Run, created bool, err error) {
@@ -159,10 +161,10 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, n newRun) (run Run, c
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO workflow_runs (workflow_id, version, trigger_kind, trigger, dedupe_key, status, reason_code,
-		triggered_by, on_behalf_of, on_behalf_of_id, author, author_id, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $6 = 'skipped' THEN now() END) RETURNING id`,
+		triggered_by, on_behalf_of, on_behalf_of_id, author, author_id, delegation_epoch, finished_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CASE WHEN $6 = 'skipped' THEN now() END) RETURNING id`,
 		n.workflow.ID, n.workflow.Version, n.trigger.Type, payload, n.dedupeKey, status, reason, n.triggeredBy,
-		n.onBehalfOf, n.onBehalfOfID, version.CreatedBy, version.createdByID).Scan(&id)
+		n.onBehalfOf, n.onBehalfOfID, version.CreatedBy, version.createdByID, n.delegationEpoch).Scan(&id)
 	if err != nil {
 		return Run{}, false, fmt.Errorf("create workflow run: %w", err)
 	}
@@ -173,7 +175,7 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, n newRun) (run Run, c
 				return Run{}, false, fmt.Errorf("create workflow step: %w", err)
 			}
 		}
-		if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
+		if err := m.queueReady(ctx, tx); err != nil {
 			return Run{}, false, err
 		}
 	}
@@ -191,8 +193,8 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, n newRun) (run Run, c
 }
 
 // start takes a free slot and claims the run. No slot leaves the run untouched and returns nil.
-// A run already driven here or no longer queued/waiting is also left alone. Each driver has a
-// cancellable child of m.ctx; it releases its slot before queuing the oldest queued run.
+// A run already driven here or no longer queued is also left alone. Even a claim that loses
+// to cancellation must release its slot and wake the next run.
 func (m *Module) start(ctx context.Context, runID int64) error {
 	m.mu.Lock()
 	if err := m.ctx.Err(); err != nil {
@@ -215,37 +217,32 @@ func (m *Module) start(ctx context.Context, runID int64) error {
 	// Count admission too, so Stop can cancel and wait without holding a mutex over SQL.
 	m.wg.Add(1)
 	m.mu.Unlock()
+	release := func() {
+		defer m.wg.Done()
+		m.mu.Lock()
+		delete(m.drivers, runID)
+		cancelRun()
+		<-m.slots
+		m.mu.Unlock()
+		if m.ctx.Err() == nil {
+			queueCtx, cancel := context.WithTimeout(m.ctx, saveTimeout)
+			defer cancel()
+			if err := m.fillSlots(queueCtx); err != nil && m.ctx.Err() == nil {
+				m.log.Error("queue next workflow run", "error", err)
+			}
+		}
+	}
 	claimCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 	stopCancel := context.AfterFunc(runCtx, cancel)
 	defer stopCancel()
 	ok, err := claimRun(claimCtx, m.pool, runID)
 	if err != nil || !ok {
-		m.mu.Lock()
-		delete(m.drivers, runID)
-		cancelRun()
-		<-m.slots
-		m.mu.Unlock()
-		m.wg.Done()
+		release()
 		return err
 	}
 	go func() {
-		defer m.wg.Done()
-		defer func() {
-			m.mu.Lock()
-			delete(m.drivers, runID)
-			cancelRun()
-			<-m.slots
-			stopping := m.ctx.Err() != nil
-			m.mu.Unlock()
-			if !stopping {
-				queueCtx, cancel := context.WithTimeout(m.ctx, saveTimeout)
-				defer cancel()
-				if err := m.queueOldest(queueCtx); err != nil && m.ctx.Err() == nil {
-					m.log.Error("queue next workflow run", "error", err)
-				}
-			}
-		}()
+		defer release()
 		m.drive(runCtx, runID, driver.tick)
 	}()
 	return nil

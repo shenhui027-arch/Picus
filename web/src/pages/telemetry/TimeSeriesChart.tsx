@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { RangePick } from '../../ui/chart/RangePick';
+import { RangePick, type RangePickSource } from '../../ui/chart/RangePick';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -111,6 +111,7 @@ const maxTooltipItems = 8;
 export function TimeSeriesChart({
   title,
   subject,
+  selection,
   series,
   unit,
   y2Unit,
@@ -123,6 +124,7 @@ export function TimeSeriesChart({
 }: {
   title: string;
   subject?: string;
+  selection?: RangePickSource;
   series: ChartSeries[];
   unit: string;
   y2Unit?: string;
@@ -349,7 +351,9 @@ export function TimeSeriesChart({
           style={{ height }}
         />
         {overlay && createPortal(
-          <RangePick source={`series:${subject ?? ''}:${title}`} title={[subject, title].filter(Boolean).join(' · ')} timeZone={timeZone} style={{ inset: 0 }}
+          <RangePick source={selection?.source ?? `series:${subject ?? ''}:${title}`}
+            capture={selection?.capture} filters={selection?.filters} unit={selection ? unit : undefined}
+            title={[subject, title].filter(Boolean).join(' · ')} timeZone={timeZone} style={{ inset: 0 }}
             start={range.start * 1000} end={range.end * 1000}
             samples={(from, to) => series.flatMap((item, i) => hiddenIndices.has(i) ? [] : item.points
               .filter(([ms]) => ms >= from && ms <= to)

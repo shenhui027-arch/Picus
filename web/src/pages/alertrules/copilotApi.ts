@@ -119,6 +119,7 @@ export interface ConfigProposal {
   payload_sha256?: string;
   submitter_evidence?: { validation?: unknown; backtest?: unknown };
   execution_id?: string;
+  execution_started_at?: string;
   receipt?: string;
   conflict?: { base_version: number; latest_version: number; reload_required?: boolean; changed_fields?: string[] };
   validation: unknown;
@@ -149,7 +150,8 @@ export interface ProposeConfigRequest {
   source?: 'mcp' | 'copilot';
 }
 
-export const proposalsQueryKey = (status: 'pending' | '' = '') => ['config-proposals', status] as const;
+export type ProposalFilter = 'pending' | 'uncertain' | '';
+export const proposalsQueryKey = (status: ProposalFilter = '') => ['config-proposals', status] as const;
 
 export function useAlertAiDraft() {
   return useMutation({
@@ -171,7 +173,7 @@ export function useNoiseDiagnose() {
   });
 }
 
-export function useConfigProposals(status: 'pending' | '' = 'pending', enabled = true) {
+export function useConfigProposals(status: ProposalFilter = 'pending', enabled = true) {
   return useQuery({
     queryKey: proposalsQueryKey(status),
     queryFn: () => {
@@ -200,6 +202,23 @@ export function useApproveConfigProposal() {
     mutationFn: ({ id, review_note }: { id: number; review_note?: string }) =>
       api<ConfigProposal>(`/config-proposals/${id}/approve`, { method: 'POST', body: { review_note: review_note ?? '' } }),
     onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['config-proposals'] });
+      void client.invalidateQueries({ queryKey: ['alert-rules'] });
+      void client.invalidateQueries({ queryKey: ['catalog'] });
+    },
+  });
+}
+
+export function useReconcileConfigProposal() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, execution_id, note }: { id: number; execution_id: string; note?: string }) =>
+      api<ConfigProposal & { can_confirm_missing?: boolean }>(`/config-proposals/${id}/reconcile`, {
+        method: 'POST',
+        body: note === undefined ? { execution_id } : { execution_id, resolution: 'failed', note },
+      }),
+    retry: false,
+    onSettled: () => {
       void client.invalidateQueries({ queryKey: ['config-proposals'] });
       void client.invalidateQueries({ queryKey: ['alert-rules'] });
       void client.invalidateQueries({ queryKey: ['catalog'] });

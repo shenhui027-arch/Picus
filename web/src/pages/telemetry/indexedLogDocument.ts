@@ -1,12 +1,11 @@
 import { parse } from 'lossless-json';
-import { ApiError, apiError } from '../../lib/api';
+import { ApiError, apiError, sessionFetch } from '../../lib/api';
 import type { LogRecordResponse } from './logsApi';
 
 export async function readIndexedLogDocument(path: string): Promise<LogRecordResponse> {
-  let response: Response;
+  const response = await sessionFetch(`/api/v1${path}`, { credentials: 'same-origin' });
   let text: string;
   try {
-    response = await fetch(`/api/v1${path}`, { credentials: 'same-origin' });
     text = await response.text();
   } catch {
     throw new ApiError(0, '', 'network.unreachable');

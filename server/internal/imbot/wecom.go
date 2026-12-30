@@ -220,8 +220,11 @@ func (c *wecom) sendText(ctx context.Context, to target, text string) error {
 		part.WriteString(unit)
 	}
 	parts = append(parts, part.String())
-	for _, part := range parts {
+	for i, part := range parts {
 		if _, err := c.send(ctx, to, "text", map[string]string{"content": part}); err != nil {
+			if i > 0 {
+				return sendStageError{error: err, partial: true}
+			}
 			return err
 		}
 	}

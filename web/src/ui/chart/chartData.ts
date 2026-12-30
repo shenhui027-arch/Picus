@@ -48,6 +48,9 @@ export interface ChartSeries {
   label_params?: Record<string, string>;
   labels?: Record<string, string>;
   points: [number, number | null][];
+  step_ms?: number;
+  sampling?: 'irregular';
+  original_points?: [number, number | null][];
   unit?: string;
   original_unit?: string;
   axis?: 0 | 1;
@@ -57,6 +60,8 @@ export interface ChartSeries {
     queried: [number, number];
     observed: [number, number];
     partial: boolean;
+    /** Inclusive source gaps in milliseconds. An empty list confirms continuous source data before thinning. */
+    gaps?: [number, number][];
   };
 }
 
@@ -66,6 +71,8 @@ export interface ChartCategory {
   series?: string;
   at?: number;
   value: number;
+  original_value?: number;
+  original_unit?: string;
   unit?: string;
   semantic?: 'error' | 'warn' | 'info' | string;
 }
@@ -80,6 +87,8 @@ export interface ChartSlice {
   label?: string;
   key?: string;
   value: number;
+  original_value?: number;
+  original_unit?: string;
   unit?: string;
 }
 

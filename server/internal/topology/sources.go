@@ -177,16 +177,19 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 type outcome struct {
 	nodes, edges int
 	notes        []discover.Note
+	resources    resourceCoverage
+	sampledAt    *time.Time
 }
 
 // record runs fn as one run of source in scope and stores the result. A panic in a source (a bug
 // in turning a device's report into an observation) fails that run, not the server.
-func (m *Module) record(ctx context.Context, source, scope, label string, fn func(context.Context) (outcome, error)) {
+// It reports whether the outcome was stored, including a recorded failure.
+func (m *Module) record(ctx context.Context, source, scope, label string, fn func(context.Context) (outcome, error)) bool {
 	if err := m.store.startRun(ctx, source, scope, label); err != nil {
 		if ctx.Err() == nil {
 			m.log.Error("record topology run", "source", source, "scope", scope, "error", err)
 		}
-		return
+		return false
 	}
 	snmp := source == string(discover.SourceSNMP)
 	result, err := func() (result outcome, err error) {
@@ -216,9 +219,11 @@ func (m *Module) record(ctx context.Context, source, scope, label string, fn fun
 	// The outcome is stored even when the round is being cancelled, so the page does not show a run that never ends.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if err := m.store.finishRun(recordCtx, source, scope, f, result.notes, result.nodes, result.edges); err != nil {
+	if err := m.store.finishRun(recordCtx, source, scope, f, result.notes, result.nodes, result.edges, result.resources, result.sampledAt); err != nil {
 		m.log.Error("record topology run", "source", source, "scope", scope, "error", err)
+		return false
 	}
+	return true
 }
 
 func (m *Module) applyObservation(ctx context.Context, obs discover.Observation) (outcome, applied, error) {
@@ -503,6 +508,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 	defer cancel()
 	inventories, err := m.inventories(ctx, k)
 	if err != nil {
+		m.failKubeCoverage(ctx)
 		if ctx.Err() == nil {
 			m.log.Error("list kubernetes clusters for topology", "error", err)
 		}
@@ -531,17 +537,22 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 		}
 	}
 	var linkClusters []discover.Cluster
-	for _, inv := range inventories {
-		scope := strconv.FormatInt(inv.ClusterID, 10)
+	for i, inv := range inventories {
+		if ctx.Err() != nil {
+			m.failKubeCoverage(ctx, scopes[i:]...)
+			break
+		}
+		scope := scopes[i]
 		if inv.Err != nil && inv.Err.Code == "edge_busy" {
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 			if err := m.store.deferRun(recordCtx, string(discover.SourceKube), scope, inv.Cluster, inv.Err.Code); err != nil {
 				m.log.Error("record topology run", "source", discover.SourceKube, "scope", scope, "error", err)
+				m.failKubeCoverage(ctx, scope)
 			}
 			cancel()
 			continue
 		}
-		m.record(ctx, string(discover.SourceKube), scope, inv.Cluster, func(ctx context.Context) (outcome, error) {
+		if !m.record(ctx, string(discover.SourceKube), scope, inv.Cluster, func(ctx context.Context) (outcome, error) {
 			if inv.Err != nil {
 				params := map[string]any{"reason": inv.Err.Code}
 				for k, v := range inv.Err.Params {
@@ -551,11 +562,14 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 			}
 			cluster := clusterOf(inv, m.recentPodsByWorkload(inv.ClusterID))
 			result, _, err := m.applyObservation(ctx, discover.FromCluster(cluster, hints))
+			result.resources = kubeCoverage(inv)
 			if err == nil {
 				linkClusters = append(linkClusters, cluster)
 			}
 			return result, err
-		})
+		}) {
+			m.failKubeCoverage(ctx, scope)
+		}
 	}
 	return linkClusters
 }
@@ -571,7 +585,7 @@ func (m *Module) runDevices(ctx context.Context) {
 	m.record(ctx, string(discover.SourceDevices), "", "", func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 		defer cancel()
-		list, err := m.devices.Devices(ctx)
+		list, err := m.devices.TopologyDevices(ctx)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -584,134 +598,6 @@ func (m *Module) runDevices(ctx context.Context) {
 	})
 }
 
-// runEdges asks every online Edge what it sees; an offline one is not asked and keeps its last run.
-func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cluster) {
-	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
-	defer cancel()
-	list, err := m.devices.Devices(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			m.log.Error("list devices for topology", "error", err)
-		}
-		return
-	}
-	// Optional: without them containers are still drawn, only not tied to the services in them.
-	var services []discover.ServiceHost
-	if hosts, err := m.telemetry.ServiceHosts(ctx); err != nil {
-		if ctx.Err() == nil {
-			m.log.Warn("list service hosts for containers", "error", err)
-		}
-	} else {
-		for _, h := range hosts {
-			services = append(services, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
-		}
-	}
-	// Optional: without them inferred services keep the keys they were inferred with.
-	strong, err := m.store.knownServices(ctx)
-	if err != nil && ctx.Err() == nil {
-		m.log.Warn("load known services for inferred identities", "error", err)
-	}
-	for i, k := range strong {
-		for _, h := range services {
-			if h.Service == k.Name && h.Namespace == k.Namespace && h.Environment == k.Environment {
-				strong[i].HostNames = append(strong[i].HostNames, h.Host)
-			}
-		}
-	}
-	sem := make(chan struct{}, edgeConcurrency)
-	var wg sync.WaitGroup
-	var linksMu sync.Mutex
-	var links []discover.HostLinks
-edgeLoop:
-	for _, d := range list {
-		if d.Status != "online" {
-			continue
-		}
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			break edgeLoop
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			m.record(ctx, string(discover.SourceEdge), strconv.FormatInt(d.ID, 10), d.Name, func(ctx context.Context) (outcome, error) {
-				var seen edgeproto.HostObservation
-				if err := m.callEdge(ctx, d.ID, edgeproto.MethodTopologyObserve, nil, m.observeTimeout, &seen); err != nil {
-					return outcome{}, err
-				}
-				if err := m.store.recordTCPRTTHistory(ctx, d.ID, time.Now().UTC(), seen); err != nil && ctx.Err() == nil {
-					m.log.Warn("record topology TCP RTT", "device", d.ID, "error", err)
-				}
-				capHost(&seen)
-				host := managedHost(d)
-				obs := discover.AlignInferred(discover.FromHost(host, seen, services), strong)
-				result, res, err := m.applyObservation(ctx, obs)
-				if err != nil {
-					return result, err
-				}
-				m.recordResources(d.ID, seen.Containers, time.Now().UTC())
-				link := discover.HostLinks{Host: host, Seen: seen, Conns: discover.ConnsOf(seen)}
-				linksMu.Lock()
-				links = append(links, link)
-				linksMu.Unlock()
-				// A complete container snapshot proves absence; truncated, failed and unknown
-				// reads keep unseen nodes until a complete read or stale cleanup.
-				switch state, _, _ := discover.ContainersState(seen); state {
-				case discover.ContainersCollected, discover.ContainersNotEnabled:
-					var keep []string
-					for _, n := range obs.Nodes {
-						if n.Kind == discover.KindContainer {
-							keep = append(keep, n.Key)
-						}
-					}
-					if err := m.store.syncContainers(ctx, res.ids["self"], keep, seen.Truncated["containers"]); err != nil {
-						return result, err
-					}
-				}
-				return result, nil
-			})
-		}()
-	}
-	wg.Wait()
-	if len(links) > 0 {
-		var clusters []discover.Cluster
-		if len(kubeLinks) > 0 {
-			select {
-			case clusters = <-kubeLinks[0]:
-			case <-ctx.Done():
-				return
-			}
-		}
-		if _, err := m.store.apply(ctx, discover.FromConnections(links, clusters...)); err != nil {
-			m.log.Error("apply topology instance links", "error", err)
-		}
-		services, err := m.store.unplacedServices(ctx)
-		if err != nil {
-			m.log.Warn("load topology services for container name placement", "error", err)
-		} else if len(services) > 0 {
-			known, err := m.store.knownContainers(ctx)
-			if err != nil {
-				m.log.Warn("load topology containers for container name placement", "error", err)
-			} else {
-				obs := discover.FromContainerNames(links, known, services)
-				if len(obs.Edges) > 0 {
-					if _, err := m.store.apply(ctx, obs); err != nil {
-						m.log.Warn("apply topology container name placement", "error", err)
-					}
-				}
-				for _, note := range obs.Notes {
-					m.log.Warn("topology container name placement", "code", note.Code, "params", note.Params)
-				}
-			}
-		}
-	}
-	if err := m.store.removeInfrastructureServices(ctx); err != nil && ctx.Err() == nil {
-		m.log.Warn("remove topology infrastructure services", "error", err)
-	}
-}
-
 // callEdge sends one request to an Edge and decodes the answer; a failure comes back as a *failure.
 func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, params any, timeout time.Duration, into any) error {
 	value, _ := m.edgeSlots.LoadOrStore(deviceID, make(chan struct{}, edgeConcurrencyPerDevice))
@@ -720,7 +606,13 @@ func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, pa
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-ctx.Done():
+		if method == edgeproto.MethodTopologyObserve {
+			return fail(edgeNotScheduled, "")
+		}
 		return fail("edge_busy", ctx.Err().Error())
+	}
+	if method == edgeproto.MethodTopologyObserve && ctx.Err() != nil {
+		return fail(edgeNotScheduled, "")
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -730,6 +622,8 @@ func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, pa
 	case err == nil:
 	case errors.Is(err, devices.ErrNotConnected), errors.Is(err, devices.ErrDisconnected):
 		return fail("device_offline", "")
+	case method == edgeproto.MethodTopologyObserve && errors.Is(err, context.DeadlineExceeded):
+		return fail(edgeTimeout, "")
 	case errors.As(err, &edgeErr) && edgeErr.Code == edgeproto.CodeBusy,
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fail("edge_busy", err.Error())

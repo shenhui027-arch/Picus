@@ -494,7 +494,7 @@ func TestServicePageTimingDoesNotReplayCachedReads(t *testing.T) {
 func BenchmarkServicePage6h1000(b *testing.B) {
 	m := newModule("", "", "")
 	trace := traceMetrics{service: "service"}
-	data := &fetched{trace: trace, end: fixedNow, lastSample: make(map[serviceIdentity]float64), rps: make(map[serviceIdentity]float64), errorRate: make(map[serviceIdentity]float64)}
+	data := &fetched{trace: traceMetricSet{traceMetrics: trace}, end: fixedNow, lastSample: make(map[serviceIdentity]float64), rps: make(map[serviceIdentity]float64), errorRate: make(map[serviceIdentity]float64)}
 	var matrix model.Matrix
 	for i := range 1000 {
 		id := serviceIdentity{"shop", "prod", fmt.Sprintf("api-%03d", i)}

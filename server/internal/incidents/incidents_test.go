@@ -56,7 +56,7 @@ func (r *recorder) hook(_ context.Context, _ pgx.Tx, change Change) error {
 }
 
 func isCycleKind(kind ChangeKind) bool {
-	return kind == ChangeCycleOpened || kind == ChangeCycleSettled || kind == ChangeCycleTriggered
+	return kind == ChangeCycleOpened || kind == ChangeCycleSettled || kind == ChangeCycleTriggered || kind == ChangeCycleRecoveryRetracted
 }
 
 // kinds lists the incident lifecycle changes; alert cycle changes are read with of.
@@ -574,12 +574,27 @@ func TestAcknowledgeTakeover(t *testing.T) {
 	if code, _, body := ack(`{"takeover":false}`, bob); code != http.StatusConflict || !strings.Contains(body, "事件已由 显示-alice 认领，要接手请确认") {
 		t.Fatalf("acknowledge someone else's: %d %s", code, body)
 	}
-	code, d, body := ack(`{"takeover":true,"note":"我来"}`, bob)
+	for _, input := range []string{`{"takeover":true}`, `{"expected_assignee":"alice"}`, `{"takeover":true,"expected_assignee":"显示-alice"}`} {
+		if code, _, body := ack(input, bob); code != http.StatusConflict || !strings.Contains(body, "incidents.assigned_to_other") {
+			t.Fatalf("unconfirmed takeover %s: %d %s", input, code, body)
+		}
+	}
+	if code, _ := ConflictCode(e.service.Act(t.Context(), id, "acknowledge", auth.User{Username: "bob", Role: "operator"})); code != "assigned_to_other" {
+		t.Fatalf("IM takeover: %s", code)
+	}
+	const takeover = `{"takeover":true,"expected_assignee":"alice","note":"我来"}`
+	if code, _, body := ack(takeover, e.login("view", "viewer")); code != http.StatusForbidden {
+		t.Fatalf("viewer takeover: %d %s", code, body)
+	}
+	code, d, body := ack(takeover, bob)
 	if code != 200 || d.Incident.Assignee != "bob" || d.Incident.AssigneeName != "显示-bob" || d.Incident.Status != StatusAcknowledged {
 		t.Fatalf("takeover: %d %s", code, body)
 	}
 	if tl := d.Timeline[0]; tl.Actor != "显示-bob" || tl.Code != TimelineTakenOver || tl.Line() != "从 显示-alice 接手了事件：我来" {
 		t.Fatalf("takeover timeline: %+v", tl)
+	}
+	if code, _, body := ack(takeover, bob); code != http.StatusConflict || !strings.Contains(body, "incidents.already_assignee") || len(e.timeline(id)) != len(d.Timeline) {
+		t.Fatalf("repeat takeover: %d %s", code, body)
 	}
 	var takeovers int
 	if err := e.pool.QueryRow(context.Background(),
@@ -596,8 +611,122 @@ func TestAcknowledgeTakeover(t *testing.T) {
 	if inc := e.only(); inc.Status != StatusFiring || inc.Assignee != "bob" {
 		t.Fatalf("reopened: %+v", inc)
 	}
+	if code, _, body := ack(takeover, bob); code != http.StatusConflict || e.only().Status != StatusFiring {
+		t.Fatalf("old takeover acknowledged a new firing: %d %s", code, body)
+	}
 	if code, d, body := ack(`{}`, bob); code != 200 || d.Incident.Status != StatusAcknowledged || d.Timeline[0].Line() != "认领了事件" {
 		t.Fatalf("acknowledge reopened: %d %s", code, body)
+	}
+}
+
+func TestConcurrentAcknowledge(t *testing.T) {
+	e := newEnv(t, testToken)
+	sessions := map[string]map[string]string{}
+	for _, name := range []string{"alice", "bob", "carol"} {
+		sessions[name] = e.login(name, "operator")
+	}
+	e.mustSend(firing("Svc", "fp1", t0))
+	id := e.only().ID
+	path := fmt.Sprintf("/api/v1/incidents/%d/acknowledge", id)
+	takeover := func(from string) string { return fmt.Sprintf(`{"takeover":true,"expected_assignee":%q}`, from) }
+	race := func(input, a, b string) (winner, loser string) {
+		t.Helper()
+		var responses [2]*httptest.ResponseRecorder
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i, name := range []string{a, b} {
+			wg.Go(func() {
+				<-start
+				responses[i] = e.do("POST", path, input, sessions[name])
+			})
+		}
+		close(start)
+		wg.Wait()
+		ok, stale := responses[0], responses[1]
+		if ok.Code != http.StatusOK {
+			ok, stale, a, b = stale, ok, b, a
+		}
+		var conflict struct {
+			Code   string            `json:"code"`
+			Params map[string]string `json:"params"`
+		}
+		if ok.Code != http.StatusOK || stale.Code != http.StatusConflict || json.Unmarshal(stale.Body.Bytes(), &conflict) != nil ||
+			conflict.Code != "incidents.assigned_to_other" || conflict.Params["assignee"] != a || conflict.Params["assignee_name"] != "显示-"+a || e.only().Assignee != a {
+			t.Fatalf("competing %s: %d %s, %d %s", input, ok.Code, ok.Body, stale.Code, stale.Body)
+		}
+		return a, b
+	}
+	first, other := race(`{}`, "alice", "bob")
+	second, last := race(takeover(first), other, "carol")
+	if rec := e.do("POST", path, takeover(second), sessions[last]); rec.Code != http.StatusOK || e.only().Assignee != last {
+		t.Fatalf("confirmed new owner: %d %s", rec.Code, rec.Body)
+	}
+	var trail string
+	if err := e.pool.QueryRow(t.Context(), `SELECT string_agg(actor || ':' || action || ':' ||
+		COALESCE(detail->>'previous_assignee', ''), ',' ORDER BY id)
+		FROM audit_log WHERE target = $1 AND action LIKE 'incident.%'`, fmt.Sprintf("incident:%d", id)).Scan(&trail); err != nil {
+		t.Fatal(err)
+	}
+	want := first + ":incident.acknowledge:," + second + ":incident.takeover:" + first + "," + last + ":incident.takeover:" + second
+	if trail != want {
+		t.Fatalf("audit %q, want %q", trail, want)
+	}
+	var humans []TimelineEntry
+	for _, entry := range e.timeline(id) {
+		if entry.Kind == "human" {
+			humans = append(humans, entry)
+		}
+	}
+	if len(humans) != 3 || humans[0].Actor != "显示-"+last || humans[0].Params["previous"] != "显示-"+second ||
+		humans[1].Actor != "显示-"+second || humans[1].Params["previous"] != "显示-"+first || humans[2].Actor != "显示-"+first {
+		t.Fatalf("handoff timeline: %+v", humans)
+	}
+}
+
+func TestTakeoverRechecksOwnerAfterLock(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("Svc", "fp1", t0))
+	id := e.only().ID
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := e.service.Act(ctx, id, "acknowledge", auth.User{Username: "alice", Role: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(e.timeline(id))
+	writer, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback(t.Context())
+	if err := setAssignee(ctx, writer, id, StatusFiring, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- e.service.act(ctx, id, "acknowledge", auth.User{Username: "bob", Role: "operator"},
+			actionInput{Takeover: true, ExpectedAssignee: "alice"})
+	}()
+	// Release only after the takeover has reached the row held by the writer.
+	for {
+		var waiting bool
+		if err := writer.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks
+			WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("takeover did not wait for the lock: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := ConflictCode(<-done); code != "assignee_cleared" || e.only().Assignee != "" || len(e.timeline(id)) != before {
+		t.Fatalf("stale takeover after release: %q, incident %+v", code, e.only())
 	}
 }
 
@@ -676,8 +805,11 @@ func TestLateRecoveryDoesNotResolveANewerFiring(t *testing.T) {
 	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
 	// The recovery of the first firing arrives after the alert fired again.
 	e.mustSend(resolved(first))
-	if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 1 {
-		t.Fatalf("late recovery resolved the newer firing: %+v", inc)
+	items := e.all()
+	if len(items) != 2 || !items[0].StartedAt.Equal(t0.Add(time.Hour).Truncate(time.Microsecond)) ||
+		items[0].Status != StatusFiring || items[0].FiringCount != 1 ||
+		!items[1].StartedAt.Equal(t0.Truncate(time.Microsecond)) || items[1].Status != StatusResolved || items[1].FiringCount != 0 {
+		t.Fatalf("late recovery must end only the earlier incident: %+v", items)
 	}
 }
 
@@ -719,8 +851,8 @@ func TestListAndDetail(t *testing.T) {
 
 	e.mustSend(firing("A", "fp1", t0, "severity", "critical"))
 	e.mustSend(firing("B", "fp2", t0.Add(time.Minute), "severity", "warning"))
-	e.mustSend(firing("C", "fp3", t0.Add(2*time.Minute), "severity", "error"))
-	closedID := e.all()[0].ID // C, the newest
+	e.mustSend(firing("C", "fp3", t0.Add(2*time.Minute))) // No severity: its label map must still be {}.
+	closedID := e.all()[0].ID                             // C, the newest
 	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", closedID), `{}`, operator); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
@@ -752,8 +884,9 @@ func TestListAndDetail(t *testing.T) {
 	if code, p, _ := get("?page=2&page_size=1"); code != 200 || p.Total != 3 || titles(p) != "B 摘要" {
 		t.Fatalf("page 2: %d %+v", code, p)
 	}
-	if _, _, body := get(""); !strings.Contains(body, `"labels":{}`) {
-		t.Fatalf("labels not {}: %s", body)
+	if _, p, _ := get(""); len(p.Items) != 3 || p.Items[0].Labels == nil || len(p.Items[0].Labels) != 0 ||
+		p.Items[1].Labels["severity"] != "warning" || p.Items[2].Labels["severity"] != "critical" {
+		t.Fatalf("empty labels and original severity labels must survive listing: %+v", p.Items)
 	}
 	for _, query := range []string{"?status=open", "?severity=P5", "?page=0", "?page_size=x"} {
 		if code, _, _ := get(query); code != http.StatusBadRequest {

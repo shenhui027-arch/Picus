@@ -353,7 +353,7 @@ func TestOpeningProxyInstanceEgress(t *testing.T) {
 				return
 			}
 			wantGap := "传输检查缺口：" + missing
-			if !strings.Contains(egress.Result, wantGap) || !slices.Contains(settleFinal(res, steps).gaps, wantGap) {
+			if !strings.Contains(egress.Result, wantGap) || !slices.Contains(settle(res, steps).gaps, wantGap) {
 				t.Fatalf("missing proxy gap in opening or report: %s", egress.Result)
 			}
 			if tc.host == "" {
@@ -485,7 +485,7 @@ func TestTransportLiveSampleIsOnlyCorroboration(t *testing.T) {
 		if observes(step) != withHistory {
 			t.Fatalf("with history %v: observation = %q", withHistory, out.Observation)
 		}
-		report := settleFinal(agent.Result{Status: agent.StatusCompleted}, []agent.Step{step})
+		report := settle(agent.Result{Status: agent.StatusCompleted}, []agent.Step{step})
 		if withHistory {
 			if len(report.gaps) != 0 {
 				t.Fatalf("unexpected historical gap: %v", report.gaps)

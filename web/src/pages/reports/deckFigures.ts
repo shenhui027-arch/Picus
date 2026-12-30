@@ -31,7 +31,8 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   const { tr } = ctx.t;
   const { block } = fig;
   const quality = blockQuality(block);
-  const flags = [quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')];
+  const sampling = quality.samplingNotice && tr('chart.coverage.' + quality.samplingNotice);
+  const flags = [sampling || (quality.partial && tr('export.partialData')), quality.truncated && tr('blocks.truncated')];
   const key = tr('doc.figure.prefix', { number: fig.number });
   const addDirectory = (title: string, sheet: Sheet) => {
     const source = [fig.source, ...flags].filter(Boolean).join('  ·  ');
@@ -40,7 +41,7 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   const type = block.type === 'chart' ? ctx.t.lookup('chart.kinds.' + ((block.data as ChartBlockData | undefined)?.kind || 'line')) : '';
   const label = chart?.part ? '' : [fig.caption, block.title, block.subject?.metric, type]
     .find(name => name?.trim() && name.trim() !== title.trim() && name.trim() !== fig.subcaption);
-  const caption = [key, label, fig.subcaption, ...flags].filter(Boolean).join('  ·  ');
+  const caption = [key, ...flags, label, fig.subcaption].filter(Boolean).join('  ·  ');
   text(page, caption, box(pos.x, pos.y, pos.w, 44), 17, accent, 15);
   const main = box(pos.x, pos.y + 48, pos.w, pos.h - 92);
   if (quality.state === 'missing') {
@@ -92,6 +93,7 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   }
   text(page, fig.source, box(pos.x, pos.y + pos.h - 40, pos.w, 40), 15, { ...muted, role: 'source' }, 14);
   page.notes.push(chart?.part ? title : fig.caption, fig.source, references(block.refs));
+  if (sampling) page.notes.push(sampling);
 }
 
 export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }>) {

@@ -145,6 +145,50 @@ func TestRemainingBudgetCountsModelRetriesAfterRecovery(t *testing.T) {
 	}
 }
 
+func TestRemainingBudgetChargesMissingInputAfterFailureAndRecovery(t *testing.T) {
+	const budget = 1_000_000
+	cache := 50
+	query := call("query_promql", nil)
+	query.Response.Usage = llm.Usage{InputTokens: 200, OutputTokens: 10, CacheRead: &cache}
+	model := llmtest.NewScripted(query, throttled())
+	setup(t, model)
+	previous := testModule.limits.MaxInputTokens
+	testModule.SetTokenBudget(budget)
+	t.Cleanup(func() { testModule.SetTokenBudget(previous) })
+
+	ctx := context.Background()
+	report := settled(t, fire(t, "critical"))
+	requests := model.Requests()
+	if report.Mode != "algorithm_only" || len(report.EarlierRuns) != 1 || len(requests) != 2 || requests[1].InputTokens <= 0 {
+		t.Fatalf("expected a failed model run followed by algorithmic evidence, got %+v after %d calls", report, len(requests))
+	}
+	check := func() {
+		t.Helper()
+		got, err := getReport(ctx, testPool, report.ID)
+		if err != nil || got.InputTokens != 200 || got.OutputTokens != 10 || got.CacheReadTokens == nil || *got.CacheReadTokens != 50 {
+			t.Fatalf("reported usage after model failure: %+v, %v", got, err)
+		}
+		want := budget - 200 - requests[1].InputTokens
+		if left := testModule.remainingBudget(ctx, report.ID); left != want {
+			t.Fatalf("remaining budget = %d, want %d", left, want)
+		}
+	}
+	check()
+	// A restart loses the unfinished run's totals, leaving only its persisted steps.
+	if _, err := testPool.Exec(ctx, `UPDATE agent_runs SET status = 'running', input_tokens = 0,
+		output_tokens = 0, cache_read_tokens = NULL, context_parts = '{}', ended_at = NULL WHERE id = $1`, report.EarlierRuns[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := testRunner.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	testModule.SetTokenBudget(300)
+	if left := testModule.remainingBudget(ctx, report.ID); left != 300/minBudgetShare {
+		t.Fatalf("remaining budget below retry allowance: %d", left)
+	}
+}
+
 func TestReportCacheReadCoverageAcrossAttemptsAndRecovery(t *testing.T) {
 	zero, fifty := 0, 50
 	for _, tc := range []struct {

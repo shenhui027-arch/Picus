@@ -76,7 +76,7 @@
     "workflow_delete": "删除工作流",
     "inspection_task_create": "创建巡检任务",
     "inspection_task_update": "更新巡检任务",
-    "inspection_task_delete": "删除巡检任务",
+    "inspection_task_delete": "移除巡检任务",
     "device_enroll": "主机接入",
     "device_remove": "移除主机",
     "topology_node_create": "添加拓扑节点",
@@ -182,6 +182,7 @@
     "action_approve": "批准动作",
     "assistant_notice": "对话提示",
     "device_enroll_failed": "主机接入失败",
+    "database_restore_prepared": "写入数据库恢复标记",
     "database_restore_reconciled": "恢复后核对未完结的外部操作",
     "investigation_record_root_cause": "补记调查根因",
     "investigation_unreview": "撤销调查复核",
@@ -200,6 +201,9 @@
     "incident_takeover": "接手事件",
     "incident_resolve": "标记事件已恢复",
     "incident_close": "关闭事件",
+    "incident_reconciliation_retracted": "撤回推断恢复",
+    "incident_window_corrected": "校正事件边界",
+    "incident_window_correction_deferred": "保留原事件边界待核实",
     "investigation_confirm": "确认调查结论",
     "investigation_reject": "驳回调查结论",
     "knowledge_document_import": "导入文档",
@@ -277,7 +281,11 @@
     "config_proposal_create": "提交配置提案",
     "config_proposal_approve": "批准配置提案",
     "config_proposal_execute": "执行配置提案",
-    "config_proposal_reject": "驳回配置提案"
+    "config_proposal_reject": "驳回配置提案",
+    "config_proposal_claim": "认领配置提案执行",
+    "config_proposal_reconcile": "核对提案执行回执",
+    "notify_delivery_unknown": "通知送达待核对",
+    "inspection_purge": "清理到期巡检记录"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
@@ -309,7 +317,8 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能",
-    "config_proposal": "配置提案"
+    "config_proposal": "配置提案",
+    "inspections": "巡检记录"
   },
   "summary": {
     "title": "操作分布与趋势",

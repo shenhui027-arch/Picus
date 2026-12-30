@@ -205,16 +205,28 @@ func (m *Module) SetTokenBudget(n int) { m.limits.MaxInputTokens = n }
 // 1.4 to about 1.67 times the budget.
 const minBudgetShare = 3
 
-// remainingBudget is the budget of the next run of report reportID: the investigation budget less
-// what its earlier attempts spent (Report.InputTokens), at least 1/minBudgetShare of it.
-func (m *Module) remainingBudget(ctx context.Context, reportID int64) int {
+func (m *Module) budgetAfter(spent int64) int {
 	budget := m.limits.MaxInputTokens
-	report, err := getReport(ctx, m.pool, reportID)
+	if budget <= 0 {
+		return 0
+	}
+	// A positive allowance must not round down to the engine's unlimited zero.
+	return max(budget-int(spent), budget/minBudgetShare, 1)
+}
+
+// remainingBudget charges earlier runs as the engine did, including estimates for
+// missing input. Report.InputTokens and the evidence checks use reported input only.
+func (m *Module) remainingBudget(ctx context.Context, reportID int64) int {
+	var spent int64
+	err := m.pool.QueryRow(ctx, `SELECT COALESCE(sum(ar.input_tokens +
+		COALESCE((ar.context_parts #>> '{usage_coverage,estimated_input_tokens}')::bigint, 0)), 0)::bigint
+		FROM investigation_reports ir LEFT JOIN agent_runs ar ON ar.id = ANY(array_append(ir.earlier_runs, ir.run_id))
+		WHERE ir.id = $1 GROUP BY ir.id`, reportID).Scan(&spent)
 	if err != nil {
 		m.log.Warn("read investigation token usage", "report", reportID, "error", err)
-		return budget
+		return m.limits.MaxInputTokens
 	}
-	return max(budget-int(report.InputTokens), budget/minBudgetShare)
+	return m.budgetAfter(spent)
 }
 
 // SetLanguage sets the language reports are written in when no person asked for one.
@@ -523,7 +535,7 @@ func (m *Module) addSteer(reportID int64, note SteerNote) bool {
 	if slices.Contains(s.snapshot, note) {
 		return true
 	}
-	if s.snapshot != nil && !s.steering.Add(note.String()) {
+	if s.snapshot != nil && !s.steering.Add(note.modelText()) {
 		return false
 	}
 	s.notes = append(s.notes, note)
@@ -576,21 +588,8 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.durationMS = time.Since(started).Milliseconds()
 		}
 		saveBase := context.WithoutCancel(ctx)
-		if cause := retryCause(f.outcome, ctx.Err() != nil); cause != "" {
-			saveCtx, cancel := context.WithTimeout(saveBase, saveTimeout)
-			used, queued, err := m.requeue(saveCtx, reportID, cause, f.reason, modelFailureParams, f.runID)
-			cancel()
-			if err != nil {
-				m.log.Error("queue investigation again", "report", reportID, "error", err)
-			}
-			if queued {
-				return
-			}
-			if used > 0 {
-				// The failure stands, saying how often it was tried again.
-				f.reason += fmt.Sprintf("（已自动重试 %d 次）", used)
-				f.reasonParams = withParam(f.reasonParams, "requeued", used)
-			}
+		if m.retryBeforeSave(saveBase, reportID, &f, ctx.Err() != nil, modelFailureParams) {
+			return
 		}
 
 		var err error
@@ -719,13 +718,13 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		return slices.Contains(session.snapshot, note)
 	})
 	for _, note := range session.notes {
-		session.steering.Add(note.String())
+		session.steering.Add(note.modelText())
 	}
 	m.mu.Unlock()
 	var recorded bool
 	limits := m.limits
 	if limits.MaxInputTokens > 0 {
-		limits.MaxInputTokens = m.remainingBudget(ctx, reportID)
+		limits.MaxInputTokens = m.budgetAfter(current.InputTokens)
 	}
 	rule, uniqueRule := m.alertRule(ctx, cmp.Or(detail.Incident.Rule, detail.Incident.Labels["alertname"]))
 	if uniqueRule {
@@ -742,6 +741,11 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		req = algorithmRequest(setup)
 	} else {
 		req = NewRequest(setup)
+		// The final tool captured the reported-only budget above. Estimates can
+		// shorten the run but must never lower its threshold for waiving evidence.
+		if limits.MaxInputTokens > 0 && (len(current.EarlierRuns) > 0 || current.RunID != nil) {
+			req.Limits.MaxInputTokens = min(limits.MaxInputTokens, m.remainingBudget(ctx, reportID))
+		}
 	}
 	f.promptHash = req.PromptHash
 	req.Model, req.ModelID, req.ModelName, req.ContextWindow, req.Steering = client, model.ID, model.Name, model.ContextWindow, session.steering
@@ -792,6 +796,28 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	modelFailureParams = res.ErrorReason.Params
 	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	steps, err := m.runner.Steps(stepsCtx, res.RunID)
+	if err == nil && algorithmReason == "" && (res.Final != nil || res.StopReason == agent.StopFinalRejected || res.StopReason == agent.StopBudget) {
+		// Steps omits archives. Recheck the same payload the validator saw,
+		// including any citations used only to judge concurrent incidents.
+		raw := res.Final
+		if raw == nil {
+			if _, ok, _, _, at := lastDraft(steps); ok {
+				raw = steps[at].Arguments
+			}
+		}
+		if draft, ok := decodeSubmission(raw); ok {
+			cited := outcome{refutationChecks: draft.RefutationChecks, ruledOut: draft.RuledOut}
+			for _, e := range draft.Evidence {
+				cited.evidence = append(cited.evidence, Evidence{Ref: strings.TrimSpace(e.Ref)})
+			}
+			for _, e := range decodeRelated(raw, run) {
+				for _, ref := range e.Refs {
+					cited.evidence = append(cited.evidence, Evidence{Ref: ref})
+				}
+			}
+			steps = m.completePageSteps(stepsCtx, steps, cited)
+		}
+	}
 	cancel()
 	if err != nil {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
@@ -802,7 +828,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			f.mode = "algorithm_only"
 			f.outcome = algorithmOutcome(res, steps, algorithmReason)
 		} else {
-			f.outcome, res, steps, suggestOnly = settleRun(res, steps, run)
+			f.outcome, res, steps, suggestOnly = setup.settleRun(res, steps)
 		}
 		if m.pages != nil && reportPageStatus(f.status) {
 			pageCtx, done := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
@@ -824,21 +850,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			m.mu.Unlock()
 		}
 		seen, seenEpisodes := seenMembers(detail, steps, run, finalForSeen, noted)
-		if res.Final != nil {
-			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			unaccounted, unaccountedOutside, written := m.saveRelated(saveCtx, reportID, res.Final, steps, run, suggestOnly)
-			cancel()
-			if unaccounted > 0 && !suggestOnly {
-				f.systemGaps = append(f.systemGaps, Gap{Code: "group_unaccounted", Params: map[string]any{"count": unaccounted}})
-			}
-			if unaccountedOutside > 0 {
-				f.systemGaps = append(f.systemGaps, Gap{Code: "outside_unaccounted", Params: map[string]any{"count": unaccountedOutside}})
-			}
-			if len(written) > 0 {
-				seen = append(seen, written...)
-				slices.Sort(seen)
-				seen = slices.Compact(seen)
-			}
+		if res.Final != nil && reportPageStatus(f.status) {
+			var gaps []Gap
+			f.related, gaps = prepareRelated(res.Final, steps, run, suggestOnly)
+			f.systemGaps = append(f.systemGaps, gaps...)
 		}
 		f.reasonParams = withParam(f.reasonParams, paramSeen, seen)
 		f.reasonParams = withParam(f.reasonParams, paramSeenEpisodes, episodesParam(seenEpisodes))

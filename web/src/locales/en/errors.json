@@ -2,6 +2,7 @@
   "auth": {
     "required": "Sign in to continue",
     "session_expired": "Your session has expired. Sign in again.",
+    "session_changed": "Your account or permissions changed. Refresh the page and try again.",
     "forbidden": "You don't have permission to do this",
     "password_change_required": "Change your password to continue",
     "missing_credentials": "Enter your username and password",
@@ -229,7 +230,10 @@
     "ruler_restore_failed": "The rule was not saved, and the previous rule group could not be put back in the ruler ({{detail}}); what the ruler has may differ from the saved rules",
     "ruler_unreachable": "The rule was not saved: can't reach the ruler ($t(errors:connection.{{reason}}))",
     "ruler_url_invalid": "The rule was not saved: the ruler config API address is invalid",
-    "anomaly_invalid": "The anomaly detection rules could not be generated: {{detail}}"
+    "anomaly_invalid": "The anomaly detection rules could not be generated: {{detail}}",
+    "proposal_reconcile_invalid": "Provide the execution ID. Confirming non-delivery requires up to 500 characters of evidence.",
+    "proposal_reconcile_stale": "The execution ID or status changed. Refresh and check again.",
+    "forbidden": "Your account cannot review this proposal."
   },
   "knowledge": {
     "repo_name_invalid": "The name must not be empty, contain control characters, or be too long",
@@ -368,7 +372,11 @@
     "nothing_written": "This run changed nothing on any host, so there is nothing to roll back"
   },
   "telemetry": {
+    "apm_scope_required": "Services with this name use different metric sources. Select the namespace and environment and try again.",
     "selector_required": "Invalid log stream selector",
     "selector_too_long": "Log stream selector is too long"
+  },
+  "devices": {
+    "invalid_page": "Invalid device page. Refresh and try again."
   }
 }

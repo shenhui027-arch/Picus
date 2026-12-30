@@ -74,6 +74,11 @@ func TestBareProcessServiceLiveness(t *testing.T) {
 	if _, ok := lookup()[key]; ok {
 		t.Fatal("an incomplete listener scan confirmed an outage")
 	}
+	f.attr(7, "listeners", []any{map[string]any{"protocol": "tcp", "port": float64(8080)}})
+	if got := newLives(f.snap, newSourceHealth(f.snap, staleAfter, devicesByID)).of(1); got.state != lifeUp {
+		t.Fatalf("a matching listener on an incomplete list did not prove the process up: %+v", got)
+	}
+	f.attr(7, "listeners", []any{})
 	f.attr(7, discover.AttrListenersIncomplete, false)
 	devicesByID[7] = devices.Device{ID: 7, Status: "offline"}
 	if _, ok := lookup()[key]; ok {
@@ -85,7 +90,7 @@ func TestBareProcessServiceLiveness(t *testing.T) {
 	// still proves the service is running, even if its identity could not be read this round.
 	f.attr(7, "listeners", []any{map[string]any{"protocol": "tcp", "port": float64(8080)}})
 	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 8, Kind: "host", Attrs: map[string]any{
-		discover.AttrDeviceID: float64(8), discover.AttrContainers: map[string]any{"state": discover.ContainersCollected},
+		discover.AttrDeviceID: float64(8), discover.AttrContainers: map[string]any{"state": discover.ContainersCollected, "dropped": 0},
 	}, Sources: []sourceSeen{{Source: "edge", LastSeen: reported}}})
 	f.snap.edges = append(f.snap.edges, edgeRow{From: 1, To: 8, Relation: relationRunsOn, Source: "edge", LastSeen: old,
 		Detail: map[string]any{"via": "container"}})

@@ -10,7 +10,7 @@ import (
 type Bot interface {
 	// Deliver posts a notification into a chat of the bot. For an incident (incidentID != 0) the
 	// bot builds a card people can act on; anything else goes out as title and text.
-	Deliver(ctx context.Context, deliveryID int64, platform, chat string, incidentID int64, title, text string) error
+	Deliver(ctx context.Context, deliveryID int64, deliveryKey, platform, chat string, incidentID int64, title, text string) error
 	BoundRecipientEnabled(platform string) bool
 	DeliverToBoundUser(ctx context.Context, deliveryID int64, platform, imUserID, title, text string) error
 }
@@ -25,7 +25,7 @@ func targetFits(kind, address string) bool {
 }
 
 // viaBot sends msg to the chat an "imbot://<platform>/<chat id>" address names.
-func (s *Service) viaBot(ctx context.Context, deliveryID int64, address string, msg Message) error {
+func (s *Service) viaBot(ctx context.Context, deliveryID int64, deliveryKey, address string, msg Message) error {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != kindIMBot || u.Host == "" {
 		return &DeliveryFailure{Code: "notify.delivery_message_invalid"}
@@ -37,5 +37,5 @@ func (s *Service) viaBot(ctx context.Context, deliveryID int64, address string, 
 	if msg.Event == "created" && msg.Incident != nil && msg.Incident.Activity != nil {
 		incidentID = msg.Incident.ID
 	}
-	return s.bot.Deliver(ctx, deliveryID, u.Host, strings.TrimPrefix(u.Path, "/"), incidentID, msg.Title, msg.Text)
+	return s.bot.Deliver(ctx, deliveryID, deliveryKey, u.Host, strings.TrimPrefix(u.Path, "/"), incidentID, msg.Title, msg.Text)
 }

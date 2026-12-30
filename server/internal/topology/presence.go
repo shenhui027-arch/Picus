@@ -95,14 +95,16 @@ func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM topology_presence_changes`).Scan(&snap.cursor); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT source, scope, label, started_at, finished_at, ok, error_code FROM topology_runs`)
+	rows, err := tx.Query(ctx, `SELECT source, scope, label, started_at, finished_at, ok, error_code, last_success_at,
+		CASE WHEN source = 'kube' THEN resources END FROM topology_runs`)
 	if err != nil {
 		return err
 	}
 	var r run
 	var code string
-	if _, err := pgx.ForEachRow(rows, []any{&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &r.LastSuccessAt, &r.Resources}, func() error {
 		item := r
+		r.Resources = nil
 		if code != "" {
 			item.Error = &failure{Code: code}
 		}
@@ -168,15 +170,24 @@ func loadPresence(ctx context.Context, tx pgx.Tx, snap *snapshot) error {
 type sourceHealth struct {
 	now       time.Time
 	window    func(source string) time.Duration
-	runs      map[string][]run // by source
+	runs      map[string][]run  // by source
+	edgeIndex map[string]int    // scope -> row in runs["edge"]
+	edgeScope map[string]string // reporter -> scope
 	devices   map[int64]devices.Device
 	silence   time.Duration
 	idleAfter time.Duration
 }
 
 func newSourceHealth(snap snapshot, window func(string) time.Duration, devs map[int64]devices.Device) *sourceHealth {
-	h := &sourceHealth{now: snap.now, window: window, runs: map[string][]run{}, devices: devs}
+	h := &sourceHealth{now: snap.now, window: window, runs: map[string][]run{}, devices: devs,
+		edgeIndex: map[string]int{}, edgeScope: map[string]string{}}
 	for _, r := range snap.runs {
+		if r.Source == string(discover.SourceEdge) {
+			h.edgeIndex[r.Scope] = len(h.runs[r.Source])
+			if _, exists := h.edgeScope[r.Label]; !exists {
+				h.edgeScope[r.Label] = r.Scope
+			}
+		}
 		h.runs[r.Source] = append(h.runs[r.Source], r)
 	}
 	return h
@@ -184,14 +195,12 @@ func newSourceHealth(snap snapshot, window func(string) time.Duration, devs map[
 
 // unavailable is why source cannot look at what scope (a device, cluster or profile id; "" for any) or
 // reporter (the label of the run: a device, cluster or profile name; "" for any) reported, or "".
-func (h *sourceHealth) unavailable(source, scope, reporter string) string {
+func (h *sourceHealth) unavailable(source, scope, reporter string, resources ...string) string {
 	// An Edge named by its reporter is the device of its run, so its connection state counts too.
 	if source == string(discover.SourceEdge) && scope == "" && reporter != "" {
-		for _, r := range h.runs[source] {
-			if r.Label == reporter {
-				scope, reporter = r.Scope, ""
-				break
-			}
+		scope = h.edgeScope[reporter]
+		if scope == "" {
+			return unknownSourceStalled
 		}
 	}
 	if source == string(discover.SourceEdge) && scope != "" && h.devices != nil {
@@ -201,33 +210,118 @@ func (h *sourceHealth) unavailable(source, scope, reporter string) string {
 			}
 		}
 	}
-	var matched []run
-	for _, r := range h.runs[source] {
-		if (scope == "" || r.Scope == scope) && (reporter == "" || r.Label == reporter) {
-			matched = append(matched, r)
+	matched := h.runs[source]
+	if source == string(discover.SourceEdge) && scope != "" {
+		i, ok := h.edgeIndex[scope]
+		if !ok {
+			return unknownSourceStalled // an online device can still be awaiting its first poll
 		}
-	}
-	if len(matched) == 0 {
-		if source == string(discover.SourceEdge) && (scope != "" || reporter != "") {
-			return unknownEdgeOffline // the Edge source only runs for the Edges that are online
-		}
-		return unknownSourceStalled
+		matched = matched[i : i+1]
+		reporter = ""
 	}
 	window := h.window(source)
 	reason := unknownSourceStalled
 	for _, r := range matched {
+		if (scope != "" && r.Scope != scope) || (reporter != "" && r.Label != reporter) {
+			continue
+		}
 		recent := r.FinishedAt != nil && !r.FinishedAt.Before(h.now.Add(-window))
 		if recent && r.OK {
+			if source == string(discover.SourceEdge) {
+				if r.StartedAt.After(*r.FinishedAt) {
+					return unknownSourcePartial
+				}
+				if r.LastSuccessAt != nil && r.LastSuccessAt.Before(h.now.Add(-window)) {
+					continue
+				}
+			}
+			if source == string(discover.SourceKube) {
+				// A run in progress may already have applied its sightings, but has not yet
+				// committed the list coverage that would allow an absence decision.
+				if r.StartedAt.After(*r.FinishedAt) {
+					return unknownSourcePartial
+				}
+				if len(resources) == 0 && len(r.Resources) > 0 && r.Resources.state() != readComplete {
+					return unknownSourcePartial
+				}
+				for _, name := range resources {
+					seen := r.Resources[name]
+					if seen.State != readComplete || seen.LastCompleteAt == nil {
+						return unknownSourcePartial
+					}
+					if seen.LastCompleteAt.Before(h.now.Add(-window)) {
+						return unknownSourceStalled
+					}
+				}
+			}
 			return ""
 		}
 		if recent && !r.OK {
 			reason = unknownSourceFailed
 			if r.Error != nil && r.Error.Code == "device_offline" {
 				reason = unknownEdgeOffline
+			} else if source == string(discover.SourceEdge) && r.Error != nil && r.Error.Code == edgeNotScheduled {
+				reason = unknownSourcePartial
 			}
 		}
 	}
 	return reason
+}
+
+// A registration is not a sighting. A successful self-report always includes
+// the managed host, so no fresh sighting cannot by itself prove the host down.
+func (h *sourceHealth) unobservedHost(id int64) string {
+	if why := h.unavailable(string(discover.SourceEdge), strconv.FormatInt(id, 10), ""); why != "" {
+		return why
+	}
+	return unknownSourcePartial
+}
+
+// A missing child can be judged only against the corresponding full list from
+// the host that owns it. Positive sightings remain usable in a partial report.
+func (l *lives) edgeRead(row *nodeRow) (scope string, partial bool) {
+	for host, hops := row, 0; host != nil && hops < 8; host, hops = l.byID[host.OwnerID], hops+1 {
+		if id := attrInt(host.Attrs, discover.AttrDeviceID); id > 0 {
+			switch row.Kind {
+			case string(discover.KindMiddleware):
+				container, _ := row.Attrs[discover.AttrContainerID].(string)
+				partial = !completeListeners(host.Attrs) || container != "" && !completeContainers(host.Attrs)
+			case string(discover.KindContainer):
+				partial = !completeContainers(host.Attrs)
+			}
+			return strconv.FormatInt(id, 10), partial
+		}
+	}
+	return "", false
+}
+
+func (l *lives) edgeRelationUnavailable(s edgeSource) string {
+	from, to := l.byID[s.row.From], l.byID[s.row.To]
+	fromScope, fromPartial := l.edgeRead(from)
+	toScope, toPartial := l.edgeRead(to)
+	// A placement's target identifies the reporting device even after a rename
+	// and for inferred placements whose reporter is the synthetic "placement".
+	scope := ""
+	if s.row.Relation == relationRunsOn {
+		scope = toScope
+		if scope == "" {
+			scope = fromScope
+		}
+	}
+	if why := l.health.unavailable(s.Source, scope, s.Reporter); why != "" {
+		return why
+	}
+	if fromPartial || toPartial {
+		return unknownSourcePartial
+	}
+	if s.row.Relation == relationRunsOn && from != nil && to != nil &&
+		from.Kind == string(discover.KindService) && to.Kind == string(discover.KindHost) {
+		if s.Via == "container" && !completeContainers(to.Attrs) ||
+			s.Via != "container" && !completeListeners(to.Attrs) {
+			return unknownSourcePartial
+		}
+	}
+	return ""
 }
 
 // present judges the presence of every node and edge of g. Managed hosts ignore registration by
@@ -236,35 +330,6 @@ func (h *sourceHealth) unavailable(source, scope, reporter string) string {
 func (g *graph) present(snap snapshot, h *sourceHealth) {
 	l := newLives(snap, h)
 	byID := l.byID
-	// edgeScope is the device whose Edge reports a node: its own, or the managed host it sits on.
-	edgeScope := func(row *nodeRow) string {
-		for n, hops := row, 0; n != nil && hops < 8; n, hops = byID[n.OwnerID], hops+1 {
-			if id := attrInt(n.Attrs, discover.AttrDeviceID); id > 0 {
-				return strconv.FormatInt(id, 10)
-			}
-		}
-		return ""
-	}
-	edgePartial := map[int64]bool{}
-	for _, row := range snap.nodes {
-		if row.Kind != string(discover.KindMiddleware) && row.Kind != string(discover.KindContainer) {
-			continue
-		}
-		for host := byID[row.OwnerID]; host != nil; host = byID[host.OwnerID] {
-			if attrInt(host.Attrs, discover.AttrDeviceID) <= 0 {
-				continue
-			}
-			if row.Kind == string(discover.KindMiddleware) {
-				edgePartial[row.ID] = host.Attrs[discover.AttrListenersMissing] == true
-			} else {
-				containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
-				edgePartial[row.ID] = containers["state"] != discover.ContainersCollected
-			}
-			if edgePartial[row.ID] {
-				break
-			}
-		}
-	}
 	for _, id := range g.order {
 		n := g.nodes[id]
 		p := presenceView{Sources: []string{}, LastSeen: n.lastSeen}
@@ -301,6 +366,9 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 					p.Sources = append(p.Sources, s.Source)
 				}
 			}
+		case deviceID > 0:
+			p.State, p.Reason = presenceUnknown, h.unobservedHost(deviceID)
+			p.Sources = append(p.Sources, string(discover.SourceEdge))
 		default:
 			p.State = presenceDisconnected
 			for _, s := range n.row.Sources {
@@ -309,16 +377,14 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 				}
 				p.Sources = append(p.Sources, s.Source)
 				scopes := []string{""}
+				why := ""
+				partial := false
 				switch s.Source {
 				case string(discover.SourceEdge):
-					scopes[0] = edgeScope(n.row)
+					scopes[0], partial = l.edgeRead(n.row)
 				case string(discover.SourceKube):
-					for row := n.row; row != nil; row = byID[row.OwnerID] {
-						if clusterID := attrInt(row.Attrs, discover.AttrKubeClusterID); clusterID > 0 {
-							scopes[0] = strconv.FormatInt(clusterID, 10)
-							break
-						}
-					}
+					why = l.kubeUnavailable(n.row, nil)
+					scopes = nil
 				case string(discover.SourceSNMP):
 					if profiles, _ := n.row.Attrs["snmp"].(map[string]any); len(profiles) > 0 {
 						scopes = scopes[:0]
@@ -328,14 +394,13 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 						sort.Strings(scopes)
 					}
 				}
-				why := ""
 				for _, scope := range scopes {
 					why = h.unavailable(s.Source, scope, "")
 					if why == "" {
 						break
 					}
 				}
-				if s.Source == string(discover.SourceEdge) && edgePartial[id] {
+				if why == "" && partial {
 					why = unknownSourcePartial
 				}
 				if why != "" && (p.Reason == "" || why == unknownSourcePartial) {
@@ -416,9 +481,14 @@ func (g *graph) present(snap snapshot, h *sourceHealth) {
 			p.State = presenceDisconnected
 			for _, s := range e.Sources {
 				p.Sources = append(p.Sources, s.Source)
-				why := h.unavailable(s.Source, "", s.Reporter)
-				if s.Source == string(discover.SourceEdge) && s.row != nil && (edgePartial[s.row.From] || edgePartial[s.row.To]) {
-					why = unknownSourcePartial
+				var why string
+				switch {
+				case s.Source == string(discover.SourceKube) && s.row != nil:
+					why = l.kubeUnavailable(byID[s.row.From], byID[s.row.To])
+				case s.Source == string(discover.SourceEdge) && s.row != nil:
+					why = l.edgeRelationUnavailable(s)
+				default:
+					why = h.unavailable(s.Source, "", s.Reporter)
 				}
 				if why != "" && (p.Reason == "" || why == unknownSourcePartial) {
 					p.State, p.Reason = presenceUnknown, why

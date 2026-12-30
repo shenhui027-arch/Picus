@@ -49,22 +49,23 @@ type Judgment struct {
 // incidents' objects (only other's, when investigated names none). A target with a conflicting known
 // scope cannot corroborate that incident. With no corroboration the judgment stays a suggestion.
 func observedEvidence(refs []string, byRef map[string]agent.Step, other, investigated incidents.Incident) *incidents.Reason {
-	otherNames := incidents.ExactObjectNames(other.Labels, other.Object)
-	if len(otherNames) == 0 {
+	peer, main := incidentScope(other), incidentScope(investigated)
+	if len(peer.names) == 0 {
 		return nil
 	}
-	investigatedNames := incidents.ExactObjectNames(investigated.Labels, investigated.Object)
 	for _, ref := range refs {
 		step, ok := byRef[ref]
 		if !ok {
 			continue
 		}
 		source, ok := origin(step, byRef)
-		if !ok || !observes(source) {
+		if !ok || !observes(source) || !peer.overlaps(source.Span) || !main.overlaps(source.Span) {
 			continue
 		}
-		if observedInScope(source, other.Labels, otherNames) &&
-			(len(investigatedNames) == 0 || observedInScope(source, investigated.Labels, investigatedNames)) {
+		if source.Span == nil && (!peer.start.IsZero() || !main.start.IsZero()) {
+			continue
+		}
+		if peer.matches(source.Targets) && (len(main.names) == 0 || main.matches(source.Targets)) {
 			return &incidents.Reason{Code: incidents.EvidenceObserved, Params: map[string]any{"ref": ref, "tool": source.Name}}
 		}
 	}
@@ -72,31 +73,25 @@ func observedEvidence(refs []string, byRef map[string]agent.Step, other, investi
 }
 
 func observedInScope(source agent.Step, labels map[string]string, names []string) bool {
-	source.Targets = slices.DeleteFunc(slices.Clone(source.Targets), func(target agent.Target) bool {
-		for label, value := range target.Labels {
-			if !incidents.IsScopeLabel(label) {
-				continue
-			}
-			observed, expected := strings.TrimSpace(value), strings.TrimSpace(labels[label])
-			if observed != "" && expected != "" && observed != expected {
-				return true
-			}
-		}
-		return false
-	})
-	return slices.ContainsFunc(observedNames(source), func(name string) bool { return slices.Contains(names, name) })
+	return (EvidenceScope{names: names, labels: labels}).matches(source.Targets)
 }
 
-// saveRelated stores the submitted judgments. An outside incident judged related is attached only
-// with fusion evidence to a member or a cited observation naming both objects when known. It is
-// proposed otherwise, and suggestOnly limits all group changes to suggestions.
-// In that case written lists the incidents whose submitted judgments were inserted.
-func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (unaccounted, unaccountedOutside int, written []int64) {
+// pendingJudgments holds only decisions made from the run. Membership, any competing
+// investigation and fusion evidence are checked again under the groups' lock at publication.
+type pendingJudgments struct {
+	groupID, investigated int64
+	entries               []relatedEntry
+	inGroup, attachable   map[int64]bool
+	byRef                 map[string]agent.Step
+	suggestOnly           bool
+}
+
+func prepareRelated(final json.RawMessage, steps []agent.Step, run *concurrentRun, suggestOnly bool) (pendingJudgments, []Gap) {
 	entries := decodeRelated(final, run)
 	view, ok := run.latest()
 	known := run.shown()
 	if !ok && len(known) == 0 {
-		return 0, 0, nil
+		return pendingJudgments{}, nil
 	}
 	inGroup := map[int64]bool{}
 	for _, a := range view.InGroup {
@@ -127,6 +122,7 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 		seen[e.IncidentID] = true
 		valid = append(valid, e)
 	}
+	var unaccounted, unaccountedOutside int
 	missingMemberReasonCode := "not_accounted"
 	if suggestOnly {
 		missingMemberReasonCode = "not_assessed"
@@ -143,84 +139,139 @@ func (m *Module) saveRelated(ctx context.Context, reportID int64, final json.Raw
 			unaccountedOutside++
 		}
 	}
-	// The incident investigated, for an observation to name; when it cannot be read no observation counts.
-	var investigatedInc incidents.Incident
-	investigatedRead := false
-	if m.incidents != nil && slices.ContainsFunc(valid, func(e relatedEntry) bool {
-		return !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom)
-	}) {
-		if inc, err := m.incidents.Incident(ctx, view.Investigated); err == nil {
-			investigatedInc, investigatedRead = inc, true
+	var gaps []Gap
+	if unaccounted > 0 && !suggestOnly {
+		gaps = append(gaps, Gap{Code: "group_unaccounted", Params: map[string]any{"count": unaccounted}})
+	}
+	if unaccountedOutside > 0 {
+		gaps = append(gaps, Gap{Code: "outside_unaccounted", Params: map[string]any{"count": unaccountedOutside}})
+	}
+	attachable := map[int64]bool{}
+	if !suggestOnly && view.GroupID != 0 {
+		for _, e := range valid {
+			if !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom) && run.prefetched(e.IncidentID) {
+				attachable[e.IncidentID] = true
+			}
 		}
 	}
-	for _, e := range valid {
+	return pendingJudgments{
+		groupID: view.GroupID, investigated: view.Investigated, entries: valid, inGroup: inGroup,
+		attachable: attachable, byRef: byRef, suggestOnly: suggestOnly,
+	}, gaps
+}
+
+// saveRelated commits judgments, any resulting moves and the covered reports with the
+// investigation itself. For recovered drafts only the submitted judgments count as seen.
+func (m *Module) saveRelated(ctx context.Context, tx pgx.Tx, reportID int64, p pendingJudgments, attach incidents.InvestigationAttach) ([]int64, error) {
+	var investigated incidents.Incident
+	episodes := map[int64]time.Time{}
+	if attach != nil {
+		var err error
+		investigated, err = m.incidents.IncidentIn(ctx, tx, p.investigated)
+		if err != nil && !errors.Is(err, incidents.ErrNotFound) {
+			return nil, err
+		}
+		if len(p.attachable) > 0 {
+			// Reopenings keep the incident ID. Check both current episodes under
+			// the groups' lock, including a recurrence since the prefetch.
+			ids := []int64{p.investigated}
+			for id := range p.attachable {
+				ids = append(ids, id)
+			}
+			rows, err := tx.Query(ctx, `SELECT incident_id, max(started_at) FROM incident_episodes
+				WHERE incident_id = ANY($1) GROUP BY incident_id`, ids)
+			if err != nil {
+				return nil, fmt.Errorf("read related episodes: %w", err)
+			}
+			var id int64
+			var at time.Time
+			if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error {
+				episodes[id] = at
+				return nil
+			}); err != nil {
+				return nil, fmt.Errorf("read related episodes: %w", err)
+			}
+			investigated.StartedAt = cmp.Or(episodes[p.investigated], investigated.StartedAt)
+		}
+	}
+	var written []int64
+	for _, e := range p.entries {
+		id := e.IncidentID
+		var inc incidents.Incident
 		effect := ""
-		var sourceGroup int64
-		incidentID := e.IncidentID
-		refs, _ := json.Marshal(orEmpty(e.Refs))
-		reason := textutil.ClipRunes(e.Reason, maxText)
 		switch {
-		case view.GroupID == 0:
-		case inGroup[e.IncidentID] && e.Relation == RelationUnrelated:
+		case p.groupID == 0:
+		case p.inGroup[id] && e.Relation == RelationUnrelated:
 			effect = "suggest_remove"
-		case !inGroup[e.IncidentID] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
+		case !p.inGroup[id] && (e.Relation == RelationCause || e.Relation == RelationSymptom):
 			effect = "suggest_attach"
 			if m.incidents != nil {
-				inc, incErr := m.incidents.Incident(ctx, e.IncidentID)
-				sourceGroup = inc.GroupID
-				if !suggestOnly && run.prefetched(e.IncidentID) {
-					group, groupErr := m.incidents.GroupOf(ctx, view.Investigated)
-					reports, reportsErr := groupReports(ctx, m.pool, 0, []int64{e.IncidentID})
-					if incErr == nil && inc.Status != incidents.StatusClosed && groupErr == nil && group != nil && group.ID == view.GroupID &&
-						reportsErr == nil && !slices.ContainsFunc(reports, func(r groupReport) bool { return r.Status == StatusInvestigating }) {
-						var observed *incidents.Reason
-						if investigatedRead {
-							observed = observedEvidence(e.Refs, byRef, inc, investigatedInc)
-						}
-						_, err := m.incidents.AttachByInvestigation(ctx, e.IncidentID, view.GroupID, reportID, e.Relation, observed, func(tx pgx.Tx, attached bool, fromGroup int64, evidence incidents.Reason) error {
-							if attached {
-								effect = "attached"
-								if err := auth.AuditDetailIn(ctx, tx, investigator.Username, "incident.group_attach_ai",
-									fmt.Sprintf("incident:%d group:%d->%d", incidentID, fromGroup, view.GroupID),
-									map[string]any{"report": reportID, "relation": e.Relation, "reason": reason, "evidence": evidence}); err != nil {
-									return err
-								}
-							}
-							if _, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, source_group)
-								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id) DO NOTHING`,
-								reportID, incidentID, view.GroupID, inGroup[incidentID],
-								e.Relation, reason, e.ReasonCode, string(refs), effect, sourceGroup); err != nil {
-								return fmt.Errorf("save related judgment: %w", err)
-							}
-							if attached {
-								if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
-									WHERE incident_id = $1 AND trigger = 'auto' AND status = 'queued'`,
-									e.IncidentID, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", view.GroupID)); err != nil {
-									return fmt.Errorf("skip covered investigation: %w", err)
-								}
-							}
-							return nil
-						})
-						if err == nil {
-							continue
-						}
-						m.log.Warn("attach incident judged related", "report", reportID, "incident", e.IncidentID, "error", err)
-						effect = "suggest_attach"
-					}
+				var err error
+				inc, err = m.incidents.IncidentIn(ctx, tx, id)
+				if err != nil && !errors.Is(err, incidents.ErrNotFound) {
+					return nil, err
 				}
 			}
 		}
-		tag, err := m.pool.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, source_group)
+		refs, _ := json.Marshal(orEmpty(e.Refs))
+		reason := textutil.ClipRunes(e.Reason, maxText)
+		tag, err := tx.Exec(ctx, `INSERT INTO investigation_related (report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, source_group)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (report_id, incident_id) DO NOTHING`,
-			reportID, incidentID, view.GroupID, inGroup[incidentID],
-			e.Relation, reason, e.ReasonCode, string(refs), effect, sourceGroup)
+			reportID, id, p.groupID, p.inGroup[id], e.Relation, reason, e.ReasonCode, string(refs), effect, inc.GroupID)
 		if err != nil {
-			m.log.Warn("save related judgment", "report", reportID, "incident", e.IncidentID, "error", err)
-		} else if suggestOnly && tag.RowsAffected() > 0 && seen[incidentID] {
-			written = append(written, incidentID)
+			return nil, fmt.Errorf("save related judgment: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			continue // A judgment from an earlier version may already have been acted upon.
+		}
+		if p.suggestOnly && e.ReasonCode == "" {
+			written = append(written, id)
+		}
+		if attach == nil || !p.attachable[id] || investigated.GroupID != p.groupID || inc.ID == 0 || inc.Status == incidents.StatusClosed {
+			continue
+		}
+		inc.StartedAt = cmp.Or(episodes[id], inc.StartedAt)
+		observed := observedEvidence(e.Refs, p.byRef, inc, investigated)
+		if len(e.Refs) > 0 && observed == nil {
+			// An uncorroborated citation stays a suggestion even if fusion
+			// could otherwise attach the pair using topology alone.
+			continue
+		}
+		// Serialize with claim: one active report per incident. Never move a running
+		// automatic investigation or skip a manual one.
+		var status string
+		err = tx.QueryRow(ctx, `SELECT status FROM investigation_reports WHERE incident_id = $1
+			AND trigger = 'auto' AND status IN ('queued', 'investigating') FOR UPDATE`, id).Scan(&status)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("lock related investigation: %w", err)
+		}
+		if status == StatusInvestigating {
+			continue
+		}
+		fromGroup, evidence, err := attach(tx, id, p.groupID, reportID, e.Relation, observed)
+		if err != nil {
+			return nil, fmt.Errorf("attach incident judged related: %w", err)
+		}
+		if evidence == nil {
+			continue
+		}
+		if err := auth.AuditDetailIn(ctx, tx, investigator.Username, "incident.group_attach_ai",
+			fmt.Sprintf("incident:%d group:%d->%d", id, fromGroup, p.groupID),
+			map[string]any{"report": reportID, "relation": e.Relation, "reason": reason, "evidence": evidence}); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE investigation_related SET effect = 'attached' WHERE report_id = $1 AND incident_id = $2`, reportID, id); err != nil {
+			return nil, fmt.Errorf("mark related judgment attached: %w", err)
+		}
+		if status == StatusQueued {
+			if _, err := tx.Exec(ctx, `UPDATE investigation_reports SET status = 'skipped', reason_code = 'covered', reason = $2, finished_at = now()
+				WHERE incident_id = $1 AND trigger = 'auto' AND status = 'queued'`,
+				id, fmt.Sprintf("已并入故障组 #%d，由该组的调查覆盖", p.groupID)); err != nil {
+				return nil, fmt.Errorf("skip covered investigation: %w", err)
+			}
 		}
 	}
-	return unaccounted, unaccountedOutside, written
+	return written, nil
 }
 
 const judgmentColumns = `report_id, incident_id, group_id, in_group, relation, reason, reason_code, refs, effect, decision, decided_by_name, decided_at, created_at`
@@ -320,6 +371,13 @@ func (m *Module) decide(w http.ResponseWriter, r *http.Request, user auth.User, 
 	decision := map[string]string{"accept": "accepted", "dismiss": "dismissed", "revert": "reverted"}[action]
 	errStale := errors.New("这条建议记录不全，已过时，请重新判断")
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		// Publication takes the groups' lock before writing judgments. Take it in
+		// the same order here when the decision also changes group membership.
+		if m.incidents != nil && action != "dismiss" {
+			if err := m.incidents.LockGroupsIn(ctx, tx); err != nil {
+				return err
+			}
+		}
 		var groupID, sourceGroup int64
 		var effect string
 		if err := tx.QueryRow(ctx, `SELECT group_id, source_group, effect FROM investigation_related

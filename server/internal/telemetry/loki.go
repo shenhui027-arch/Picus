@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -107,7 +108,13 @@ func (m *Module) lokiGet(ctx context.Context, path string, params url.Values) (s
 
 func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
 
-// logEntry is one [nanoseconds, line, (structured metadata)] tuple; the metadata is already in the stream labels.
+type lokiStream struct {
+	Stream map[string]string `json:"stream"`
+	Values []logEntry        `json:"values"`
+}
+
+// Loki normally folds metadata into stream labels. With categorize-labels it
+// can return different metadata for every [nanoseconds, line, fields] tuple.
 type logEntry struct {
 	ns       int64
 	line     string
@@ -132,10 +139,27 @@ func (e *logEntry) UnmarshalJSON(data []byte) error {
 	}
 	e.ns = ns
 	if len(parts) > 2 {
-		// Some Loki versions return structured metadata in the tuple as well as the stream form.
-		_ = json.Unmarshal(parts[2], &e.metadata)
+		var fields struct {
+			Structured map[string]string `json:"structuredMetadata"`
+		}
+		if err := json.Unmarshal(parts[2], &fields); err == nil && fields.Structured != nil {
+			e.metadata = fields.Structured
+		} else if err := json.Unmarshal(parts[2], &e.metadata); err != nil {
+			// Keep accepting flat string maps, never a partially decoded object.
+			e.metadata = nil
+		}
 	}
 	return json.Unmarshal(parts[1], &e.line)
+}
+
+func (e logEntry) labels(stream map[string]string) map[string]string {
+	if len(e.metadata) == 0 {
+		return stream
+	}
+	// Only the tuple owns this map. Preserve stream labels and Loki's
+	// separate *_extracted names for conflicting metadata.
+	maps.Copy(e.metadata, stream)
+	return e.metadata
 }
 
 type logItem struct {
@@ -177,7 +201,8 @@ func (l lokiLogs) search(w http.ResponseWriter, r *http.Request) {
 		matchers = append(matchers, `deployment_environment=`+strconv.Quote(env))
 	}
 	logql := "{" + strings.Join(matchers, ",") + "}"
-	if host := strings.TrimSpace(q.Get("host")); host != "" {
+	host := strings.TrimSpace(q.Get("host"))
+	if host != "" {
 		logql += ` | host_name=` + strconv.Quote(host)
 	}
 	if lvl := strings.TrimSpace(q.Get("level")); lvl != "" {
@@ -192,16 +217,18 @@ func (l lokiLogs) search(w http.ResponseWriter, r *http.Request) {
 	cloned := r.Clone(r.Context())
 	nq := cloned.URL.Query()
 	nq.Set("query", logql)
+	if host != "" {
+		nq.Set("loki_host_scope", "1")
+	}
 	cloned.URL.RawQuery = nq.Encode()
 	l.query(w, cloned)
 }
 
-// lokiHostQuery translates Picus's exact host scope just before execution.
-// Only the first stage after a selector is eligible: parsed fields, compound
-// filters and line contents must retain their native LogQL semantics.
+// Only Picus-generated host filters opt in. Identical handwritten LogQL stays
+// native. Validate the generated stage before changing the upstream query.
 // Continuation reads need the host stage alone, without keyword filters.
-func lokiHostQuery(query string) (upstream, hostStage string) {
-	if !strings.Contains(query, ` | host_name="`) {
+func lokiHostQuery(r *http.Request, query string) (upstream, hostStage string) {
+	if r.URL.Query().Get("loki_host_scope") != "1" {
 		return query, ""
 	}
 	selector := logSampleSelector(query)
@@ -247,7 +274,9 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	cursor, err := readPageCursor[logCursor](r, &tr, lokiSource, query, "")
+	// Keep the public query and the effective host scope bound to every page.
+	upstream, hostStage := lokiHostQuery(r, query)
+	cursor, err := readPageCursor[logCursor](r, &tr, lokiSource, query, hostStage)
 	if err == nil && r.URL.Query().Get("cursor") != "" {
 		end := cursor.Position.EndNs
 		if end < tr.start.UnixNano() || end > tr.end.UnixNano() {
@@ -264,9 +293,8 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	position := cursor.Position
-	query, _ = lokiHostQuery(query)
 	fetchLimit := min(lokiPage, limit+len(position.Seen)+1)
-	items, label, err := m.readLogItems(ctx, query, tr, fetchLimit)
+	items, label, err := m.readLogItems(ctx, upstream, tr, fetchLimit)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
 		return
@@ -298,7 +326,7 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tr.end = time.Unix(0, position.EndNs)
-		older, _, err := m.readLogItems(ctx, query, tr, limit+1-tied)
+		older, _, err := m.readLogItems(ctx, upstream, tr, limit+1-tied)
 		if err != nil {
 			m.fail(w, r, lokiSource, err)
 			return
@@ -327,13 +355,17 @@ func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, limit int) ([]logItem, string, error) {
+func (m *Module) readLokiStreams(ctx context.Context, query string, tr timeRange, limit int, forward bool) ([]lokiStream, string, error) {
+	direction := "backward"
+	if forward {
+		direction = "forward"
+	}
 	resultType, raw, label, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query":     {query},
 		"start":     {nanos(tr.start)},
 		"end":       {nanos(tr.end)},
 		"limit":     {strconv.Itoa(limit)},
-		"direction": {"backward"},
+		"direction": {direction},
 	})
 	if err != nil {
 		return nil, "", err
@@ -341,26 +373,32 @@ func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, l
 	if resultType != "streams" {
 		return nil, "", badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana")
 	}
-	var streams []struct {
-		Stream map[string]string `json:"stream"`
-		Values []logEntry        `json:"values"`
-	}
+	var streams []lokiStream
 	if err := json.Unmarshal(raw, &streams); err != nil {
 		return nil, "", &badResponseError{err}
+	}
+	return streams, label, nil
+}
+
+func (m *Module) readLogItems(ctx context.Context, query string, tr timeRange, limit int) ([]logItem, string, error) {
+	streams, label, err := m.readLokiStreams(ctx, query, tr, limit, false)
+	if err != nil {
+		return nil, "", err
 	}
 	var items []logItem
 	serviceLabel := m.lokiServiceLabel(ctx)
 	var order []int64 // nanosecond timestamps, parallel to items, for sorting
 	for _, stream := range streams {
 		for _, entry := range stream.Values {
+			labels := entry.labels(stream.Stream)
 			items = append(items, logItem{
 				Time:    nsToMs(entry.ns),
 				Line:    entry.line,
-				Level:   logLevel(stream.Stream),
-				Service: stream.Stream[serviceLabel],
-				Host:    cmp.Or(stream.Stream["host_name"], entry.metadata["host_name"], stream.Stream["host"], entry.metadata["host"]),
-				Labels:  stream.Stream,
-				TraceID: logTraceID(stream.Stream, entry.metadata, entry.line),
+				Level:   logLevel(labels),
+				Service: labels[serviceLabel],
+				Host:    cmp.Or(labels["host_name"], labels["host"]),
+				Labels:  labels,
+				TraceID: logTraceID(labels, nil, entry.line),
 				ns:      entry.ns,
 			})
 			order = append(order, entry.ns)
@@ -440,7 +478,7 @@ func (l lokiLogs) volume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	step := max(1, (tr.seconds()+volumeBuckets-1)/volumeBuckets)
-	query, _ = lokiHostQuery(query)
+	query, _ = lokiHostQuery(r, query)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	// A point at t counts (t-step, t], so the first evaluation is one step in: starting at the range
@@ -548,7 +586,7 @@ func (l lokiLogs) facets(w http.ResponseWriter, r *http.Request) {
 		{"detected_level", "级别"},
 	}
 	facets := make([]facet, len(facetFields))
-	query, _ = lokiHostQuery(query)
+	query, _ = lokiHostQuery(r, query)
 	group, groupCtx := errgroup.WithContext(ctx)
 	for i, field := range facetFields {
 		group.Go(func() error {

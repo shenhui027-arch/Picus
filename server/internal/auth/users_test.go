@@ -207,7 +207,7 @@ func TestAuditLogFiltersByPrefixAndTime(t *testing.T) {
 	}
 }
 
-// Approvers are the enabled accounts at operator or above, and nobody else.
+// Approvers must also be able to act without first changing their password.
 func TestApproversAreEnabledOperatorsAndAdmins(t *testing.T) {
 	ctx := context.Background()
 	service, actor, ops := usersFixture(t, "operator")
@@ -228,6 +228,12 @@ func TestApproversAreEnabledOperatorsAndAdmins(t *testing.T) {
 			out = append(out, u.Username)
 		}
 		return out
+	}
+	if got := names(); len(got) != 1 || got[0] != "admin" {
+		t.Fatalf("approvers before password change %v", got)
+	}
+	if err := service.ChangePassword(ctx, ops.User, "", "secret-1", "chosen-by-ops"); err != nil {
+		t.Fatal(err)
 	}
 	if got := names(); len(got) != 2 || got[0] != "admin" || got[1] != "ops" {
 		t.Fatalf("approvers %v", got)

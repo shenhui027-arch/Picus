@@ -43,6 +43,14 @@
     "running": "巡檢中",
     "failed": "執行失敗"
   },
+  "progress": {
+    "requested": "請求裝置",
+    "completed": "已完成",
+    "covered": "已覆蓋",
+    "skipped": "已跳過",
+    "failed": "執行失敗",
+    "coverageHint": "裝置至少返回一項有效讀數就算已覆蓋，讀數超出閾值也計入。"
+  },
   "counts": {
     "fail": "{{count}} 項失敗",
     "warn": "{{count}} 項警告",
@@ -127,7 +135,7 @@
   "summary": {
     "running": "正在巡檢…",
     "failed": "這次巡檢沒有完成",
-    "empty": "沒有可巡檢的裝置",
+    "empty": "沒有返回檢查結果",
     "allOk": "全部 {{count}} 項正常",
     "join": "，",
     "manual": "{{name}} 手動執行",
@@ -153,6 +161,7 @@
     "schedule": "定時"
   },
   "drawer": {
+    "archived": "已歸檔",
     "views": "檢視",
     "report": "報告",
     "history": "歷史",
@@ -180,10 +189,13 @@
     },
     "devices": "裝置範圍",
     "someDevices": "指定裝置",
+    "findDevice": "按裝置名稱或 ID 搜尋",
+    "selected": "已選 {{total}} 台",
+    "offPage": "本頁以外已選裝置（{{total}}）",
+    "noMatches": "沒有匹配的裝置",
     "noDevices": "還沒有接入裝置",
     "pickDevice": "至少選一台裝置",
     "offline": "離線",
-    "removed": "已移除",
     "tooManyTargets": "最多填寫 {{max}} 個",
     "invalidUnit": "服務名格式不對，例如 nginx.service",
     "invalidEndpoint": "請按 域名:埠 填寫，例如 example.com:443",
@@ -192,12 +204,12 @@
     "create": "建立",
     "save": "儲存",
     "cancel": "取消",
-    "delete": "刪除",
-    "deleteTitle": "刪除「{{name}}」？",
-    "deleteText": "任務和它的全部歷史報告會一併刪除，無法恢復。已轉成的事件不受影響。",
+    "archive": "歸檔",
+    "archiveTitle": "歸檔「{{name}}」？",
+    "archiveText": "歸檔後不再自動巡檢，也無法編輯、啟用或手動執行。已排隊和執行中的巡檢會繼續。原連結仍可檢視歷史報告。報告通常在執行完成 90 天后清理，受引用保護的報告會保留。",
     "created": "已建立「{{name}}」",
     "saved": "已儲存「{{name}}」",
-    "deleted": "已刪除「{{name}}」",
+    "archived": "已歸檔「{{name}}」",
     "certScope": "每台機器只會連線它自己允許的地址（Edge 的 --inspect-cert-targets，本機地址總是允許），其餘顯示為不允許。"
   },
   "errors": {

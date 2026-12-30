@@ -208,7 +208,7 @@ func (e *vectorEnv) action(name, body string) int {
 
 func (e *vectorEnv) space(state string) embeddingSpace {
 	e.t.Helper()
-	spaces, err := e.module.loadSpaces(e.t.Context())
+	spaces, err := loadSpaces(e.t.Context(), e.pool)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -456,6 +456,40 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 		_ = e.pool.QueryRow(t.Context(), `SELECT last_error FROM knowledge_embedding_spaces WHERE last_error LIKE 'embedding %' LIMIT 1`).Scan(&shown)
 		t.Fatalf("the space still shows the service's old trouble after it recovered: %q", shown)
 	}
+}
+
+func TestFusionBalancesDocumentCoverageAndPassageStrength(t *testing.T) {
+	keyword := []docHit{
+		{documentID: 1, score: 5}, {documentID: 2, score: 4}, {documentID: 3, score: 3},
+		{documentID: 4, score: 2}, {documentID: 5, score: 1}, {documentID: 6, score: 1},
+	}
+	vectors := []vectorHit{
+		{documentID: 6}, {documentID: 1}, {documentID: 2},
+		{documentID: 5}, {documentID: 3}, {documentID: 4},
+	}
+	check := func(want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, hit := range fuse(keyword, vectors, 0) {
+			got = append(got, hit.documentID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("fused documents = %v, want %v", got, want)
+		}
+	}
+	// Strong semantic evidence can lift a document past several keyword hits.
+	check(1, 2, 6, 3, 5, 4)
+	// Same route ranks, but document 4 now has the strongest matching passage.
+	keyword[3].score = 10
+	check(1, 2, 6, 3, 4, 5)
+	// A high score on a short passage cannot reverse the preference of both
+	// routes for documents matching all keywords in the same section.
+	keyword[3].score = 2
+	keyword[5].score = 10
+	for i := range vectors {
+		vectors[i].documentID = keyword[i].documentID
+	}
+	check(1, 2, 3, 4, 5, 6)
 }
 
 // Results say which path found them and how much of the knowledge base the vectors cover; nothing

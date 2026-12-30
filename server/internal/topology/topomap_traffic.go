@@ -212,7 +212,8 @@ func mapClientOnly(g *graph, n *gnode, process string) bool {
 		}
 	}
 	if host := g.ownerHost(n.row.ID); host != nil {
-		if host.row.Attrs[discover.AttrListenersMissing] == true || host.row.Attrs["listeners_truncated"] == true ||
+		if host.row.Attrs[discover.AttrListenersMissing] == true || host.row.Attrs[discover.AttrListenersTruncated] == true ||
+			host.row.Attrs[discover.AttrListenersIncomplete] == true ||
 			instancePortNumber(host.row.Attrs[discover.AttrUnrecognizedDropped]) > 0 {
 			return false
 		}

@@ -268,7 +268,7 @@ type EmbeddingConfig struct {
 // is disabled; ErrHostNotConfirmed when the provider's host is not the confirmed one;
 // ErrKeyLost when the key cannot be opened. It sends nothing.
 func (s *Service) Embedding(ctx context.Context) (EmbeddingConfig, error) {
-	return s.embeddingModel(ctx, 0, nil)
+	return s.EmbeddingIn(ctx, s.pool, 0, nil)
 }
 
 // EmbeddingHost reads the default embedding provider's current host without opening its key or
@@ -293,17 +293,19 @@ func (s *Service) EmbeddingHost(ctx context.Context) (string, error) {
 // probes. Callers must match its host and model to that space; the host was confirmed when its
 // model became the default. Disabling that model stops knowledge from being sent to its host.
 func (s *Service) EmbeddingModel(ctx context.Context, id int64, dimensions int) (EmbeddingConfig, error) {
-	return s.embeddingModel(ctx, id, &dimensions)
+	return s.EmbeddingIn(ctx, s.pool, id, &dimensions)
 }
 
-func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int) (EmbeddingConfig, error) {
+// EmbeddingIn loads the default (id 0, nil dimensions) or an existing space's model
+// on the caller's database session, including the optional batch provider.
+func (s *Service) EmbeddingIn(ctx context.Context, db Querier, id int64, dimensions *int) (EmbeddingConfig, error) {
 	var cfg EmbeddingConfig
 	var baseURL, confirmedHost string
 	var sealed []byte
 	var providerID int64
 	var batchID *int64
 	var batchConfirmedHost string
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, m.input_limit_source, p.api_key, COALESCE(d.confirmed_host, ''),
 		       m.query_prefix, m.document_prefix, m.provider_id, d.batch_model_id, COALESCE(d.batch_confirmed_host, '')
 		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
@@ -336,7 +338,7 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	if dimensions == nil && batchID != nil {
 		var batchURL, batchModel string
 		var batchSealed []byte
-		err := s.pool.QueryRow(ctx, `
+		err := db.QueryRow(ctx, `
 			SELECT p.base_url, p.api_key, m.model FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
 			 WHERE m.id = $1 AND m.provider_id <> $2 AND m.capability = 'embedding'
 			   AND m.enabled AND p.enabled AND p.kind = 'openai'`, *batchID, providerID).

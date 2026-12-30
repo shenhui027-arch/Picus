@@ -11,11 +11,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/managed"
+	"picus/internal/store"
+	"picus/internal/testdb"
 )
 
 // fixedPlatform is a platform that takes every card and, when fixed is set, can update none.
@@ -332,16 +336,16 @@ func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 	}
 	if err == nil {
 		err = testPool.QueryRow(ctx, `WITH c AS (INSERT INTO notify_channels (name, kind, target_hint, credentials)
-			VALUES ('bot', 'imbot', 'imbot://bot/dingtalk/chat-1', '') RETURNING id)
-			INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message)
-			SELECT id, 'created', $1, '磁盘告警', jsonb_build_object('incident', jsonb_build_object('title', '磁盘告警',
+			VALUES ('bot', 'imbot', 'imbot://dingtalk/chat-1', '') RETURNING id)
+			INSERT INTO notify_deliveries (channel_id, event, incident_id, cycle_id, status, title, message)
+			SELECT id, 'created', $1, $2, 'sent', '磁盘告警', jsonb_build_object('incident', jsonb_build_object('title', '磁盘告警',
 				'activity', jsonb_build_object('id', $2::bigint))) FROM c RETURNING id`, incidentID, cycleID).Scan(&deliveryID)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := bot.Deliver(ctx, deliveryID, DingTalk, "chat-1", incidentID, "", ""); err != nil {
+		if err := bot.Deliver(ctx, deliveryID, "incident-card", DingTalk, "chat-1", incidentID, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -360,8 +364,61 @@ func TestAFixedAlertCardIsNotSentAgain(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT message_ref, cycle_id, final FROM imbot_cards`).Scan(&ref, &cardCycle, &final); err != nil {
 		t.Fatal(err)
 	}
-	if len(conn.keys) != 1 || ref != "message-1" || cardCycle != cycleID || !final {
+	if len(conn.keys) != 1 || conn.keys[0] != "incident-card" || ref != "message-1" || cardCycle != cycleID || !final {
 		t.Fatalf("%d messages sent, tracking %q of cycle %d (want %d), final %v", len(conn.keys), ref, cardCycle, cycleID, final)
+	}
+}
+
+func TestQuarantineRestored(t *testing.T) {
+	db := testdb.New("imbot_restore")
+	defer db.Close()
+	pool := db.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	approvals := actions.New(pool, jobs.New(pool, log), oneDevice{}, noIncidents{}, log)
+	bot := New(pool, nil, Deps{Users: auth.NewService(pool), Approvals: approvals}, log)
+	conn := &fixedPlatform{}
+	bot.running[Feishu] = &running{cfg: config{Platform: Feishu, Enabled: true}, conn: conn}
+	if _, err := pool.Exec(ctx, `WITH approver AS (
+			INSERT INTO users (username, password_hash, role) VALUES ('approver', 'x', 'operator') RETURNING id
+		)
+		INSERT INTO imbot_bindings (platform, im_user_id, user_id) SELECT 'feishu', 'ou_restore', id FROM approver;
+		INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at)
+		SELECT 'diag.collect', '[]', 'low', 3, 'test', 'manual', 'requester', state, now() + interval '1 hour'
+		FROM (VALUES ('pending'), ('pending'), ('pending'), ('unknown')) r(state);
+		INSERT INTO imbot_cards (kind, ref_id, platform, im_user_id, message_ref, state, final, tried_at) VALUES
+			('approval', 1, 'feishu', 'ou_restore', 'pending:old', 'pending', false, now() - interval '2 hours'),
+			('approval', 3, 'feishu', 'ou_restore', 'live', 'pending', false, now() - interval '2 hours'),
+			('approval', 4, 'feishu', 'ou_restore', 'ended', 'approved', true, now() - interval '2 hours')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		for _, want := range []int64{2, 0} {
+			if n, err := QuarantineRestored(ctx, tx); err != nil || n != want {
+				return fmt.Errorf("retired %d cards, want %d, err %v", n, want, err)
+			}
+		}
+		_, err := store.RecordRestoreBoundary(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bot.cleanup(ctx)
+	if err := bot.resumeApprovalCards(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.syncOnce(ctx); err != nil || len(conn.cards) != 0 || len(conn.updates) != 0 {
+		t.Fatalf("snapshot sent %d cards and %d updates, err %v", len(conn.cards), len(conn.updates), err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE action_requests SET status = 'rejected' WHERE id = 3;
+		UPDATE imbot_cards SET tried_at = now() - interval '1 minute';
+		INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at)
+		VALUES ('diag.collect', '[]', 'low', 3, 'new', 'manual', 'requester', 'pending', now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.syncOnce(ctx); err != nil || len(conn.cards) != 1 || len(conn.updates) != 1 ||
+		len(conn.cards[0].Buttons) != 2 || conn.cards[0].Buttons[0].Token != "approval:5:approve" {
+		t.Fatalf("post-restore cards %+v, updates %+v, err %v", conn.cards, conn.updates, err)
 	}
 }
 

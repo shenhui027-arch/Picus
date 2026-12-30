@@ -218,6 +218,29 @@ func TestCompactByHand(t *testing.T) {
 	}
 }
 
+func TestCompactionDistinguishesMissingFromZeroOutput(t *testing.T) {
+	setup(t)
+	for _, missing := range []bool{true, false} {
+		answer := summaryText("摘要")
+		answer.Response.Usage = llm.Usage{InputTokens: 900, OutputMissing: missing}
+		testModels.set(llmtest.NewScripted(answer))
+		conv := newConversation(t, "alice")
+		fillHistory(t, conv.ID, "turn", 3, 10)
+		if status, body := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/compact", conv.ID), map[string]any{}); status != http.StatusOK {
+			t.Fatalf("compact: %d %s", status, body)
+		}
+		var in, out int
+		var complete bool
+		if err := testPool.QueryRow(t.Context(), `SELECT input_tokens, output_tokens, usage_complete
+			FROM assistant_compactions WHERE conversation_id = $1`, conv.ID).Scan(&in, &out, &complete); err != nil {
+			t.Fatal(err)
+		}
+		if in != 900 || out != 0 || complete == missing {
+			t.Fatalf("missing output %t: got input=%d output=%d complete=%t", missing, in, out, complete)
+		}
+	}
+}
+
 // Deleting a conversation deletes its summaries.
 func TestDeletingAConversationDeletesItsSummaries(t *testing.T) {
 	setup(t)

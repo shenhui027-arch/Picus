@@ -8,6 +8,7 @@ import { useComponents, useMe, useTimezone } from '../../lib/session';
 import { Button, buttonClass, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIngestStatus } from '../incidents/api';
+import { useRestartSummary } from '../restarts/api';
 import { useHomeAssets, useHomeChanges, useHomeIncidents, useHomeTodo } from './api';
 import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
@@ -15,6 +16,7 @@ import { ComponentsStrip } from './ComponentsStrip';
 import { CurrentPanel, RecentResolved } from './CurrentPanel';
 import { Dashboard } from './Dashboard';
 import { panelLink, SkeletonRows } from './parts';
+import { reading } from './readings';
 import { byPriority, situation, type Situation } from './situation';
 import { Tiles } from './Tiles';
 import { TodoPanel } from './TodoPanel';
@@ -120,25 +122,26 @@ function Watch({ anchor }: { anchor: string }) {
   const incidents = useHomeIncidents();
   const changes = useHomeChanges();
   const todo = useHomeTodo(!viewer);
+  const restarts = useRestartSummary(24);
   const components = useComponents();
   const ingest = useIngestStatus();
   const status = situation(incidents, components, ingest, assets);
   const todoEmpty = !!todo.data && !todo.isError && !todo.data.items?.length && !todo.data.sources?.some(source => source.state === 'error');
   const client = useQueryClient();
   const fetching = useIsFetching({ queryKey: ['home'] }) + useIsFetching({ queryKey: ['system-components'] })
-    + useIsFetching({ queryKey: ['incidents', 'ingest'] }) > 0;
+    + useIsFetching({ queryKey: ['incidents', 'ingest'] }) > 0 || restarts.isFetching;
   const refresh = () => {
     for (const queryKey of [['home'], ['system-components'], ['restarts', 'summary', 24], ['incidents', 'groups'], ['incidents', 'ingest']]) {
       void client.refetchQueries({ queryKey, type: 'active' });
     }
   };
-  const failed = incidents.isError || components.isError || ingest.isError || status.stale || incidents.data?.state === 'error'
+  const failed = incidents.isError || components.isError || ingest.isError || restarts.isError || status.stale || incidents.data?.state === 'error'
     || status.active?.findings_state === 'error' || status.assetGap
     || changes.isError || changes.data?.sources?.some(s => s.state === 'error')
     || (!viewer && (todo.isError || todo.data?.sources?.some(s => s.state === 'error')));
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const items = status.active?.items ?? [];
-  const showTodo = !viewer && !todoEmpty;
+  const showTodo = !viewer && !todoEmpty && reading(todo).state !== 'denied';
   useEffect(() => {
     if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'nearest' });
   }, [anchor, showTodo]);
@@ -166,7 +169,8 @@ function Watch({ anchor }: { anchor: string }) {
           </Tooltip>
         </header>
 
-        <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
+        <Tiles status={status} incidentSource={reading(incidents, { stale: status.stale, lastSuccessAt: updated, missing: status.state === 'failed' })}
+          assets={assets} todo={todo} components={components} restarts={restarts} viewer={viewer} showTodo={showTodo} />
         <div className="watch-streams">
           <section aria-label={t('current.title')}
             className={cx('watch-current @container', !showTodo && 'watch-wide')}>

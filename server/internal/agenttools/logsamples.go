@@ -21,6 +21,7 @@ import (
 )
 
 type templateEntry struct {
+	evidence rcaEvidenceScope
 	query    string
 	text     string
 	service  string
@@ -204,6 +205,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	resp = merged
 	out := struct {
 		telemetry.LogEvidence
+		rcaEvidenceScope
 		ID           string            `json:"id"`
 		Ref          string            `json:"ref"`
 		Template     string            `json:"template"`
@@ -217,7 +219,8 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		CommonLabels map[string]string `json:"common_labels,omitempty"`
 		Lines        []logSampleLine   `json:"lines"`
 	}{
-		ID: id, Ref: entry.key.ref, Template: redact.EvidenceText(entry.text), LogQL: resp.Query,
+		rcaEvidenceScope: entry.evidence,
+		ID:               id, Ref: entry.key.ref, Template: redact.EvidenceText(entry.text), LogQL: resp.Query,
 		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
 		Order:  a.Order, More: resp.More, Lines: []logSampleLine{},
 	}
@@ -234,6 +237,9 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	}
 	if len(spans) > 1 && a.Order == "peak" {
 		out.Note = appendLogNote(out.Note, "每个基线段单独找高峰，取匹配模板的样本数最多的一段；高峰排序会受读取上限影响。")
+	}
+	if out.ScopeUnverified {
+		out.Note = appendLogNote(out.Note, "日志作用域未确认，样本仅供参考。")
 	}
 	for _, item := range resp.Items {
 		if len(out.Lines) >= limit {
@@ -304,8 +310,8 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		summary = partialLogSummary("已取到"+summary, signal)
 	}
 	res, err := result(out, summary)
-	if err == nil && out.Returned > 0 {
-		res.Targets = appendTarget(nil, map[string]string{"service_name": entry.service})
+	if err == nil && out.Returned > 0 && !out.ScopeUnverified {
+		res.Targets = appendTarget(nil, out.serviceLabels(entry.service, ""))
 	}
 	if a.Window == "fault" {
 		return entry.fault.withSpan(res, err)

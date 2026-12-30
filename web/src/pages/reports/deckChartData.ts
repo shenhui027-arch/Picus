@@ -1,4 +1,5 @@
 import { formatExportInstant } from './format';
+import { chartSampling } from '../../ui/chart/seriesSampling';
 import type { ChartBlockData, ResolvedBlock } from './types';
 
 type Tone = 'ok' | 'warn' | 'danger' | 'muted' | 'info';
@@ -95,9 +96,13 @@ function scatter(d: ChartBlockData, title: string, unit: string): OfficeChart | 
 // Only project plots whose original measurements and visual meaning can be
 // represented in a native chart. Keep the static renderer for all others.
 export function editableChart(block: ResolvedBlock, zone: string, lookup?: Lookup): OfficeChart | undefined {
-  if (block.type !== 'chart' || !block.data || block.truncated || block.state === 'missing' || block.state === 'hidden') return;
+  if (block.type !== 'chart' || !block.data || block.state === 'missing' || block.state === 'hidden') return;
   const d = block.data as ChartBlockData;
   const kind = d.kind ?? 'line';
+  // The visible top N in a frozen BarList is a complete set of plotted bars.
+  // Keep those rows editable, with the original truncation flag and source line.
+  if (block.truncated && !(kind === 'bar' && d.orientation === 'horizontal' && !d.stack &&
+    block.refs?.length === 1 && block.refs[0].startsWith('display:'))) return;
   const bar = kind === 'bar' || kind === 'stacked_bar';
   if ((!bar && d.stack) || d.axis_units || d.annotations?.length || d.highlight || d.threshold ||
       d.thresholds?.length || d.coverage?.partial || d.scale || d.palette === 'signals') return;
@@ -128,6 +133,10 @@ export function editableChart(block: ResolvedBlock, zone: string, lookup?: Looku
   if ((kind !== 'line' && kind !== 'area') || d.time_x === false || !series.length || series.length > 8) return;
   const points = series[0].points;
   if (!points || points.length < 2 || points.length > 1000) return;
+  // Native Office lines connect every worksheet row. Never bridge a source
+  // gap or turn two legacy observations into a continuous interval.
+  const sampling = chartSampling(d);
+  if (sampling.notice === 'gaps' || sampling.series.some(s => s.breakAfter.size)) return;
   const step = points[1][0] - points[0][0];
   if (step < 1000 || !points.every(([at], i) => at === points[0][0] + step * i)) return;
   const labels = points.map(([at]) => formatExportInstant(at, zone));

@@ -135,7 +135,7 @@ func (m *Module) runSNMP(ctx context.Context, force bool) {
 	if len(enabled) == 0 {
 		return
 	}
-	list, listErr := m.devices.Devices(ctx)
+	list, listErr := m.devices.TopologyDevices(ctx)
 	byID := map[int64]devices.Device{}
 	for _, d := range list {
 		byID[d.ID] = d

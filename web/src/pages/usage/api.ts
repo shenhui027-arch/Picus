@@ -20,7 +20,15 @@ export interface CurrencyCost {
   cache_savings: number | null;
 }
 
+export interface UsageCoverage {
+  reported_calls: number;
+  missing_calls: number;
+  estimated_input_tokens: number;
+  reported_ratio: number | null;
+}
+
 export interface DashboardTotals {
+  usage_coverage?: UsageCoverage;
   runs: number;
   model_runs?: number;
   calls: number;
@@ -60,6 +68,7 @@ export interface PricingCoverage {
 }
 
 export interface DashboardDailyPoint {
+  usage_coverage?: UsageCoverage;
   date: string;
   input: number;
   cache_read: number;
@@ -82,6 +91,7 @@ export interface DashboardDailyPoint {
 }
 
 export interface DashboardByKind {
+  usage_coverage?: UsageCoverage;
   kind: string;
   runs: number;
   calls: number;
@@ -104,6 +114,7 @@ export interface DashboardModelCost {
 }
 
 export interface DashboardByModel {
+  usage_coverage?: UsageCoverage;
   model: string;
   model_id: number | null;
   pricing_status: 'priced' | 'partial' | 'unpriced' | 'unmatched' | 'ambiguous';
@@ -131,6 +142,7 @@ export interface DashboardByModel {
 }
 
 export interface DashboardByUser {
+  usage_coverage?: UsageCoverage;
   key: string;
   username: string;
   actor_type: 'human' | 'system_investigation' | 'system_workflow' | 'system';
@@ -194,6 +206,7 @@ export interface UsageDashboardReport {
 }
 
 export interface UsageHeatmapCell {
+  usage_coverage?: UsageCoverage;
   dow: number;
   hour: number;
   calls: number;
@@ -210,6 +223,7 @@ export interface UsageHeatmapResponse {
 }
 
 export interface UsageRunItem {
+  usage_coverage?: UsageCoverage;
   id: number;
   kind: string;
   status: string;
@@ -414,6 +428,19 @@ export function useInvestigationAnalytics(days: AiAnalyticsDays, tz: string, ena
 }
 
 // --- Pure formatting & honest aggregation helpers ---
+
+// A call can report just one side. Keep every known subtotal even at 0% full coverage.
+export function reportedTokens(value: number, coverage?: UsageCoverage): number | null {
+  return value === 0 && coverage?.missing_calls ? null : value;
+}
+
+export function formatCoverage(ratio: number | null) {
+  if (ratio === null) return '—';
+  const rounded = Math.round(ratio * 100);
+  if (rounded === 100 && ratio < 1) return '<100%';
+  if (rounded === 0 && ratio > 0) return '>0%';
+  return formatPct(ratio, 0);
+}
 
 export function formatCompactTokens(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';

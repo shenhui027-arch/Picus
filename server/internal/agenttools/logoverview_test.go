@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -50,6 +51,41 @@ func TestGeneratedLogScopesUseDetectedLabel(t *testing.T) {
 	}
 }
 
+func TestLogStatsSeverityCoverage(t *testing.T) {
+	const args = `{"service":"checkout"}`
+	const partial = `"source_kind":"elasticsearch","status":"partial","coverage":{"status":"partial","complete":false}`
+	for _, tc := range []struct {
+		name, body, signal string
+	}{
+		{"unverified scope", `{` + partial + `,"levels":[],"services":[],"points":[]}`, ""},
+		{"unclassified tail", `{` + partial + `,"total":3,"levels":[{"level":"info","count":2},{"level":"other","count":1}]}`, ""},
+		{"observed severe alias", `{` + partial + `,"total":3,"levels":[{"level":"CrIt","count":2},{"level":"other","count":1}]}`, "fatal 2 行"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, out := mustRun(t, newFake(map[string]reply{logStatsAPI: ok(tc.body)}), "log_stats", args)
+			if out["partial"] != true || asMap(t, out["coverage"])["complete"] != false || res.Conclusion != "" ||
+				!strings.Contains(res.Summary, summaryPartial) || strings.Contains(res.Summary, "error 0") {
+				t.Fatalf("incomplete statistics presented as exact: %+v", res)
+			}
+			if tc.signal == "" {
+				if res.Observation != agent.ObservationPartialScan {
+					t.Fatalf("inconclusive read marked as evidence: %+v", res)
+				}
+			} else if res.Observation != "" || !strings.Contains(res.Summary, tc.signal) {
+				t.Fatalf("lost observed signal: %+v", res)
+			}
+			levels := asList(t, out["levels"])
+			if len(levels) == 0 {
+				if _, ok := out["total"]; ok || strings.Contains(res.Summary, "0 行") {
+					t.Fatalf("missing scope total became zero: %+v", res)
+				}
+			} else if len(levels) != 2 || out["total"] != float64(3) || asMap(t, levels[1])["level"] != "other" || asMap(t, levels[1])["count"] != float64(1) {
+				t.Fatalf("lost omitted counts: %s", res.Content)
+			}
+		})
+	}
+}
+
 func TestLogOverviewEnvironment(t *testing.T) {
 	const plainArgs = `{"services":["payments"],"lookback_minutes":10}`
 	const scopedArgs = `{"services":["payments"],"environment":" prod ","lookback_minutes":10}`
@@ -60,6 +96,7 @@ func TestLogOverviewEnvironment(t *testing.T) {
 	}{
 		{"environment available", []string{"prod"}},
 		{"environment value absent", []string{"staging"}},
+		{"no environment labels", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lokiURL, logCalls := scopeLokiFixture(t, tc.environments, lines)
@@ -80,17 +117,32 @@ func TestLogOverviewEnvironment(t *testing.T) {
 				t.Fatalf("unscoped Loki queries = %q", plainQueries)
 			}
 
-			_, scoped := callScopeTool(t, tool, json.RawMessage(scopedArgs))
+			scopedResult, scoped := callScopeTool(t, tool, json.RawMessage(scopedArgs))
 			scopedCalls := logCalls()[len(plainCalls):]
 			queries := scopeLogQueries(scopedCalls, "/loki/api/v1/query_range")
-			if len(queries) == 0 || scopedCalls[0].path != "/loki/api/v1/label/deployment_environment/values" {
-				t.Fatalf("expected an environment probe followed by log queries: %+v", scopedCalls)
+			if len(scopedCalls) == 0 || scopedCalls[0].path != "/loki/api/v1/label/deployment_environment/values" || string(scoped["requested_scope"]) != `{"environment":"prod"}` {
+				t.Fatalf("missing environment request or probe: %+v, %s", scopedCalls, scopedResult.Content)
+			}
+			if slices.Contains(tc.environments, "staging") {
+				if len(scopeLogQueries(scopedCalls, "/loki/api/v1/query", "/loki/api/v1/query_range")) != 0 ||
+					scopedResult.Observation != agent.ObservationNoData || scopedResult.Conclusion != "" || len(scopedResult.Targets) != 0 ||
+					string(scoped["scope_unverified"]) != "true" || string(scoped["templates"]) != "[]" || scoped["scoped"] != nil {
+					t.Fatalf("foreign logs became evidence: %+v, %+v", scopedResult, scopedCalls)
+				}
+				return
+			}
+			if len(queries) == 0 {
+				t.Fatalf("no compatible log queries: %+v", scopedCalls)
 			}
 			if slices.Contains(tc.environments, "prod") {
 				const selector = `{service_name="payments", deployment_environment="prod"}`
 				var scope logScope
 				if err := json.Unmarshal(scoped["scope"], &scope); err != nil || scope.Selector != selector || scope.Environment != "prod" {
 					t.Errorf("scoped output = %s (%v)", scoped["scope"], err)
+				}
+				if string(scoped["scoped"]) != string(scoped["requested_scope"]) || scoped["scope_unverified"] != nil ||
+					!slices.ContainsFunc(scopedResult.Targets, func(target agent.Target) bool { return target.Labels["deployment_environment"] == "prod" }) {
+					t.Errorf("verified scope missing from evidence targets: %+v", scopedResult)
 				}
 				for _, query := range queries {
 					if !strings.HasPrefix(query, selector) {
@@ -104,22 +156,26 @@ func TestLogOverviewEnvironment(t *testing.T) {
 				if notes := string(scoped["blind_spots"]); !strings.Contains(notes, "日志没有按环境过滤") {
 					t.Errorf("blind spots = %s, want the environment fallback", notes)
 				}
-				delete(plain, "blind_spots")
-				delete(scoped, "blind_spots")
-				if !reflect.DeepEqual(plain, scoped) {
-					t.Error("unfiltered overview output changed beyond the blind spot")
+				if string(scoped["scope_unverified"]) != "true" || scoped["scoped"] != nil || scopedResult.Conclusion != "" ||
+					len(scopedResult.Targets) != 0 || !reflect.DeepEqual(plain["lines"], scoped["lines"]) {
+					t.Errorf("untagged evidence lost or presented as verified: %+v", scopedResult)
 				}
 			}
 			if slices.Contains(tc.environments, "prod") {
 				before := len(logCalls())
-				plain, _ := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","lookback_minutes":10}`))
+				_, plain := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","lookback_minutes":10}`))
 				plainCalls := logCalls()[before:]
-				provided, _ := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","environment":"prod","lookback_minutes":10}`))
+				provided, fields := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\"}","environment":"prod","lookback_minutes":10}`))
 				providedCalls := logCalls()[before+len(plainCalls):]
 				paths := []string{"/loki/api/v1/query", "/loki/api/v1/query_range"}
-				if plain.Content != provided.Content || len(plainCalls) != len(providedCalls) ||
+				if string(plain["scope"]) != string(fields["scope"]) || string(fields["scope_unverified"]) != "true" || provided.Conclusion != "" ||
 					!slices.Equal(scopeLogQueries(plainCalls, paths...), scopeLogQueries(providedCalls, paths...)) {
 					t.Errorf("environment altered an explicit selector: %s; queries: %+v vs %+v", provided.Content, providedCalls, plainCalls)
+				}
+				before = len(logCalls())
+				conflict, _ := callScopeTool(t, tool, json.RawMessage(`{"selector":"{service_name=\"payments\",deployment_environment=\"staging\"}","environment":"prod","lookback_minutes":10}`))
+				if len(logCalls()) != before || conflict.Observation != agent.ObservationNoData || conflict.Conclusion != "" || len(conflict.Targets) > 0 {
+					t.Errorf("used conflicting selector: %+v", conflict)
 				}
 			}
 		})
@@ -129,13 +185,19 @@ func TestLogOverviewEnvironment(t *testing.T) {
 func TestLogOverviewPrefersDependenciesInRequestedEnvironment(t *testing.T) {
 	lokiURL, _ := scopeLokiFixture(t, []string{"prod"}, nil)
 	tool := toolNamed(t, Builtin(logScopeServicesFixture(lokiURL), nil, func() time.Time { return testNow }), "log_overview")
-	for _, tc := range []struct{ environment, dependency string }{{"prod", "prod-ledger"}, {"", "staging-ledger"}, {"dev", "staging-ledger"}} {
-		_, values := callScopeTool(t, tool, json.RawMessage(fmt.Sprintf(`{"service":"payments","environment":%q,"lookback_minutes":10}`, tc.environment)))
+	for _, tc := range []struct{ environment, dependency string }{{"prod", "prod-ledger"}, {"", "staging-ledger"}, {"dev", ""}} {
+		res, values := callScopeTool(t, tool, json.RawMessage(fmt.Sprintf(`{"service":"payments","environment":%q,"lookback_minutes":10}`, tc.environment)))
 		var scope logScope
 		if err := json.Unmarshal(values["scope"], &scope); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"payments", tc.dependency}; !slices.Equal(scope.Services, want) {
+		want := []string{"payments"}
+		if tc.dependency != "" {
+			want = append(want, tc.dependency)
+		} else if res.Observation != agent.ObservationNoData || string(values["scope_unverified"]) != "true" || len(res.Targets) > 0 {
+			t.Errorf("incompatible dependency scope accepted: %+v", res)
+		}
+		if !slices.Equal(scope.Services, want) {
 			t.Errorf("environment %q: services = %v, want %v", tc.environment, scope.Services, want)
 		}
 	}
@@ -219,6 +281,49 @@ func TestLogSamplesKeepOverviewSource(t *testing.T) {
 		_, out := callScopeTool(t, ts.logSamples(), json.RawMessage(fmt.Sprintf(`{"ref":%q,"window":"baseline"}`, ref)))
 		if string(out["returned"]) != "1" {
 			t.Fatalf("sample missing: %s", out["lines"])
+		}
+	}
+}
+
+func TestLogSamplesKeepOverviewEnvironment(t *testing.T) {
+	f := newFake(map[string]reply{
+		"GET /api/v1/incidents":               ok(`{}`),
+		"GET /api/v1/telemetry/logs/labels":   ok(`{"items":[]}`),
+		"GET /api/v1/telemetry/logs/overview": ok(`{"lines":{"fault":{"severe":1}},"scan":{"severe_complete":true,"baseline_severe_complete":true},"templates":[{"id":"T-0a1b2c","service":"api","template":"timeout","level":"warn","count":1,"change":"new"}]}`),
+		"GET /api/v1/telemetry/logs/samples":  ok(`{"items":[{"service":"api","line":"timeout"}]}`),
+	})
+	tools := Builtin(f.handler(), nil, func() time.Time { return testNow })
+	overview, samples := toolNamed(t, tools, "log_overview"), toolNamed(t, tools, "log_samples")
+	ref := func(selector, env string) string {
+		t.Helper()
+		args, _ := json.Marshal(map[string]string{"selector": selector, "environment": env})
+		_, fields := callScopeTool(t, overview, args)
+		var rows []logOverviewTemplate
+		if err := json.Unmarshal(fields["templates"], &rows); err != nil || len(rows) != 1 || rows[0].SampleRef == "" {
+			t.Fatalf("missing sample for %q: %s, %v", env, fields["templates"], err)
+		}
+		return rows[0].SampleRef
+	}
+	const selector = `{service_name="api"}`
+	plain := ref(selector, "")
+	unverified := ref(selector, "prod")
+	verified := ref(`{service_name="api",deployment_environment="prod"}`, "prod")
+	if plain == unverified || verified == unverified {
+		t.Fatal("different scope requests shared a sample reference")
+	}
+	for _, win := range []string{"fault", "baseline"} {
+		for _, key := range []string{plain, unverified, verified} {
+			res, fields := callScopeTool(t, samples, json.RawMessage(fmt.Sprintf(`{"ref":%q,"window":%q}`, key, win)))
+			if string(fields["returned"]) != "1" || (fields["requested_scope"] != nil) != (key != plain) {
+				t.Fatalf("lost sample or request scope: %+v", res)
+			}
+			if key == unverified {
+				if len(res.Targets) != 0 || string(fields["scope_unverified"]) != "true" || fields["scoped"] != nil {
+					t.Errorf("unverified sample became evidence: %+v", res)
+				}
+			} else if len(res.Targets) != 1 || (res.Targets[0].Labels["deployment_environment"] == "prod") != (key == verified) || fields["scope_unverified"] != nil {
+				t.Errorf("sample target lost its original scope: %+v", res)
+			}
 		}
 	}
 }

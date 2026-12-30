@@ -150,7 +150,7 @@ func presentEdge(e *gedge) edgeView {
 }
 
 func (m *Module) deviceStatuses(ctx context.Context) (map[int64]devices.Device, error) {
-	list, err := m.devices.Devices(ctx)
+	list, err := m.devices.TopologyDevices(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -619,8 +619,8 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 			break
 		}
 		var metrics [3]*float64
-		if d, ok := data.devices[deviceID]; ok && d.Status == "online" && d.Metrics != nil {
-			metrics = [3]*float64{d.Metrics.CPUPercent, d.Metrics.MemoryPercent, d.Metrics.DiskPercent}
+		if m := data.devices[deviceID].CurrentMetrics(); m != nil {
+			metrics = [3]*float64{m.CPUPercent, m.MemoryPercent, m.DiskPercent}
 		}
 		for i, key := range []string{"cpu", "memory", "disk"} {
 			it := item(key, metrics[i], "percent")
@@ -818,7 +818,8 @@ func (m *Module) hostContainersHandler(w http.ResponseWriter, r *http.Request, _
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"state": state, "reason": text(host.containers, "reason"), "detail": text(host.containers, "detail"),
 		"observed_at": host.observedAt, "stale": stale, "dropped": attrInt(host.containers, "dropped"),
-		"items": items, "total": len(items),
+		"incomplete": host.containers["incomplete"] == true,
+		"items":      items, "total": len(items),
 	})
 }
 
@@ -839,7 +840,7 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 	}
 	// Only Edges online now are listed; without the device list every recorded one is.
 	var online map[string]bool
-	if list, err := m.devices.Devices(r.Context()); err == nil {
+	if list, err := m.devices.TopologyDevices(r.Context()); err == nil {
 		online = map[string]bool{}
 		for _, d := range list {
 			if d.Status == "online" {
@@ -853,9 +854,10 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 		return
 	}
 	type sourceView struct {
-		Source          string `json:"source"`
-		IntervalSeconds int    `json:"interval_seconds"`
-		Runs            []run  `json:"runs"`
+		Source          string       `json:"source"`
+		IntervalSeconds int          `json:"interval_seconds"`
+		Runs            []run        `json:"runs"`
+		Quality         *edgeQuality `json:"quality,omitempty"`
 	}
 	views := make([]sourceView, 0, len(sources))
 	for _, source := range sources {
@@ -875,7 +877,16 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 				(rn.Source == string(discover.SourceSNMP) && !profileIDs[rn.Scope]) {
 				continue
 			}
+			// startRun retains the previous outcome until the new poll finishes.
+			// Keep its sample time, but never present it as this attempt's result.
+			if rn.Source == string(discover.SourceEdge) && rn.FinishedAt != nil && rn.StartedAt.After(*rn.FinishedAt) {
+				rn.FinishedAt, rn.OK, rn.Error = nil, false, nil
+				rn.Notes, rn.Nodes, rn.Edges = []discover.Note{}, 0, 0
+			}
 			view.Runs = append(view.Runs, rn)
+		}
+		if source == string(discover.SourceEdge) {
+			view.Quality = m.edgeQuality(view.Runs, online, now)
 		}
 		views = append(views, view)
 	}

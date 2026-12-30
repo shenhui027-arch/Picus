@@ -331,7 +331,7 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 	}
 	assigned := make([]bool, len(sample))
 	for _, service := range services {
-		narrowed := overviewServiceSelector(selector, serviceLabel, service)
+		narrowed := overviewServiceQuery(selector, serviceLabel, service)
 		for i, anchor := range anchors[service] {
 			matched := make([]lokiLine, 0)
 			var indices []int
@@ -510,14 +510,14 @@ func overviewRestQueries(selector string, job overviewJob, anchors map[string][]
 	servicePatterns := make([]string, 0, len(services))
 	restQueries := make([]string, 0, len(services)+1)
 	for _, service := range services {
-		narrowed := overviewServiceSelector(selector, job.serviceLabel, service)
+		narrowed := overviewServiceQuery(selector, job.serviceLabel, service)
 		classQuery := narrowed + job.class.pipeline
 		restQueries = append(restQueries, overviewFilters(narrowed, classQuery, anchors[service], ""))
 		servicePatterns = append(servicePatterns, regexp.QuoteMeta(service))
 	}
 	// Other services must keep every phrase, including phrases that flood a peeled service.
-	otherSelector := overviewSelectorMatcher(selector, job.serviceLabel+"!~"+strconv.Quote(strings.Join(servicePatterns, "|")))
-	return append(restQueries, otherSelector+job.class.pipeline)
+	others := selector + " | " + job.serviceLabel + "!~" + strconv.Quote(strings.Join(servicePatterns, "|"))
+	return append(restQueries, others+job.class.pipeline)
 }
 
 // overviewRareRest keeps a one-off line of a sampled class: the templates that flood the sample
@@ -592,21 +592,15 @@ func overviewLevelFilter(levels map[string]bool) string {
 		" or (" + levelLabel + "!~" + strconv.Quote(severeLevels+"|"+lowLevels) + " and " + textLevelLabel + "=~" + textLevels(slices.Compact(normalized)...) + ")"
 }
 
-func overviewSelectorMatcher(selector, matcher string) string {
-	inside := strings.TrimSpace(selector[1 : len(selector)-1])
-	if inside != "" {
-		inside += ", "
-	}
-	return "{" + inside + matcher + "}"
-}
-
-// overviewServiceSelector narrows the selector to one service, unless it already names exactly that service.
-func overviewServiceSelector(selector, serviceLabel, service string) string {
+// A returned service may be structured metadata, even when it appeared in
+// stream labels. Keep the original selector and filter entries inside it.
+func overviewServiceQuery(selector, serviceLabel, service string) string {
 	matcher := serviceLabel + "=" + strconv.Quote(service)
-	if slices.Contains(overviewMatchers(selector), matcher) {
+	// A selector matching an absent stream label does not constrain metadata.
+	if service != "" && slices.Contains(overviewMatchers(selector), matcher) {
 		return selector
 	}
-	return overviewSelectorMatcher(selector, matcher)
+	return selector + " | " + matcher
 }
 
 // overviewMatchers splits a selector accepted by overviewSelector into its matchers, without the
@@ -640,10 +634,7 @@ func overviewMatchers(selector string) []string {
 }
 
 func overviewTemplateQuery(selector, serviceLabel, service, anchor string, levels map[string]bool) string {
-	query := selector
-	if service != "" {
-		query = overviewServiceSelector(selector, serviceLabel, service)
-	}
+	query := overviewServiceQuery(selector, serviceLabel, service)
 	if anchor != "" {
 		query += " |= " + strconv.Quote(anchor)
 	}

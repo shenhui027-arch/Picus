@@ -1,10 +1,34 @@
 import type { LogSourceKind, TelemetryConfig, TelemetryLogSource } from './common';
-import type { LogAnalysisQuery, LogRecordRef, StructuredLogFilter, StructuredLogSourceKind } from './logsApi';
+import type { LogAnalysisQuery, LogRecordRef, LokiLogQuery, StructuredLogFilter, StructuredLogSourceKind } from './logsApi';
 import type { TimeRange } from './query';
 import { facetValue } from './logqlFacets';
 
 export function isStructuredLogSource(kind: unknown): kind is StructuredLogSourceKind {
   return kind === 'elasticsearch' || kind === 'opensearch';
+}
+
+export function scopedLokiQuery(query: string) {
+  return { query, loki_host_scope: '1' as const };
+}
+
+/** Explicit LogQL wins over a stale host in an old link. Generated facet edits carry their own intent. */
+export function exploreLokiRequest(params: URLSearchParams, query: string): LokiLogQuery {
+  const scoped = params.has('q') ? params.get('loki_host_scope') === '1' : !!params.get('host');
+  return scoped ? scopedLokiQuery(query) : query;
+}
+
+export function applyLokiQuery(params: URLSearchParams, applied: LokiLogQuery, input: string, keepHostScope: boolean) {
+  const query = input.trim();
+  const changed = query !== logQueryValue(applied) || keepHostScope !== (typeof applied !== 'string');
+  const next = new URLSearchParams(params);
+  if (changed || next.has('q')) next.set('q', query);
+  if (keepHostScope && next.has('q')) next.set('loki_host_scope', '1');
+  else next.delete('loki_host_scope');
+  return { next, changed };
+}
+
+export function logQueryValue(request: LogAnalysisQuery) {
+  return typeof request === 'object' && 'query' in request ? request.query : request;
 }
 
 function logSourceKind(kind: unknown): LogSourceKind | undefined {
@@ -141,6 +165,7 @@ export function logSourceParams(params: URLSearchParams, current: LogSourceKind,
   clearLogRecord(next);
   next.delete('index');
   next.delete('indices');
+  next.delete('loki_host_scope');
   if (current === 'loki' && params.has('q')) {
     const filters = logQueryScope(params, serviceLabel);
     for (const [key, value] of Object.entries(filters)) {
@@ -176,7 +201,8 @@ export function traceLogsHref(
 }
 
 /** The structured error series includes fatal records. Loki filters one detected level at a time. */
-export function volumeLevelSelection(query: LogAnalysisQuery, serviceLabel: string, levelLabel: string) {
+export function volumeLevelSelection(request: LogAnalysisQuery, serviceLabel: string, levelLabel: string) {
+  const query = logQueryValue(request);
   const level = typeof query === 'string' ? facetValue(query, levelLabel, serviceLabel) : query.level;
   return {
     picked: typeof query !== 'string' && level === 'error,fatal' ? 'error' : level,

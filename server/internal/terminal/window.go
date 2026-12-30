@@ -134,18 +134,22 @@ func (m *Module) voidWindow(ctx context.Context, id int64, reason, by string, on
 	return m.signalEnded(id, reason, by), true, nil
 }
 
-// VoidWindowsOf ends the user's active windows in the password reset transaction. The watcher
-// signals running connections after the ended windows become visible on commit.
-func (m *Module) VoidWindowsOf(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error {
-	list, err := activeWindows(ctx, tx)
+// VoidWindowsOf ends grants held or approved by the revoked user. The watcher
+// signals running connections only after the transaction commits.
+func VoidWindowsOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx, `SELECT w.request_id FROM terminal_windows w JOIN users u ON u.username=$1
+		WHERE `+windowActive+` AND (w.user_id = u.id OR w.approved_by_id = u.id OR
+			(w.approved_by_id IS NULL AND w.approved_by=$1)) ORDER BY w.request_id`, username)
 	if err != nil {
 		return err
 	}
-	for _, w := range list {
-		if w.UserID == userID {
-			if _, err := endWindow(ctx, tx, w.ID, windowUserRevoked, actor); err != nil {
-				return err
-			}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := endWindow(ctx, tx, id, windowUserRevoked, actor); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -215,7 +219,7 @@ func (m *Module) check(ctx context.Context) error {
 	}
 	for _, w := range list {
 		reason := ""
-		if !userMayUse(users, w.UserID) {
+		if !userMayUse(users, w.UserID) || (w.ApprovedByID != nil && !userMayUse(users, *w.ApprovedByID)) {
 			reason = windowUserRevoked
 		} else if dev, found := findDevice(devs, w.DeviceID); !found {
 			reason = windowDeviceRemoved

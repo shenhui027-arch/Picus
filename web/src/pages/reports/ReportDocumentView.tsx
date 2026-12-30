@@ -376,7 +376,7 @@ function DocumentTimeline({ data }: { data: TimelineBlockData }) {
   );
 }
 
-function DocumentBlock({ block }: { block: ResolvedBlock }) {
+function DocumentBlock({ block, source }: { block: ResolvedBlock; source?: string }) {
   const data = block.data ?? {};
   return (
     <div className="report-doc-block" data-block-type={block.type} data-block-key={block.key}>
@@ -397,6 +397,8 @@ function DocumentBlock({ block }: { block: ResolvedBlock }) {
       {block.type === 'visual_canvas' && <FrozenVisualCanvasBlock block={block} staticMode />}
       {block.type === 'compare_card' && <FrozenCompareCardBlock block={block} />}
       {block.type === 'what_if' && <FrozenWhatIfBlock block={block} />}
+      {source && ['visual_canvas', 'compare_card', 'what_if'].includes(block.type) &&
+        <div className="report-doc-source-line">{source}</div>}
     </div>
   );
 }
@@ -433,11 +435,7 @@ function groupSectionFigures(figures: ReportFigure[]): ReportFigure[][] {
   return groups;
 }
 
-type SectionRenderNode =
-  | { kind: 'figurePair'; figures: [ReportFigure, ReportFigure] }
-  | { kind: 'figure'; figure: ReportFigure }
-  | { kind: 'table'; table: ReportTable }
-  | { kind: 'block'; block: ResolvedBlock };
+type SectionRenderNode = ReportSectionItem | { kind: 'figurePair'; figures: [ReportFigure, ReportFigure] };
 
 function groupSectionItems(items: ReportSectionItem[]): SectionRenderNode[] {
   const nodes: SectionRenderNode[] = [];
@@ -452,12 +450,8 @@ function groupSectionItems(items: ReportSectionItem[]): SectionRenderNode[] {
     ) {
       nodes.push({ kind: 'figurePair', figures: [cur.figure, next.figure] });
       i += 1;
-    } else if (cur.kind === 'figure') {
-      nodes.push({ kind: 'figure', figure: cur.figure });
-    } else if (cur.kind === 'table') {
-      nodes.push({ kind: 'table', table: cur.table });
     } else {
-      nodes.push({ kind: 'block', block: cur.block });
+      nodes.push(cur);
     }
   }
   return nodes;
@@ -497,7 +491,7 @@ function DocumentSection({ section }: { section: ReportSection }) {
           if (node.kind === 'table') {
             return <DocumentTable key={`tbl-${node.table.number}`} tbl={node.table} />;
           }
-          return <DocumentBlock key={node.block.key} block={node.block} />;
+          return <DocumentBlock key={node.block.key} block={node.block} source={node.source} />;
         })
       ) : (
         <>

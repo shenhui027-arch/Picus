@@ -113,6 +113,9 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 	var result Workflow
 	created := false
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := lockActor(ctx, tx, user, user.Role); err != nil {
+			return err
+		}
 		cat := baseCat
 		version, action, changed := 1, "workflow.create", true
 		enableNew := id == 0 && keepEnabled != nil && *keepEnabled
@@ -323,6 +326,9 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 	}
 	var result Workflow
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := lockActor(ctx, tx, user, "admin"); err != nil {
+			return err
+		}
 		cur, err := getWorkflow(ctx, tx, id, true)
 		if err != nil {
 			return err
@@ -433,6 +439,9 @@ func (m *Module) runManually(ctx context.Context, user auth.User, id int64, vers
 	cat.requireEnabledChannels = true
 	var result Run
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := lockActor(ctx, tx, user, "operator"); err != nil {
+			return err
+		}
 		// As on save, lock before joining the definition: a newer version may commit while we wait.
 		var currentVersion int
 		err := tx.QueryRow(ctx, `SELECT version FROM workflows WHERE id = $1 FOR UPDATE`, id).Scan(&currentVersion)
@@ -483,7 +492,7 @@ func (m *Module) runManually(ctx context.Context, user auth.User, id int64, vers
 			payload.Incident = &inc
 		}
 		result, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition, trigger: payload,
-			triggeredBy: user.Username, onBehalfOf: user.Username, onBehalfOfID: userID(user.ID)})
+			triggeredBy: user.Username, onBehalfOf: user.Username, onBehalfOfID: userID(user.ID), delegationEpoch: user.DelegationEpoch})
 		return err
 	})
 	return result, err
@@ -502,17 +511,17 @@ func (m *Module) onIncidentChange(ctx context.Context, tx pgx.Tx, change inciden
 		if !matches(w.Trigger, change) {
 			continue
 		}
-		restricted, err := delegateRestricted(ctx, tx, w.enabledByID)
+		epoch, allowed, err := enablerEpoch(ctx, tx, w)
 		if err != nil {
 			return err
 		}
-		if restricted {
+		if !allowed {
 			m.log.Warn("skip workflow incident trigger for restricted delegate", "workflow", w.ID, "on_behalf_of", w.EnabledBy)
 			continue
 		}
 		_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition,
 			trigger:   triggerPayload{Type: TriggerIncident, Event: string(change.Kind), Incident: &change.Incident},
-			dedupeKey: fmt.Sprintf("incident:%d:%s", change.Incident.ID, change.Kind), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
+			dedupeKey: fmt.Sprintf("incident:%d:%s", change.Incident.ID, change.Kind), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID, delegationEpoch: epoch})
 		if err != nil {
 			return err
 		}

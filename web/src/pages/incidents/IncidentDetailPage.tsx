@@ -49,6 +49,7 @@ import { AlertsPanel } from './AlertList';
 import { useIncidentReports } from '../investigate/api';
 import { runbooksOf } from './annotations';
 import {
+  takeoverInput,
   useIncident,
   useIncidentAction,
   type AlertRoute,
@@ -256,14 +257,13 @@ function HeaderActions({
 
   const [finishing, setFinishing] = useState<'resolve' | 'close' | null>(null);
   const [note, setNote] = useState('');
-  const [confirmingTakeover, setConfirmingTakeover] = useState(false);
+  const [takeoverFrom, setTakeoverFrom] = useState('');
   const [silenceOpen, setSilenceOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
 
   const canOperate = useCanOperate();
   const conflictCount = action.error instanceof ApiError && action.error.status === 409 && action.error.code === 'incidents.alerts_still_firing'
     && typeof action.error.details?.count === 'number' ? action.error.details.count : null;
-  const actionError = action.isError && conflictCount === null ? action.error.message : undefined;
   const closing = finishing === 'close';
   const firing = conflictCount ?? incident.firing_count;
   const resetFinish = () => {
@@ -274,13 +274,26 @@ function HeaderActions({
   const run = (input: IncidentActionInput) =>
     action.mutate(input, {
       onSuccess: () => {
-        setConfirmingTakeover(false);
+        setTakeoverFrom('');
         resetFinish();
+      },
+      onError: error => {
+        if (error instanceof ApiError && error.status === 409) setTakeoverFrom('');
       },
     });
 
   const mine = !!incident.assignee && me.data?.username === incident.assignee;
   const takeover = !!incident.assignee && !mine;
+  const confirmation = takeover ? takeoverInput(takeoverFrom, incident.assignee) : null;
+  const ownerLabel = incident.assignee_name && incident.assignee_name !== incident.assignee
+    ? t('actions.ownerIdentity', { name: incident.assignee_name, username: incident.assignee })
+    : incident.assignee;
+  let actionError = action.isError && conflictCount === null ? action.error.message : undefined;
+  // The refreshed detail can be newer than the 409, and different accounts can share a name.
+  if (action.error instanceof ApiError && action.error.code === 'incidents.assigned_to_other') {
+    actionError = takeover ? t('errors.assigned_to_other', { assignee_name: ownerLabel })
+      : t(mine ? 'errors.already_assignee' : 'errors.assignee_cleared');
+  }
   const closed = incident.status === 'closed';
   const ackReason = closed ? t('actions.reason.closed') : mine && incident.status !== 'firing' ? t('actions.reason.alreadyMine') : null;
   const closedReason = closed ? t('actions.reason.closed') : null;
@@ -288,6 +301,14 @@ function HeaderActions({
   const reasonFor = (stateReason: string | null) => (canOperate ? stateReason : t('actions.reason.forbidden'));
 
   const ackDisabledReason = reasonFor(ackReason);
+  const acknowledge = () => {
+    if (takeover) {
+      action.reset();
+      setTakeoverFrom(incident.assignee);
+    } else {
+      run({ action: 'acknowledge' });
+    }
+  };
   const resolveDisabledReason = reasonFor(resolvedReason);
   const closeDisabledReason = reasonFor(closedReason);
   const finishDisabled = closing ? closeDisabledReason : resolveDisabledReason;
@@ -308,10 +329,10 @@ function HeaderActions({
             size="sm"
             variant={reviewPending ? 'secondary' : 'primary'}
             disabled={!!ackDisabledReason || action.isPending}
-            onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
+            onClick={acknowledge}
           >
             <Check size={15} aria-hidden />
-            {takeover ? t('actions.takeover') : t('actions.acknowledge')}
+            {t('actions.acknowledge')}
           </Button>
         </WithReason>
       ) : (
@@ -351,7 +372,7 @@ function HeaderActions({
           ) : (
             <DropdownMenuItem
               disabled={!!ackDisabledReason || action.isPending}
-              onSelect={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}
+              onSelect={acknowledge}
             >
               {takeover ? t('actions.takeover') : t('actions.acknowledge')}
             </DropdownMenuItem>
@@ -377,7 +398,7 @@ function HeaderActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {actionError && !finishing && !confirmingTakeover && <p role="alert" className="basis-full text-[13px] text-bad">{actionError}</p>}
+      {actionError && !finishing && !takeoverFrom && <p role="alert" className="min-w-0 basis-full text-[13px] text-bad [overflow-wrap:anywhere]">{actionError}</p>}
 
       <Dialog open={finishing !== null} onOpenChange={open => { if (!open && !action.isPending) resetFinish(); }}>
         <DialogContent size="sm" title={t(closing ? 'actions.close' : 'actions.resolve') + ' · #' + incident.id}
@@ -405,16 +426,19 @@ function HeaderActions({
       </Dialog>
 
       <ConfirmDialog
-        open={confirmingTakeover}
-        error={actionError}
-        onOpenChange={setConfirmingTakeover}
-        title={takeover ? t('actions.takeover') : t('actions.acknowledge')}
+        open={!!takeoverFrom}
+        error={ackDisabledReason ?? (confirmation ? actionError : t('actions.ownerChanged'))}
+        onOpenChange={open => { if (!open && !action.isPending) setTakeoverFrom(''); }}
+        title={t('actions.takeover')}
         confirm={t('actions.confirmTakeover')}
         tone="primary"
         pending={action.isPending}
-        onConfirm={() => run({ action: 'acknowledge', takeover: true })}
+        disabled={!!ackDisabledReason || !confirmation}
+        onConfirm={() => { if (confirmation && !ackDisabledReason) run(confirmation); }}
       >
-        {t('actions.takeoverPrompt', { name: assigneeName(incident) })}
+        <span className="[overflow-wrap:anywhere]">
+          {confirmation ? t('actions.takeoverPrompt', { name: ownerLabel }) : ownerLabel || t('unassigned')}
+        </span>
       </ConfirmDialog>
 
       {!silenceDisabled && (

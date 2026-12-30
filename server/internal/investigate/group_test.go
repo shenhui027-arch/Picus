@@ -18,6 +18,7 @@ import (
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
+	"picus/internal/redact"
 )
 
 // alert posts one firing (or, with ended, a recovered) alert and returns the incident it is in.
@@ -358,7 +359,7 @@ func TestJoiningDuringTheInvestigationIsPassedOn(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the investigation did not start")
 	}
-	b := alert(t, "DiskErrors", now.Add(10*time.Second), false, "host", host, "service", service, "severity", "warning")
+	b := alert(t, "DiskErrors", now.Add(10*time.Second), false, "host", host, "service", service, "severity", "warning", "note", "disk token=joined-marker")
 	c := alert(t, "HighLoad", now.Add(20*time.Second), false, "host", host, "service", service, "severity", "warning")
 	reports := groupReportsOf(t, a, b, c)
 	if len(reports) != 1 {
@@ -371,6 +372,7 @@ func TestJoiningDuringTheInvestigationIsPassedOn(t *testing.T) {
 	text := second
 	mu.Unlock()
 	if strings.Count(text, "系统注入") != 1 || strings.Count(text, "新并入：#") != 2 ||
+		strings.Contains(text, "joined-marker") || !strings.Contains(text, "disk token="+redact.Placeholder) ||
 		!strings.Contains(text, "服务 "+service) || !strings.Contains(text, "关联：") || !strings.Contains(text, "当前时间") ||
 		!strings.Contains(text, "已纳入本次调查范围") {
 		t.Fatalf("second request: %s", text)

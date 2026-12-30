@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// Devices returns every enrolled device as the console shows it, status and health included; the
-// topology module builds host nodes and asks online Edges for what they see from it.
+// Devices returns the console's bounded list, status and health included.
+// Inspection jobs use InspectionTargets and InspectionDevice instead.
 func (m *Module) Devices(ctx context.Context) ([]Device, error) {
 	rows, _, err := m.store.list(ctx)
 	if err != nil {

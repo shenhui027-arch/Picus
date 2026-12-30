@@ -1,9 +1,9 @@
-import { useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, BlockError, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Expand, Field, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, ToggleChips, toast } from '../../ui';
-import { useDevices } from '../devices/api';
-import { useChecks, useCreateTask, useDeleteTask, useUpdateTask, type Check, type Task, type TaskInput } from './api';
+import { formatNumber } from '../../lib/format';
+import { Badge, BlockError, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Expand, Field, InfoTip, Input, Pagination, SearchBox, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea, ToggleChips, toast } from '../../ui';
+import { useArchiveTask, useChecks, useCreateTask, useInspectionTargets, useUpdateTask, type Check, type Task, type TaskInput } from './api';
 import { intervals, thresholdText, useCheckName, useIntervalLabel } from './parts';
 
 /** "a.service, b.service" or one per line, as a list. */
@@ -37,16 +37,96 @@ function isValidEndpoint(raw: string): boolean {
   return num >= 1 && num <= 65535;
 }
 
-/** Creates an inspection task, or edits one (and may delete it). */
-export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; task?: Task; onClose: () => void; onDeleted: () => void }) {
+/** The complete selection outlives the current page and search. Only a click can remove an ID. */
+function DevicePicker({ enabled, value, onChange, invalid }: {
+  enabled: boolean; value: Set<number>; onChange: (ids: Set<number>) => void; invalid: boolean;
+}) {
+  const { t } = useTranslation(['inspections', 'ui']);
+  const [input, setInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [cursors, setCursors] = useState([0]);
+  const [selectedPage, setSelectedPage] = useState(1);
+  const waiting = input.trim() !== search;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => {
+      setSearch(input.trim());
+      setCursors([0]);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [input, waiting]);
+  const devices = useInspectionTargets(cursors[cursors.length - 1], search, enabled && !waiting);
+  const next = devices.data?.next_after;
+  const complete = !waiting && !search && cursors.length === 1 && devices.isSuccess && next === null;
+  const selected = useMemo(() => [...value].map(String), [value]);
+  const change = (ids: string[]) => onChange(new Set(ids.map(Number)));
+  const offPage = useMemo(() => {
+    const visible = new Set(devices.data?.items.map(item => String(item.id)));
+    return selected.filter(id => !visible.has(id));
+  }, [devices.data, selected]);
+  const size = 100;
+  const page = Math.min(selectedPage, Math.max(1, Math.ceil(offPage.length / size)));
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2" onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}>
+        <SearchBox className="min-w-36 flex-1" size="sm" label={t('dialog.findDevice')} placeholder={t('dialog.findDevice')} value={input} onChange={setInput} />
+        <span className="text-xs tabular-nums text-muted" role="status">{t('dialog.selected', { total: formatNumber(value.size) })}</span>
+        {(cursors.length > 1 || next != null) && (
+          <>
+            <Button size="sm" disabled={waiting || cursors.length === 1} onClick={() => setCursors(cursors.slice(0, -1))}>{t('ui:pagination.previous')}</Button>
+            <Button size="sm" disabled={waiting || next == null} onClick={() => { if (next != null) setCursors([...cursors, next]); }}>{t('ui:pagination.next')}</Button>
+          </>
+        )}
+      </div>
+      {(waiting || devices.isPending) && <span className="ui-skeleton h-8 w-48 rounded-lg" />}
+      {!waiting && devices.isError && <BlockError className="px-0 py-1" message={devices.error.message} onRetry={() => void devices.refetch()} />}
+      {!waiting && devices.data && (devices.data.items.length === 0 ? (
+        <p className="m-0 text-[13px] text-muted">{t(search || cursors.length > 1 ? 'dialog.noMatches' : 'dialog.noDevices')}</p>
+      ) : (
+        <ToggleChips
+          key={`${search}:${cursors.length}`}
+          value={selected} onChange={change} invalid={invalid} aria-label={t('dialog.devices')}
+          className="max-h-40 overflow-y-auto [&>button]:max-w-full"
+          options={devices.data.items.map(device => ({
+            value: String(device.id),
+            label: (
+              <>
+                <span className="truncate" title={device.name}>{device.name}</span>
+                <span className="text-xs tabular-nums">#{device.id}</span>
+                {device.status === 'offline' && <Badge>{t('dialog.offline')}</Badge>}
+              </>
+            ),
+          }))}
+        />
+      ))}
+      {offPage.length > 0 && (
+        <details className="text-xs text-muted">
+          <summary className="cursor-pointer py-1">
+            {complete ? <span className="text-warn">{t('errors.device_not_found')}</span> : t('dialog.offPage', { total: formatNumber(offPage.length) })}
+          </summary>
+          <ToggleChips
+            value={selected} onChange={change} aria-label={t('dialog.someDevices')}
+            className="max-h-32 overflow-y-auto" size="sm"
+            options={offPage.slice((page - 1) * size, page * size).map(id => ({ value: id, label: `#${id}` }))}
+          />
+          {offPage.length > size && <Pagination page={page} pageSize={size} total={offPage.length} onPage={setSelectedPage} />}
+        </details>
+      )}
+    </>
+  );
+}
+
+/** Creates an inspection task, or edits and archives an existing task. */
+export function TaskDialog({ open, task, onClose }: { open: boolean; task?: Task; onClose: () => void }) {
   const { t } = useTranslation('inspections');
   const checkName = useCheckName();
   const intervalLabel = useIntervalLabel();
   const catalog = useChecks();
-  const devices = useDevices();
   const create = useCreateTask();
   const update = useUpdateTask(task?.id ?? 0);
-  const remove = useDeleteTask(task?.id ?? 0);
+  const archive = useArchiveTask(task?.id ?? 0);
   const mutation = task ? update : create;
   const formID = useId();
   const enabledID = useId();
@@ -59,14 +139,11 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
   const [interval, setIntervalMinutes] = useState(String(task?.interval_minutes ?? 1440));
   const [enabled, setEnabled] = useState(task?.enabled ?? true);
   const [tried, setTried] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [archiving, setArchiving] = useState(false);
 
   const checks = catalog.data?.items ?? [];
   const needsTargets = (check: Check) => check.targets !== 'none';
   const chosen = checks.filter(check => picked.has(check.id));
-  const liveIDs = useMemo(() => (devices.data ? new Set(devices.data.items.map(device => device.id)) : null), [devices.data]);
-  const validDeviceIDs = useMemo(() => (liveIDs ? [...deviceIDs].filter(id => liveIDs.has(id)) : [...deviceIDs]), [deviceIDs, liveIDs]);
-  const staleDeviceIDs = useMemo(() => (liveIDs ? [...deviceIDs].filter(id => !liveIDs.has(id)) : []), [deviceIDs, liveIDs]);
 
   const targetError = (check: Check): string | undefined => {
     if (!needsTargets(check)) return undefined;
@@ -81,7 +158,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
   const missing = {
     name: !name.trim(),
     checks: chosen.length === 0,
-    devices: !allDevices && validDeviceIDs.length === 0,
+    devices: !allDevices && deviceIDs.size === 0,
   };
   const serverError = mutation.error instanceof ApiError ? mutation.error : null;
   const badCheck = serverError?.code === 'inspections.invalid_checks' && typeof serverError.details?.check === 'string' ? serverError.details.check : '';
@@ -101,12 +178,13 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (mutation.isPending || archive.isPending) return;
     setTried(true);
     if (missing.name || missing.checks || badTargets.length > 0 || missing.devices) return;
     const body: TaskInput = {
       name: name.trim(),
       checks: chosen.map(check => (needsTargets(check) ? { id: check.id, targets: splitTargets(targets[check.id] ?? '') } : { id: check.id })),
-      device_ids: allDevices ? [] : validDeviceIDs,
+      device_ids: allDevices ? [] : [...deviceIDs],
       interval_minutes: Number(interval),
       enabled,
     };
@@ -184,38 +262,7 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
             </div>
             <Expand open={!allDevices}>
               <div className="flex flex-col gap-1.5 pt-1">
-                {devices.isPending && <span className="ui-skeleton h-8 w-48 rounded-lg" />}
-                {devices.isError && <BlockError className="px-0 py-1" message={devices.error.message} onRetry={() => void devices.refetch()} />}
-                {devices.data && devices.data.items.length === 0 && <p className="m-0 text-[13px] text-muted">{t('dialog.noDevices')}</p>}
-                {(devices.data?.items.length || staleDeviceIDs.length > 0) && (
-                  <ToggleChips
-                    value={[...deviceIDs].map(String)}
-                    onChange={next => setDeviceIDs(new Set(next.map(Number)))}
-                    invalid={(tried && missing.devices) || staleDeviceIDs.length > 0}
-                    aria-label={t('dialog.devices')}
-                    className="max-h-40 overflow-y-auto"
-                    options={[
-                      ...(devices.data?.items.map(device => ({
-                        value: String(device.id),
-                        label: (
-                          <>
-                            <span className="truncate">{device.name}</span>
-                            {device.status === 'offline' && <Badge>{t('dialog.offline')}</Badge>}
-                          </>
-                        ),
-                      })) ?? []),
-                      ...staleDeviceIDs.map(id => ({
-                        value: String(id),
-                        label: (
-                          <>
-                            <span className="font-mono">#{id}</span>
-                            <Badge tone="warn">{t('dialog.removed')}</Badge>
-                          </>
-                        ),
-                      })),
-                    ]}
-                  />
-                )}
+                <DevicePicker enabled={open && !allDevices} value={deviceIDs} onChange={setDeviceIDs} invalid={tried && missing.devices} />
                 {tried && missing.devices && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{t('dialog.pickDevice')}</p>}
                 {errorFor('devices') && <p role="alert" className="ui-reveal m-0 text-xs text-bad">{errorFor('devices')}</p>}
               </div>
@@ -246,24 +293,24 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
         </form>
 
         <DialogFooter>
-          {task && <Button variant="danger" onClick={() => setDeleting(true)}>{t('dialog.delete')}</Button>}
+          {task && <Button variant="danger" disabled={mutation.isPending || archive.isPending} onClick={() => setArchiving(true)}>{t('dialog.archive')}</Button>}
           <span className="flex-1" />
           <Button onClick={onClose}>{t('dialog.cancel')}</Button>
-          <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending}>
+          <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending || archive.isPending}>
             {mutation.isPending && <Spinner />}
             {t(task ? 'dialog.save' : 'dialog.create')}
           </Button>
         </DialogFooter>
         {task && (
           <ConfirmDialog
-            open={deleting} onOpenChange={setDeleting} title={t('dialog.deleteTitle', { name: task.name })} confirm={t('dialog.delete')}
-            pending={remove.isPending}
-            onConfirm={() => remove.mutate(undefined, {
-              onSuccess: () => { toast({ title: t('dialog.deleted', { name: task.name }) }); setDeleting(false); onDeleted(); onClose(); },
+            open={archiving} onOpenChange={setArchiving} title={t('dialog.archiveTitle', { name: task.name })} confirm={t('dialog.archive')}
+            pending={archive.isPending}
+            onConfirm={() => archive.mutate(undefined, {
+              onSuccess: () => { toast({ title: t('dialog.archived', { name: task.name }) }); setArchiving(false); onClose(); },
               onError: error => toast({ title: error.message, tone: 'bad' }),
             })}
           >
-            {t('dialog.deleteText')}
+            {t('dialog.archiveText')}
           </ConfirmDialog>
         )}
       </DialogContent>

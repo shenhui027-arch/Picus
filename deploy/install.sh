@@ -165,15 +165,19 @@ render() {
 FIXED="COMPOSE_PROJECT_NAME:deploy.project DATA_ROOT:deploy.data_dir POSTGRES_USER:database.user
   POSTGRES_DB:database.name POSTGRES_PASSWORD:database.password"
 
-# refresh_config: renders application.yaml for the installed version, refusing a change to what is fixed.
-refresh_config() {
-  render "$(installed_version)" "$DIR/.compose.env.next"
+check_fixed_config() {
   for pair in $FIXED; do
     if [ -f "$ENVF" ] && [ "$(env_get "${pair%%:*}" "$DIR/.compose.env.next")" != "$(env_get "${pair%%:*}")" ]; then
       rm -f "$DIR/.compose.env.next"
       die "application.yaml 里的 ${pair#*:} 只在安装时生效，安装后不能再改：请改回原来的值。"
     fi
   done
+}
+
+# refresh_config: renders application.yaml for the installed version, refusing a change to what is fixed.
+refresh_config() {
+  render "$(installed_version)" "$DIR/.compose.env.next"
+  check_fixed_config
   mv "$DIR/.compose.env.next" "$ENVF"
 }
 
@@ -265,6 +269,10 @@ need_install() {
   [ -f "$DIR/application.yaml" ] || die "$DIR 下没有 application.yaml：这里还没有安装 Picus（用 --dir 指定安装目录）。"
   check_dir
   check_layout
+  case $CMD in
+    # Rollback selects the image for a read-only disk probe in its preflight.
+    start | restart | apply | backup | restore | status) check_data_root ;;
+  esac
 }
 
 need_version() {
@@ -273,27 +281,90 @@ need_version() {
 
 # Checksums only catch a damaged or edited copy: they are not a signature.
 verify_pkg() {
-  if [ ! -f "$PKG/SHA256SUMS" ] || [ "$PKG" = "$DIR" ]; then return 0; fi
-  if ! command -v sha256sum > /dev/null 2>&1; then
-    warn "找不到 sha256sum 命令，跳过发布包的完整性校验。"
+  IMAGE_LOCKED=""
+  VERIFIED_MANIFEST=""
+  if [ "$PKG" = "$DIR" ] && [ -s "$ENVF" ] && [ -s "$DIR/application.yaml" ]; then
+    [ -z "$BUNDLE" ] && [ "$CMD" != bundle ] || die "请从完整解压的发布包目录执行离线镜像操作。"
+    load_site_images
+    verify_image_inputs "$DIR/lib/images/LOCK"
+    [ "$IMAGE_LOCKED" = 1 ] || die "已安装版本的镜像校验未完成。"
     return 0
   fi
-  sums=$(cd "$PKG" && sha256sum -c SHA256SUMS 2>&1) && return 0
-  printf '%s\n' "$sums" | grep -v ': OK$' | sed 's/^/  /' >&2
-  die "发布包 $PKG 与它的 SHA256SUMS 不符（见上面列出的文件）：包已损坏或被改动，请重新拷贝发布包。"
+  command -v sha256sum >/dev/null 2>&1 || die "校验发布包需要 sha256sum。"
+  [ -s "$PKG/SHA256SUMS" ] && [ ! -L "$PKG/SHA256SUMS" ] && [ ! -L "$PKG/images" ] ||
+    die "缺少有效的发布包校验清单或镜像目录。"
+  set -- images/LOCK images/verify.sh "images/picus-$VERSION.tar.gz"
+  for field in VERSION BUILD_COMMIT; do
+    if [ -e "$PKG/$field" ] || [ -L "$PKG/$field" ]; then set -- "$@" "$field"; fi
+  done
+  for input do
+    [ -f "$PKG/$input" ] && [ -s "$PKG/$input" ] && [ ! -L "$PKG/$input" ] &&
+      awk -v file="$input" 'length($1) == 64 && $1 ~ /^[a-fA-F0-9]+$/ && substr($0,65,2) ~ /^ [ *]$/ &&
+        (substr($0, 67) == file || substr($0, 67) == "./" file) {found=1} END {exit !found}' "$PKG/SHA256SUMS" ||
+      die "发布包缺少 $input 或其校验记录。"
+  done
+  if ! sums=$(cd "$PKG" && sha256sum -c SHA256SUMS 2>&1); then
+    printf '%s\n' "$sums" | grep -v ': OK$' | sed 's/^/  /' >&2
+    die "发布包 $PKG 与它的 SHA256SUMS 不符（见上面列出的文件）：包已损坏或被改动，请重新拷贝发布包。"
+  fi
+  # This identifies the checked manifest, not the original compressed archive.
+  manifest_sum=$(sha256sum < "$PKG/SHA256SUMS")
+  VERIFIED_MANIFEST=sha256:${manifest_sum%% *}
+  # shellcheck disable=SC1091
+  . "$PKG/images/verify.sh"
+  verify_image_inputs
+  [ "$IMAGE_LOCKED" = 1 ] || die "发布包镜像校验未完成。"
 }
 
-verify_bundle() {
-  [ -n "$BUNDLE" ] || return 0
-  if [ ! -f "$BUNDLE.sha256" ]; then
-    say "未找到校验和文件 $BUNDLE.sha256，跳过离线镜像包的完整性校验。"
-  elif ! command -v sha256sum > /dev/null 2>&1; then
-    warn "找不到 sha256sum 命令，跳过离线镜像包的完整性校验。"
-  else
-    say "校验离线镜像包 $BUNDLE ……"
-    (cd "$(dirname "$BUNDLE")" && sha256sum -c "$(basename "$BUNDLE").sha256" > /dev/null 2>&1) ||
-      die "离线镜像包 $BUNDLE 与 $BUNDLE.sha256 不符：文件已损坏或被改动，请重新拷贝。"
-  fi
+# Rebuild the two hashes locally. Never let a saved manifest choose paths
+# or execute a helper out of previous/ or a backup.
+check_site_images() (
+  dir=$1/lib/images
+  [ ! -L "$1/lib" ] && [ -d "$dir" ] && [ ! -L "$dir" ] && cd "$dir" ||
+    die "原站点缺少安全的镜像清单目录，请核对已安装版本。"
+  uid=$(id -u)
+  for path in . LOCK verify.sh SHA256SUMS; do
+    [ "$path" = . ] || { [ -f "$path" ] && [ -s "$path" ] && [ ! -L "$path" ]; } ||
+      die "原站点的镜像校验文件缺失或为链接。"
+    case $(ls -ldn "$path" | awk '{print $3 ":" $1}') in
+      *:?????w* | *:????????w*) die "镜像校验文件或目录对其他用户可写。" ;;
+      "$uid":*) ;;
+      *) die "镜像校验文件或目录属主与安装用户不同。" ;;
+    esac
+  done
+  hashes=$(sha256sum LOCK verify.sh) || exit 1
+  printf '%s\n' "$hashes" | sed 's/ \*/  /' | cmp -s SHA256SUMS - || die "原站点的镜像清单或校验程序已改变。"
+)
+
+load_site_images() {
+  check_site_images "$DIR"
+  # shellcheck disable=SC1091
+  . "$DIR/lib/images/verify.sh"
+}
+
+install_site_images() (
+  dir=$DIR/lib/images
+  if [ -e "$dir" ] || [ -L "$dir" ]; then check_site_images "$DIR"; else mkdir "$dir"; fi
+  for file in LOCK verify.sh SHA256SUMS; do
+    [ ! -e "$dir/$file.tmp" ] && [ ! -L "$dir/$file.tmp" ] || die "镜像清单目标冲突。"
+  done
+  hashes=$(cd "$1" && sha256sum LOCK verify.sh) || exit 1
+  put_file "$1/LOCK" "$dir/LOCK"
+  put_file "$1/verify.sh" "$dir/verify.sh"
+  printf '%s\n' "$hashes" | sed 's/ \*/  /' > "$dir/SHA256SUMS.tmp"
+  mv "$dir/SHA256SUMS.tmp" "$dir/SHA256SUMS"
+  check_site_images "$DIR"
+)
+
+check_existing_site_images() {
+  if [ -e "$DIR/lib/images" ] || [ -L "$DIR/lib/images" ]; then check_site_images "$DIR"; fi
+}
+
+remove_site_images() {
+  [ -e "$DIR/lib/images" ] || [ -L "$DIR/lib/images" ] || return 0
+  check_site_images "$DIR"
+  rm -f "$DIR/lib/images/LOCK" "$DIR/lib/images/verify.sh" "$DIR/lib/images/SHA256SUMS"
+  rmdir "$DIR/lib/images" 2>/dev/null || :
 }
 
 bind_host() {  # bind_host <port setting>: the address to show for it
@@ -317,12 +388,26 @@ delivery_notice() {
   say "请核对平台启动日志中的初始密码告警和默认模型配置。服务就绪不代表模型连通。"
 }
 
-picus_healthy() { dc exec -T picus wget -q -O /dev/null http://127.0.0.1:8080/healthz > /dev/null 2>&1; }
-
-picus_running() { dc ps --status running --services 2> /dev/null | grep -qx picus; }
+picus_ready() {
+  # Only a rollback to a pre-readiness binary may use liveness. A previous
+  # console can serve index.html with HTTP 200 for an unknown /readyz path.
+  if [ "$CMD" = rollback ] && ! release_ge "$to" 0.1.7-0; then
+    reply=$(dc exec -T picus wget -q -O - -T 3 http://127.0.0.1:8080/healthz 2>/dev/null) || return 1
+    [ "$reply" = '{"status":"ok"}' ] || return 1
+    picus_state=legacy
+    return 0
+  fi
+  reply=$(dc exec -T picus wget -q -O - -T 3 http://127.0.0.1:8080/readyz 2>/dev/null) || return 1
+  case "$reply" in
+    '{"status":"ready"}') picus_state=ready ;;
+    '{"status":"degraded"}') picus_state=degraded ;;
+    *) return 1 ;;
+  esac
+}
 
 pg_healthy() {
   id=$(dc ps -q postgres 2> /dev/null) && [ -n "$id" ] &&
+    [ "$id" = "${1:-$id}" ] &&
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$id" 2> /dev/null)" = healthy ]
 }
 
@@ -341,6 +426,10 @@ expected_services() {
     say "Compose 配置没有需要检查的服务。" >&2
     return 1
   fi
+  if ! printf '%s\n' "$expected" | grep -Fxq picus; then
+    say "Compose 配置缺少 picus 服务，无法确认平台就绪。" >&2
+    return 1
+  fi
 }
 
 check_services() {
@@ -348,18 +437,42 @@ check_services() {
     say "无法读取正在运行的 Compose 服务。" >&2
     return 1
   fi
-  pending=""
+  pending="" optional_down="" picus_state=""
   for s in $expected; do
-    if ! printf '%s\n' "$running" | grep -Fqx "$s"; then
+    if ! printf '%s\n' "$running" | grep -Fqx -- "$s"; then
+      # Only whole-site operations can tolerate missing data sources. A
+      # targeted command, restore or rollback must satisfy its full contract.
+      case "$CMD:$POS" in
+        start:|restart:|install:|upgrade:|status:)
+          case "$s" in
+            prometheus|loki|tempo|alertmanager|grafana) optional_down="$optional_down $s"; continue ;;
+          esac ;;
+      esac
       pending="$pending $s"
     else
       case $s in
         postgres) pg_healthy || pending="$pending postgres" ;;
-        picus) picus_healthy || pending="$pending picus" ;;
+        picus) picus_ready || pending="$pending picus" ;;
       esac
     fi
   done
   return 0
+}
+
+report_readiness() {
+  if [ -n "$optional_down" ]; then
+    say "[DEGRADED] 未运行的可选观测服务：$optional_down"
+  elif [ -n "$pending" ]; then
+    return 0
+  elif [ "$picus_state" = degraded ]; then
+    say '[DEGRADED] Picus 已就绪，部分可选数据源不可用。'
+  elif [ "$picus_state" = legacy ]; then
+    warn "旧版本没有就绪接口，只确认了进程存活，请另行核验业务数据库。"
+  elif [ -n "${1:-}" ]; then
+    say "$1 已就绪。"
+  else
+    say "就绪检查：通过"
+  fi
 }
 
 wait_healthy() {
@@ -369,10 +482,11 @@ wait_healthy() {
   while :; do
     check_services || return 1
     if [ -z "$pending" ]; then
-      if [ -n "${1:-}" ]; then say "$1 已就绪。"; else say "平台健康检查通过，所有常驻服务都在运行。"; fi
+      report_readiness "${1:-}"
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
+      report_readiness
       say "超过 $WAIT_TIMEOUT 秒仍未就绪的服务：$pending" >&2
       say "查看日志：" >&2
       for s in $pending; do say "  sh $DIR/install.sh logs $s" >&2; done
@@ -387,9 +501,20 @@ up() {
   set -- --pull never --no-build --remove-orphans
   data_root=$(env_get DATA_ROOT)
   if [ -n "$data_root" ]; then
-    for v in $VOLUMES; do mkdir -p "$data_root/$v"; done
+    check_data_root
     dc up --no-start "$@"
     share_data_labels
+    if [ -n "$DATA_BOOTSTRAP" ]; then
+      # A retry may find the first cluster already running but the platform
+      # not yet migrated. Bind its ID before starting any platform workers.
+      pg_up || die "首次安装的 PostgreSQL 未就绪，未启动平台。"
+      if [ -n "$disk_id" ]; then check_site_database; fi
+      write_data_identity "$active_database_id"
+      check_data_root
+    elif [ "$CMD" = start ] || [ "$CMD" = restart ] || [ "$CMD" = apply ]; then
+      pg_up || die "无法核对原 PostgreSQL，未启动平台。"
+      check_site_database
+    fi
   fi
   dc up -d "$@"
 }
@@ -416,6 +541,23 @@ share_data_labels() {
 
 # The shell reads a running script as it goes: a new file renamed over it leaves the open one intact.
 put_file() { cp "$1" "$2.tmp" && mv "$2.tmp" "$2"; }
+
+# A new package supplies its verified manifest digest. Backups and rollback
+# carry the installed values as-is, including the absence of legacy fields.
+copy_build_info() (
+  for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    dest=$2/$field
+    if [ "$field" = PACKAGE_MANIFEST_DIGEST ] && [ -n "${3:-}" ]; then
+      printf '%s\n' "$3" > "$dest.tmp" && mv "$dest.tmp" "$dest" || exit 1
+    elif [ "$1" != "$2" ]; then
+      if [ -f "$1/$field" ]; then
+        put_file "$1/$field" "$dest" || exit 1
+      else
+        rm -f "$dest" || exit 1
+      fi
+    fi
+  done
+)
 
 # Carry over a direct scalar from a block mapping, leaving the destination alone if either match is ambiguous.
 migrate_loki_setting() {  # migrate_loki_setting <section> <key>
@@ -534,8 +676,13 @@ check_layout() {
       esac
     fi
   done
-  for entry in application.yaml application.template.yaml config catalog.d .compose.env $COMPOSE_FILES logs/.picus-layout lib/.picus-cli; do
+  for entry in application.yaml application.template.yaml config catalog.d .compose.env .picus-data $COMPOSE_FILES logs/.picus-layout lib/.picus-cli; do
     [ ! -L "$DIR/$entry" ] || die "安装路径不能是符号链接：$DIR/$entry"
+  done
+  for entry in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    path=$DIR/$entry
+    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } &&
+      [ ! -e "$path.tmp" ] && [ ! -L "$path.tmp" ] || die "构建记录路径冲突：$path"
   done
   for marker in logs/.picus-layout:picus-logs-v1 lib/.picus-cli:picus-cli-v1; do
     path=$DIR/${marker%:*}
@@ -605,6 +752,8 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
     fi
   fi
   install_layout "$PKG"
+  if [ "$PKG" != "$DIR" ] && [ -n "${IMAGE_LOCKED:-}" ]; then install_site_images "$PKG/images"; fi
+  copy_build_info "$PKG" "$DIR" "$VERIFIED_MANIFEST"
   printf '%s\n' "$VERSION" > "$DIR/VERSION"
 }
 
@@ -646,6 +795,7 @@ platform_image() {
   if [ "$name" != "$local_name" ] && [ "$(docker image inspect -f '{{.Id}}' "$name")" != "$PLATFORM_IMAGE_ID" ]; then
     die "镜像 $name 与 $local_name 不是同一个镜像，无法确定要运行哪一个。请删掉本机这两个标签后重试。"
   fi
+  verify_platform_id "$PLATFORM_IMAGE_ID"
   say "平台镜像：$name（$PLATFORM_IMAGE_ID）"
 }
 
@@ -686,22 +836,133 @@ refuse_other_build() {
   die "同版本 $VERSION 的这次构建（$PLATFORM_IMAGE_ID）与已安装的（$1）不同，请用新的版本号（例如下一个 rc）打包。$kept"
 }
 
-# prepare_images: every other image the package's compose files need with the rendered settings in $ENVF.
-prepare_images() {
-  platform="$(env_get IMAGE_REGISTRY)picus/picus:$VERSION"
-  images=$(compose_in "$PKG" config --images) || die "无法解析 compose 配置。"
-  want=$(arch)
-  for img in $images; do
-    if [ "$img" = "$platform" ] || docker image inspect "$img" > /dev/null 2>&1; then
-      :
-    elif [ -n "$BUNDLE" ]; then
-      die "离线镜像包 $BUNDLE 里缺少镜像 $img。"
+# The PostgreSQL system identifier is stable across restarts, logical restores
+# and database renames. Check the actual bind source, not a Docker volume that
+# may still refer to an old mount. PGDATA is normally private to uid postgres.
+disk_database_id() {
+  if [ -x "$1" ]; then
+    if [ -s "$1/PG_VERSION" ]; then
+      od -An -tu8 -N8 "$1/global/pg_control"
     else
-      docker pull "$img" || die "拉取镜像 $img 失败。"
+      entries=$(ls -A "$1") && [ -z "$entries" ] && printf 'empty\n'
     fi
-    got=$(docker image inspect -f '{{.Architecture}}' "$img")
-    [ "$got" = "$want" ] || die "镜像 $img 是 $got 架构，本机是 $want：请使用 $want 架构的发布包 / 离线镜像包。"
+  else
+    # --mount fails on a missing source. Neither create nor relabel the path.
+    docker run --rm --network none --pull never --user 0 --entrypoint sh \
+      --mount "type=bind,src=$1,dst=/pg,readonly" "${2:-picus/picus:$(installed_version)}" \
+      -ec 'if [ -s /pg/PG_VERSION ]; then od -An -tu8 -N8 /pg/global/pg_control
+           else entries=$(ls -A /pg); test -z "$entries" && echo empty; fi'
+  fi
+}
+
+# shellcheck disable=SC2016 # expanded in the database container
+live_database_id() {
+  printf '%s\n' 'SELECT system_identifier FROM pg_control_system();' | {
+    if [ -n "$legacy_data" ] || { [ -n "$DATA_BOOTSTRAP" ] && [ -n "$disk_id" ]; }; then
+      # A legacy or interrupted install has no completed site identity.
+      # Use the service address, not a passwordless local socket. Only the
+      # container shell expands the password, never the host or Docker argv.
+      pg 'PGPASSWORD="$POSTGRES_PASSWORD" psql -w -h postgres -U "$POSTGRES_USER" -d postgres -X -q -At -v ON_ERROR_STOP=1'
+    else
+      pg 'psql -U "$POSTGRES_USER" -d postgres -X -q -At -v ON_ERROR_STOP=1'
+    fi
+  } | grep -Ex '[1-9][0-9]{0,19}'
+}
+
+check_active_database() {
+  [ -n "$disk_id" ] || [ -n "$DATA_BOOTSTRAP" ] || return 0
+  active_database_id=$(live_database_id) || die "无法在原站点验证 PostgreSQL 身份，已中止操作。"
+  [ -z "$disk_id" ] || [ "$active_database_id" = "$disk_id" ] ||
+    die "运行中的 PostgreSQL 身份与数据盘不符，已中止操作。"
+}
+
+install_fingerprint() (
+  cd "$DIR" || exit 1
+  sums=$(sha256sum VERSION application.yaml .compose.env) || exit 1
+  printf '%s\n' "$sums" | sha256sum | awk '{print $1}'
+)
+
+write_data_identity() {
+  printf '%s %s%s\n' "$volume_id" "$1" "${DATA_BOOTSTRAP:+ $DATA_BOOTSTRAP}" > "$DIR/.picus-data"
+}
+
+check_data_root() {
+  [ -s "$ENVF" ] || die "缺少 .compose.env，无法核对原数据目录。"
+  data_root=$(env_get DATA_ROOT)
+  legacy_data="" DATA_BOOTSTRAP="" disk_id=""
+  if [ -z "$data_root" ]; then
+    [ ! -e "$DIR/.picus-data" ] || die "独立数据目录设置缺失，请核对原配置和挂载。"
+    return 0
+  fi
+  case $data_root in /*?*) ;; *) die "独立数据目录路径无效。" ;; esac
+  case :$(env_get COMPOSE_FILE): in *:compose.datadir.yaml:*) ;; *) die "独立数据卷配置缺失。" ;; esac
+  for v in picus postgres; do
+    [ -d "$data_root/$v" ] && [ ! -L "$data_root/$v" ] ||
+      die "独立数据目录缺少原有的 $v 目录，请挂回原数据盘后重试。"
   done
+  marker=$data_root/.picus-volume
+  [ ! -L "$marker" ] || die "数据盘标识不能是符号链接。"
+  if [ ! -e "$DIR/.picus-data" ] && [ ! -e "$marker" ] &&
+    { [ "$CMD" = upgrade ] || [ "$CMD" = upgrade-check ]; } && ! release_ge "$(installed_version)" 0.1.7-0; then
+    # The old installer wrote no marker. Only an upgrade can enrol an
+    # existing cluster after checking its live identity and Picus lineage.
+    legacy_data=1
+  else
+    [ -f "$DIR/.picus-data" ] && [ -f "$marker" ] &&
+      read -r volume_id database_id DATA_BOOTSTRAP < "$DIR/.picus-data" &&
+      [ "${#volume_id}" -eq 32 ] && [ "$(cat "$marker")" = "$volume_id" ] ||
+      die "独立数据盘标识缺失或不匹配，请挂回原数据盘后重试。"
+    if [ -n "$DATA_BOOTSTRAP" ]; then
+      [ "$CMD" = install ] && [ "$DATA_BOOTSTRAP" = "$(install_fingerprint)" ] ||
+        die "首次安装尚未完成。请挂回原数据盘，恢复原版本和配置后重新执行 install。"
+    fi
+    case $database_id in
+      initialize) [ -n "$DATA_BOOTSTRAP" ] || die "缺少首次安装记录，拒绝初始化。" ;;
+      '' | 0 | *[!0-9]*) die "数据库身份记录无效，请核对原安装和数据盘。" ;;
+    esac
+  fi
+  case $CMD in
+    upgrade-check | rollback-check)
+      if [ ! -x "$data_root/postgres" ]; then
+        warn "当前用户不能直接读取 PostgreSQL 数据目录，正式操作时将通过只读挂载核对数据库身份。"
+        return 0
+      fi ;;
+  esac
+  # The first uint64 of PostgreSQL's control file is system_identifier,
+  # in the native byte order of the server on this host.
+  disk_id=$(disk_database_id "$data_root/postgres" "${1:-}" | tr -d ' \n')
+  if [ -n "$DATA_BOOTSTRAP" ] && [ "$database_id" = initialize ] && [ "$disk_id" = empty ]; then
+    disk_id=""
+    return 0
+  fi
+  case $disk_id in '' | 0 | *[!0-9]*) die "未找到已初始化的 PostgreSQL，请检查原数据盘及访问权限，禁止重新初始化。" ;; esac
+  [ -n "$legacy_data" ] || [ "$database_id" = initialize ] || [ "$disk_id" = "$database_id" ] ||
+    die "数据盘上的 PostgreSQL 身份与安装记录不符，请挂回原数据盘后重试。"
+}
+
+check_site_database() {
+  host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  if [ "$host" = postgres ]; then
+    if [ "$POS" = picus ]; then check_active_database; fi
+    check_lineage "" "请检查原数据库。"
+  fi
+}
+
+has_data() { # fail closed if an existing PGDATA is unreadable to the installer
+  [ -n "$1" ] || return 1
+  if [ -e "$1/.picus-volume" ] || [ -L "$1/.picus-volume" ] || [ -L "$1/postgres" ]; then return 0; fi
+  [ -e "$1/postgres" ] || return 1
+  contents=$(ls -A "$1/postgres" 2>/dev/null) || return 0
+  [ -n "$contents" ]
+}
+
+register_data_root() { # existing system identifier, or initialize for the first install
+  volume_id=$(randhex 32)
+  [ "${#volume_id}" -eq 32 ] || die "无法生成数据盘标识。"
+  (umask 077; set -C
+    printf '%s\n' "$volume_id" > "$data_root/.picus-volume" &&
+      write_data_identity "$1"
+  ) || die "不能写入数据盘标识，已停止操作，请核对原安装目录与挂载。"
 }
 
 prepare_data_root() {
@@ -715,6 +976,66 @@ prepare_data_root() {
     mkdir -m 700 "$DATA_ROOT"
   fi
   for v in $VOLUMES; do mkdir -p "$DATA_ROOT/$v"; done
+  data_root=$DATA_ROOT
+  DATA_BOOTSTRAP=$(install_fingerprint) && [ "${#DATA_BOOTSTRAP}" -eq 64 ] || die "无法记录首次安装配置。"
+  register_data_root initialize
+}
+
+# Read the same volumes when picus is stopped, without running picus-config
+# (it would overwrite the very configuration we need to compare).
+picus_volume() {
+  running=$(dc ps --status running --services 2> /dev/null) || return 1
+  if printf '%s\n' "$running" | grep -qx picus; then
+    dc exec -T picus "$@"
+  else
+    entrypoint=$1
+    shift
+    dc run --rm --no-deps -T --entrypoint "$entrypoint" picus "$@"
+  fi
+}
+
+backup_config_sum=""
+check_backup_config() {
+  [ -s "$ENVF" ] && [ -s "$DIR/application.yaml" ] &&
+    applied=$(picus_volume sha256sum /etc/picus/application.yaml 2> /dev/null) &&
+    disk=$(sha256sum < "$DIR/application.yaml") &&
+    [ "${applied%% *}" = "${disk%% *}" ] &&
+    [ "${backup_config_sum:-$disk}" = "$disk" ] ||
+    die "无法确认 application.yaml 与已应用的配置一致。请核对 picus-config 卷，改回已应用的配置，或确认变更后执行 sh $DIR/install.sh apply，再重试。"
+  backup_config_sum=$disk
+}
+
+backup_target() {
+  check_backup_config
+  backup_db_host=$(picus_volume picus config get database.host 2> /dev/null) && [ -n "$backup_db_host" ] ||
+    die "无法从已应用的配置确认数据库目标。请检查本地平台镜像和 picus-config 卷，再重试。"
+}
+
+backup_readable() (  # backup_readable <directory> <database host>
+  for f in application.yaml picus-data.tar; do
+    [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && [ -s "$1/$f" ] || exit 1
+  done
+  [ ! -L "$1/db.dump" ] && [ ! -L "$1/EXTERNAL_DATABASE" ] &&
+    tar -tf "$1/picus-data.tar" > /dev/null 2>&1 || exit 1
+  if [ "$2" = postgres ]; then
+    [ -f "$1/db.dump" ] && [ -s "$1/db.dump" ] && [ ! -e "$1/EXTERNAL_DATABASE" ] || exit 1
+    # A truncated payload can still have a complete table of contents. Decode
+    # the new dump once, before publishing VERSION or retiring any older copy.
+    if [ "$1" = "$BACKUP_PATH" ]; then
+      pg 'pg_restore --exit-on-error --file=/dev/null' < "$1/db.dump" > /dev/null 2>&1
+    else
+      pg 'pg_restore -l' < "$1/db.dump" > /dev/null 2>&1
+    fi
+  else
+    [ -f "$1/EXTERNAL_DATABASE" ] && [ ! -e "$1/db.dump" ]
+  fi
+)
+
+# Compare both files after the retention scan without decoding them again.
+backup_archive_stat() {  # backup_archive_stat <database host>
+  if [ "$1" = postgres ]; then set -- db.dump EXTERNAL_DATABASE; else set -- EXTERNAL_DATABASE db.dump; fi
+  [ ! -e "$BACKUP_PATH/$2" ] && [ ! -L "$BACKUP_PATH/$2" ] &&
+    stat -c '%d:%i:%s:%y:%z' "$BACKUP_PATH/picus-data.tar" "$BACKUP_PATH/$1"
 }
 
 do_backup() {  # do_backup <parent directory> [upgrade] [database host]; sets BACKUP_PATH
@@ -737,12 +1058,7 @@ do_backup() {  # do_backup <parent directory> [upgrade] [database host]; sets BA
     say "备份平台数据卷到 $BACKUP_PATH ……"
     : > "$BACKUP_PATH/EXTERNAL_DATABASE" || return 1
   fi
-  if picus_running; then
-    set -- exec -T picus tar
-  else
-    set -- run --rm --no-deps -T --entrypoint tar picus
-  fi
-  if ! (umask 077 && dc "$@" -C /data -cf - . > "$BACKUP_PATH/picus-data.tar"); then
+  if ! (umask 077 && picus_volume tar -C /data -cf - . > "$BACKUP_PATH/picus-data.tar"); then
     rm -rf "$BACKUP_PATH"
     warn "平台数据卷备份失败。"
     return 1
@@ -750,43 +1066,58 @@ do_backup() {  # do_backup <parent directory> [upgrade] [database host]; sets BA
   # Without the master key the credentials encrypted in the database cannot be read back.
   (umask 077 && cp "$DIR/application.yaml" "$BACKUP_PATH/application.yaml") || return 1
   [ ! -d "$DIR/catalog.d" ] || cp -R "$DIR/catalog.d" "$BACKUP_PATH/catalog.d" || return 1
+  if [ -n "$KEEP" ] || [ "$CMD" = upgrade ]; then
+    archive_stat=$(backup_archive_stat "${3:-postgres}") || return 1
+  fi
+  if ! backup_readable "$BACKUP_PATH" "${3:-postgres}"; then
+    warn "备份 $BACKUP_PATH 的数据卷归档、数据库转储或外置库标记校验失败，已保留原备份。"
+    return 1
+  fi
+  if [ -n "$backup_config_sum" ]; then
+    check_backup_config
+    cmp -s "$BACKUP_PATH/application.yaml" "$DIR/application.yaml" || die "备份过程中配置已更改，请核对后重试。"
+  fi
   # VERSION is the completion marker, written only after all backup data is in place.
+  copy_build_info "$DIR" "$BACKUP_PATH" || return 1
   installed_version > "$BACKUP_PATH/VERSION.tmp" &&
     [ -s "$BACKUP_PATH/VERSION.tmp" ] &&
     mv "$BACKUP_PATH/VERSION.tmp" "$BACKUP_PATH/VERSION"
 }
 
-prune_backups() {  # prune_backups <dir> <keep> [upgrade]
+prune_backups() {  # prune_backups <dir> <keep> <database host> [upgrade]
   # The backup an upgrade can still be rolled back to is never pruned.
-  keep_for_rollback=$(head -n 1 "$DIR/previous/BACKUP" 2> /dev/null || true)
-  backup_dir=$1 backup_keep=$2 backup_kind=${3:-}
+  keep_for_rollback=""
+  if [ -d "$DIR/previous" ]; then
+    keep_for_rollback=$(head -n 1 "$DIR/previous/BACKUP" 2> /dev/null) && [ -d "$keep_for_rollback" ] ||
+      { warn "无法确认 previous/BACKUP 指向的备份，跳过轮转。"; return 0; }
+  fi
+  backup_dir=$1 backup_keep=$2 backup_host=$3 backup_kind=${4:-}
   set --
   for d in "$backup_dir"/picus-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]; do
-    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ -d "$d" ] && [ ! -L "$d" ] && [ ! -L "$d/UPGRADE" ] || continue
     if [ "$backup_kind" = upgrade ]; then
       [ -f "$d/UPGRADE" ] || continue
     else
-      [ "$d" != "$keep_for_rollback" ] || continue
+      [ ! -e "$d/UPGRADE" ] && [ "$d" != "$keep_for_rollback" ] || continue
     fi
-    if { [ ! -f "$d/db.dump" ] && [ ! -f "$d/EXTERNAL_DATABASE" ]; } ||
-      [ ! -f "$d/picus-data.tar" ] || [ ! -f "$d/application.yaml" ] || [ ! -s "$d/VERSION" ]; then
-      if [ "$backup_kind" = upgrade ] && [ "$d" != "$keep_for_rollback" ]; then
-        backup_pid=$(head -n 1 "$d/UPGRADE") || continue
-        case $backup_pid in
-          '' | 0* | *[!0-9]*) ;;
-          *) if kill -0 "$backup_pid" 2> /dev/null; then continue; fi ;;
-        esac
-        rm -rf -- "$d" || warn "无法删除未完成的升级备份 $d。"
-      fi
-      continue
-    fi
+    [ -f "$d/VERSION" ] && [ ! -L "$d/VERSION" ] && [ -s "$d/VERSION" ] || continue
+    [ "$d" = "$BACKUP_PATH" ] || backup_readable "$d" "$backup_host" || continue
     set -- "$@" "$d"
   done
   total=$#
   removed=0
+  # Inspecting older archives can take time. Recheck before the first deletion.
+  if [ "$total" -gt "$backup_keep" ] || [ "$backup_kind" = upgrade ]; then
+    check_backup_config
+    current_stat=$(backup_archive_stat "$backup_host") && [ "$current_stat" = "$archive_stat" ] &&
+      [ -s "$BACKUP_PATH/VERSION" ] &&
+      cmp -s "$DIR/application.yaml" "$BACKUP_PATH/application.yaml" ||
+      die "本次备份文件已改变或不完整，已停止轮转。"
+  fi
   # Globs expand sorted, and the names sort by time, so the oldest come first.
   for d do
     [ $((total - removed)) -gt "$backup_keep" ] || break
+    [ "$d" != "$BACKUP_PATH" ] || break
     [ "$d" != "$keep_for_rollback" ] || continue
     if ! rm -rf -- "$d"; then
       warn "无法删除旧备份 $d。"
@@ -798,14 +1129,30 @@ prune_backups() {  # prune_backups <dir> <keep> [upgrade]
 }
 
 pg_up() {  # restoring needs postgres even when the platform is down
-  pg_healthy && return 0
-  dc up -d --pull never --no-build --no-deps postgres || return 1
+  original_pg=""
+  case $CMD in
+    upgrade | rollback)
+      # Compose up can recreate a stopped database from a moved local tag,
+      # even with --pull never. Only start the site's original container.
+      original_pg=$(dc ps -aq postgres) || return 1
+      case $original_pg in
+        '' | *[[:space:]]*) die "无法唯一确认原站点的 PostgreSQL 容器，已中止操作。" ;;
+      esac
+      pg_state=$(docker inspect -f '{{.Name}} {{.State.Running}}' "$original_pg") || return 1
+      case $pg_state in
+        '/postgres true') ;;
+        '/postgres false') docker start "$original_pg" > /dev/null || return 1 ;;
+        *) die "原站点的 PostgreSQL 容器名称不符，已中止操作。" ;;
+      esac ;;
+    *) pg_healthy || dc up -d --pull never --no-build --no-deps postgres || return 1 ;;
+  esac
   n=0
-  until pg_healthy; do
+  until pg_healthy "$original_pg"; do
     n=$((n + 1))
     [ "$n" -lt 40 ] || return 1
     sleep 3
   done
+  check_active_database
 }
 
 # Core tables counted in the restored scratch database and again once the platform runs on it: their records
@@ -828,12 +1175,16 @@ db_counts() { printf '%s\n' "$COUNT_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${1:
 # shellcheck disable=SC2016 # expanded in the container
 db_lineage() { printf '%s\n' "$LINEAGE_SQL" | pg 'psql -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}" -X -q -At -v ON_ERROR_STOP=1' sh "$1"; }
 
-# A database being installed over may still be empty; one restored from a backup must be a Picus database.
+# An existing independent data disk may never be adopted as a new empty database.
 # shellcheck disable=SC2016 # expanded in the container
 check_lineage() {  # check_lineage <database name or empty> <hint if refused>
   lineage=$(db_lineage "$1") || lineage=""
   case $1:$lineage in
-    *:ok | :empty) return 0 ;;
+    *:ok) return 0 ;;
+    :empty)
+      [ -z "$DATA_BOOTSTRAP" ] || return 0
+      [ -n "$(env_get DATA_ROOT)" ] || return 0
+      reason="原数据盘中的 Picus 数据库为空，禁止重新初始化。请挂回原数据盘。" ;;
     *:empty) reason="备份里没有已初始化的 Picus 数据库，用它恢复会换掉现有数据；操作已中止，当前数据库和服务没有改动。" ;;
     *:foreign) reason="数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不能在此库上升级或用它恢复；不会自动清理。" ;;
     *) reason="无法确认数据库谱系，操作已中止。" ;;
@@ -874,7 +1225,11 @@ check_restore_progress() {
     IFS= read -r phase && IFS= read -r live_name && IFS= read -r previous_name && IFS= read -r scratch_name
   } < "$RESTORE_PROGRESS" || die "恢复进度文件 $RESTORE_PROGRESS 不完整，请先检查数据库和该文件。"
   if [ "$phase" = switching ]; then
-    pg_up || die "上次数据库切换中断，无法连接 postgres 检查 $RESTORE_PROGRESS。"
+    if [ "${1:-}" = inspect ]; then
+      pg_healthy || return 0
+    else
+      pg_up || die "上次数据库切换中断，无法连接 postgres 检查 $RESTORE_PROGRESS。"
+    fi
     # shellcheck disable=SC2016 # expanded in the container
     swap_state=$(pg 'psql -U "$POSTGRES_USER" -d postgres -X -qAt -v ON_ERROR_STOP=1 -v live="$1" -v previous="$2" -v scratch="$3"' \
       sh "$live_name" "$previous_name" "$scratch_name" <<'SQL'
@@ -887,6 +1242,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = :'live') THEN
 SQL
     ) || die "无法核实上次数据库切换，请检查 $RESTORE_PROGRESS。"
     if [ "$swap_state" = before ]; then
+      [ "${1:-}" != inspect ] || return 0
       say "上次数据库切换未提交，正式库 $live_name 仍在。清理临时库后继续。"
       drop_restore_db "$scratch_name"
       rm -f "$RESTORE_PROGRESS"
@@ -1167,9 +1523,12 @@ verify_restore() {
   [ -z "$failed" ]
 }
 
-FAIL_HINT="" CLEANUP="" LOKI_UNMIGRATED=""
+FAIL_HINT="" CLEANUP="" LOKI_UNMIGRATED="" before_dependencies=""
 RESTORE_LOCK="" RESTORE_PROGRESS="" RESTORE_SCRATCH="" RESTORE_PREV=""
 on_exit() {
+  if [ "$1" -ne 0 ] && [ -n "$before_dependencies" ]; then
+    restore_failed_dependencies "$before_dependencies" || warn "升级未完成，部分原镜像标签未能复原，请核对。"
+  fi
   [ -z "$CLEANUP" ] || rm -rf "$CLEANUP"
   if [ -n "$RESTORE_LOCK" ]; then
     if [ -n "$RESTORE_SCRATCH" ] && [ ! -e "$RESTORE_PROGRESS" ]; then
@@ -1213,7 +1572,6 @@ cmd_install() {
     fi
   fi
   verify_pkg
-  verify_bundle
   # VERSION is written by every install and upgrade and removed only by a purge. An application.yaml without
   # it is one put here for a first install: a new machine taking over a backup's, or after a purge.
   PLACED=""
@@ -1221,11 +1579,14 @@ cmd_install() {
     if [ -f "$DIR/VERSION" ]; then
       current=$(installed_version)
       [ "$current" = "$VERSION" ] || die "$DIR 里已安装 Picus $current，与发布包版本 $VERSION 不同。请改用：sh $0 upgrade --dir $DIR"
+      check_data_root
     elif [ -f "$ENVF" ]; then
       die "$DIR 有上次启动的设置（.compose.env），却没有 VERSION，无法确认装的是哪个版本。请把 VERSION 放回后重试；确认不要这份安装时先执行 sh $0 uninstall --dir $DIR --purge。"
     else
       PLACED=1
     fi
+  elif [ -e "$ENVF" ] || [ -e "$DIR/.picus-data" ]; then
+    die "原安装的 application.yaml 缺失，请恢复原配置后重试。"
   fi
   PROJECT=${PROJECT:-picus} PORT=${PORT:-5280} GRAFANA_PORT=${GRAFANA_PORT:-5281}
   OTLP_GRPC_PORT=${OTLP_GRPC_PORT:-4317} OTLP_HTTP_PORT=${OTLP_HTTP_PORT:-4318}
@@ -1302,15 +1663,16 @@ cmd_install() {
   fi
   [ -z "$FAILED" ] || die "运行环境检查没有通过，请按上面的提示处理后重试。"
 
-  if [ -z "$HAVE_CONFIG" ] || [ -f "$ENVF" ]; then
-    if docker volume inspect "${PROJECT}_postgres-data" > /dev/null 2>&1 ||
-      { [ -n "$DATA_ROOT" ] && [ -n "$(ls -A "$DATA_ROOT/postgres" 2> /dev/null)" ]; }; then
+  if [ -n "$DATA_BOOTSTRAP" ]; then
+    say "继续该站点未完成的首次安装。"
+  elif [ -z "$HAVE_CONFIG" ] || [ -f "$ENVF" ]; then
+    if docker volume inspect "${PROJECT}_postgres-data" > /dev/null 2>&1 || has_data "$DATA_ROOT"; then
       if [ -z "$HAVE_CONFIG" ]; then
         die "项目 $PROJECT 已有数据库数据，但 $DIR 里没有 application.yaml：新生成的数据库密码对不上旧数据。
 请把原来的 application.yaml 放回 $DIR 后重新执行；如果确认不要旧数据，先执行 sh $0 uninstall --dir $DIR --purge 再安装。"
       fi
       pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
-      check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+      check_site_database
     fi
   elif [ -n "$PLACED" ]; then
     # The project and data directory are the placed application.yaml's. A first install starts on empty
@@ -1323,8 +1685,7 @@ cmd_install() {
     fi
     placed_project=$(env_get COMPOSE_PROJECT_NAME "$placed") placed_root=$(env_get DATA_ROOT "$placed")
     rm -f "$placed"
-    if docker volume inspect "${placed_project}_postgres-data" > /dev/null 2>&1 ||
-      { [ -n "$placed_root" ] && [ -n "$(ls -A "$placed_root/postgres" 2> /dev/null)" ]; }; then
+    if docker volume inspect "${placed_project}_postgres-data" > /dev/null 2>&1 || has_data "$placed_root"; then
       die "$DIR 里没有安装记录（VERSION），项目 $placed_project 却已有数据库数据${placed_root:+（$placed_root/postgres）}，无法确认它属于哪个版本，安装已中止。
 换机恢复请在空数据目录上安装，再用 restore --full 恢复备份；要沿用这份数据，请回到原来的安装目录操作。"
     fi
@@ -1338,17 +1699,22 @@ cmd_install() {
     refuse_other_build "$installed_image"
   fi
 
-  if [ -n "$HAVE_CONFIG" ]; then
-    copy_release keep
-    say "沿用已有的 $DIR/application.yaml（不覆盖；端口、数据目录、镜像仓库等设置以它为准）。"
-  else
-    copy_release replace
+  load_platform
+  if [ -z "$HAVE_CONFIG" ]; then
     write_config
     say "已生成 $DIR/application.yaml（权限 600）。"
   fi
 
-  load_platform
-  render "$VERSION" "$ENVF"
+  # A failed image preflight is still a first install. Do not publish
+  # VERSION or .compose.env until the verified image set is available.
+  render "$VERSION" "$DIR/.compose.env.next"
+  check_fixed_config
+  ENVF=$DIR/.compose.env.next
+  # A placed configuration can select its own registry. Its name was still
+  # unknown when we loaded the image needed to render the configuration.
+  if [ -n "$PLACED" ] && [ "$(env_get IMAGE_REGISTRY)" != "$REGISTRY" ]; then
+    point_tags "$PLATFORM_IMAGE_ID" "$VERSION" || die "无法登记原配置中的平台镜像标签。"
+  fi
   if [ -z "$HAVE_CONFIG" ]; then
     warn "首次安装使用公开的默认管理员密码。请先限制访问，首次登录后立即改密，再开放控制台。"
   elif [ -n "$PLACED" ]; then
@@ -1356,10 +1722,24 @@ cmd_install() {
   fi
   delivery_notice
   DATA_ROOT=$(env_get DATA_ROOT)
-  prepare_images
-  [ -z "$DATA_ROOT" ] || prepare_data_root
+  prepare_locked_images
+  if [ -n "$HAVE_CONFIG" ]; then
+    copy_release keep
+    say "沿用已有的 $DIR/application.yaml（不覆盖；端口、数据目录、镜像仓库等设置以它为准）。"
+  else
+    copy_release replace
+  fi
+  ENVF=$DIR/.compose.env
+  mv "$DIR/.compose.env.next" "$ENVF"
+  if [ -n "$DATA_ROOT" ] && { [ -z "$HAVE_CONFIG" ] || [ -n "$PLACED" ]; }; then prepare_data_root; fi
   up
   wait_healthy || exit 1
+  if [ -n "$DATA_BOOTSTRAP" ]; then
+    check_data_root
+    DATA_BOOTSTRAP=""
+    check_site_database
+    write_data_identity "$database_id"
+  fi
 
   gp=$(env_get GRAFANA_PORT)
   say ""
@@ -1425,7 +1805,8 @@ check_upgrade_space() {
   while [ ! -e "$backup_disk" ] && [ ! -L "$backup_disk" ]; do backup_disk=$(dirname "$backup_disk"); done
   [ -d "$backup_disk" ] || die "升级备份路径的上级 $backup_disk 不是可用目录。"
   backup_fs=""
-  for disk in "$backup_disk" "$DIR"; do
+  for disk in "$backup_disk" "$DIR" "$data_root"; do
+    [ -n "$disk" ] || continue
     disk_usage=$(LC_ALL=C df -Pk "$disk" 2> /dev/null) || die "无法读取 $disk 的可用磁盘空间。"
     disk_info=$(printf '%s\n' "$disk_usage" | awk '
       NR == 2 && NF >= 6 && $4 ~ /^-?[0-9]+$/ {
@@ -1459,18 +1840,13 @@ check_upgrade_files() {
   need_install
   check_cli "$PKG"
   if [ -f "$DIR/lib/.picus-cli" ]; then check_cli "$DIR"; fi
+  check_existing_site_images
+  check_data_root
   if [ "$CMD" = upgrade-check ]; then
     [ ! -e "$DIR/.restore.lock" ] && [ ! -e "$DIR/.restore-progress" ] ||
       die "发现恢复锁或未完成的恢复记录，请核实恢复状态后再预检。"
     [ -s "$DIR/application.yaml" ] && [ -s "$DIR/.compose.env" ] ||
       die "安装配置缺失或为空，请核对 application.yaml 和 .compose.env。"
-    command -v sha256sum >/dev/null 2>&1 || die "升级预检需要 sha256sum。"
-    [ -s "$PKG/SHA256SUMS" ] || die "升级预检需要发布包的 SHA256SUMS。"
-    if [ -n "$BUNDLE" ]; then
-      [ -s "$BUNDLE.sha256" ] || die "升级预检需要离线镜像包的 .sha256 校验文件。"
-      [ "$(awk 'NR == 1 {sub(/^[^[:space:]]+[[:space:]]+[*]?/, ""); print}' "$BUNDLE.sha256")" = "$(basename "$BUNDLE")" ] ||
-        die "校验文件中的镜像包名称不匹配。"
-    fi
   else
     restore_lock
     check_restore_progress
@@ -1488,28 +1864,69 @@ check_upgrade_files() {
     die "发布包是 $VERSION，比已安装的 $from 旧：upgrade 不做降级。要撤销最近一次升级，用：sh $DIR/install.sh rollback"
   fi
   verify_pkg
-  verify_bundle
   check_upgrade_space
-}
-
-read_upgrade_manifest() {
-  manifest=$(tar -xOf "$BUNDLE" manifest.json 2> /dev/null) ||
-    manifest=$(tar -xOzf "$BUNDLE" manifest.json) ||
-    die "离线镜像包 $BUNDLE 缺少 Docker 镜像清单。"
-  case $manifest in *picus/picus-edge:*) die "离线镜像包 $BUNDLE 混有 Edge 镜像，请使用单独的平台镜像包。" ;; esac
 }
 
 cmd_upgrade_check() {
   check_upgrade_files
-  if [ -n "$BUNDLE" ]; then
-    read_upgrade_manifest
-    case $manifest in
-      *\"picus/picus:"$VERSION"\"*) ;;
-      *) die "离线镜像清单中未找到 picus/picus:$VERSION。" ;;
-    esac
-  fi
   say "升级文件预检通过。未启动服务，未检查数据库谱系、配置兼容性或回滚镜像。"
 }
+
+# Rollback creates a scratch DB from template1 via postgres. Check both as
+# well as the live database, even if the upgrade will keep the same image.
+# shellcheck disable=SC2016 # expanded in the database container
+read_upgrade_database() {
+  profile=$(pg 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -qAt -v ON_ERROR_STOP=1' <<'SQL'
+SELECT current_setting('server_version_num')::int / 10000,
+       CASE WHEN bool_or(datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)) THEN 'mismatch'
+            WHEN bool_or(datlocprovider <> 'c') THEN 'other'
+            ELSE COALESCE(max(datcollversion), '-') END,
+       COALESCE((SELECT extversion FROM pg_extension WHERE extname = 'vector'), '-')
+FROM pg_database
+WHERE datname IN (current_database(), 'template1', 'postgres')
+HAVING bool_or(datname = 'template1') AND bool_or(datname = 'postgres');
+SQL
+  ) || die "无法核对原 PostgreSQL 的版本和排序规则，升级已中止。"
+  IFS='|' read -r db_major db_collation db_vector <<EOF
+$profile
+EOF
+  [ -n "$db_major" ] && [ -n "$db_collation" ] && [ -n "$db_vector" ] ||
+    die "原 PostgreSQL 的版本或模板库信息不完整，升级已中止。"
+  [ "$db_collation" != mismatch ] ||
+    die "原 PostgreSQL 的业务库、postgres 或 template1 排序版本与实际环境不符。请先恢复匹配的数据库环境并核对索引，升级已中止。"
+}
+
+# Old releases used a moving tag. Compare the actual old container against
+# the locked config, then probe a different build by immutable local ID only.
+check_upgrade_database_image() (
+  old=$(printf '%s\n' "$before_dependencies" |
+    awk -v prefix="$(env_get IMAGE_REGISTRY "$DIR/.compose.env")pgvector/pgvector:" 'index($1,prefix)==1 {print $2}')
+  target=$(awk '$2 == "core" && index($3,"pgvector/pgvector:")==1 {print $3, $4}' "$IMAGE_LOCK")
+  [ -n "$old" ] && [ -n "$target" ] || die "无法确认升级前后的 PostgreSQL 镜像，升级已中止。"
+  config=${target#* }
+  if matches_locked_config "$old" "$config"; then exit 0; fi
+  image_matches "$(env_get IMAGE_REGISTRY)${target% *}" "$config" ||
+    die "待升级的 PostgreSQL 镜像与发布清单不符。"
+  profile=$(docker run --rm -i --pull never --network none --read-only --entrypoint sh "${actual#* }" -es <<'PROBE'
+major=$(postgres --version | awk '{print int($3)}')
+libc=$(getconf GNU_LIBC_VERSION)
+control=/usr/share/postgresql/$major/extension/vector.control
+vector=-
+if [ -r "$control" ]; then
+  vector=$(awk -F"'" '/^default_version[[:space:]]*=/ {print $2}' "$control")
+fi
+printf '%s|%s|%s\n' "$major" "${libc#glibc }" "$vector"
+PROBE
+  ) || die "无法只读核对目标 PostgreSQL 的兼容性，升级已中止。"
+  IFS='|' read -r major collation vector <<EOF
+$profile
+EOF
+  [ "$db_major" = "$major" ] || die "PostgreSQL 主版本不同（$db_major → $major），请先完成数据库迁移。"
+  [ "$db_collation" = - ] || [ "$db_collation" = "$collation" ] ||
+    die "无法确认 PostgreSQL 排序环境兼容（原库 $db_collation，目标 glibc $collation）。请先核对数据库镜像和排序规则，升级已中止。"
+  [ "$db_vector" = - ] || [ "$db_vector" = "$vector" ] ||
+    die "在用的 vector 扩展版本与目标镜像不一致（$db_vector → $vector）。请先核对扩展迁移和回退兼容性，升级已中止。"
+)
 
 cmd_upgrade() {
   check_upgrade_files
@@ -1523,10 +1940,16 @@ cmd_upgrade() {
     [ "$inspected_image" != "$before_image" ]; then
     die "无法确认升级前的平台镜像 $before_image。请重新加载原镜像并恢复旧容器，再执行 upgrade。"
   fi
-  upgrade_db_host=$(database_host "$before_image" "$DIR/application.yaml") || exit 1
-  if [ "$upgrade_db_host" = postgres ]; then
+  backup_target
+  original_disk_id=$disk_id
+  if [ -n "$legacy_data" ]; then
+    device=$(docker volume inspect -f '{{.Options.device}}' "$(env_get COMPOSE_PROJECT_NAME)_postgres-data") &&
+      [ "$device" = "$data_root/postgres" ] || die "旧站 PostgreSQL 卷与原数据目录不符，不能登记数据盘。"
+  fi
+  if [ "$backup_db_host" = postgres ]; then
     pg_up || die "postgres 没有就绪，无法检查数据库谱系（sh $DIR/install.sh logs postgres 查看日志）。"
     check_lineage "" "请使用空数据库重新安装，或在备份后手动删除旧开发库再安装。"
+    read_upgrade_database
     say "开始前会先把数据库备份到 $DIR/backups/upgrade。"
   else
     warn "数据库为外置，升级前请自行备份；本次升级无法自动回退数据库。"
@@ -1537,42 +1960,36 @@ cmd_upgrade() {
   fi
   [ -n "$YES" ] || confirm "继续吗？" y
 
-  if [ -n "$BUNDLE" ]; then
-    read_upgrade_manifest
-    docker load -i "$BUNDLE"
-  fi
+  before_dependencies=$(site_dependency_images before) || die "无法确认升级前实际运行的依赖镜像，升级已中止。"
+  [ -z "$BUNDLE" ] || docker load -i "$BUNDLE"
   platform_image "$(env_get IMAGE_REGISTRY)"
   if [ "$from" = "$VERSION" ]; then
     refuse_other_build "$before_image"
   fi
   # The new version checks application.yaml before anything changes.
   render "$VERSION" "$DIR/.compose.env.next"
+  check_fixed_config
   ENVF=$DIR/.compose.env.next
-  prepare_images
+  prepare_locked_images
+  if [ "$backup_db_host" = postgres ]; then check_upgrade_database_image; fi
   ENVF=$DIR/.compose.env
-  do_backup "$DIR/backups/upgrade" upgrade "$upgrade_db_host" || die "备份失败，升级已中止，什么都没有改动。"
-  [ -s "$BACKUP_PATH/application.yaml" ] || die "升级备份 $BACKUP_PATH 的 application.yaml 缺失或为空。"
+  check_backup_config
+  do_backup "$DIR/backups/upgrade" upgrade "$backup_db_host" || die "备份失败，升级已中止，什么都没有改动。"
   printf '%s' "$from" | cmp -s "$BACKUP_PATH/VERSION" - ||
     die "升级备份 $BACKUP_PATH 的 VERSION 与当前版本 $from 不符。"
-  [ -f "$BACKUP_PATH/picus-data.tar" ] && tar -tf "$BACKUP_PATH/picus-data.tar" > /dev/null ||
-    die "升级备份 $BACKUP_PATH 的 picus-data.tar 无法解析。"
-  if [ "$upgrade_db_host" = postgres ]; then
-    [ -f "$BACKUP_PATH/db.dump" ] && [ -s "$BACKUP_PATH/db.dump" ] &&
-      [ ! -e "$BACKUP_PATH/EXTERNAL_DATABASE" ] &&
-      pg 'pg_restore -l' < "$BACKUP_PATH/db.dump" > /dev/null ||
-      die "升级备份 $BACKUP_PATH 的数据库备份缺失、无法解析或数据库类型不符。"
+  if [ "$backup_db_host" = postgres ]; then
     rollback_note="它会用 $BACKUP_PATH 恢复数据库和平台数据卷，并换回旧版本的文件。升级之后写入的数据会丢失。"
   else
-    [ -f "$BACKUP_PATH/EXTERNAL_DATABASE" ] && [ ! -e "$BACKUP_PATH/db.dump" ] ||
-      die "升级备份 $BACKUP_PATH 的外置数据库标记或备份内容不符。"
     rollback_note="它会还原平台数据卷和旧版本文件。请先用外置 PostgreSQL 的升级前备份自行还原数据库。"
   fi
+  save_dependency_images "$BACKUP_PATH" "$before_dependencies"
   backup_hashes=$(upgrade_backup_hashes "$BACKUP_PATH") ||
     die "无法生成升级备份 $BACKUP_PATH 的校验清单。请检查备份内是否有符号链接或不可读的文件。"
 
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
   mkdir "$DIR/previous.tmp"
+  copy_build_info "$BACKUP_PATH" "$DIR/previous.tmp"
   for f in "$DIR/install.sh" "$DIR/application.template.yaml" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
     [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
@@ -1581,6 +1998,11 @@ cmd_upgrade() {
     mkdir "$DIR/previous.tmp/bin"
     for name in $CLI_FILES; do cp -p "$DIR/bin/$name" "$DIR/previous.tmp/bin/"; done
   fi
+  if [ -d "$DIR/lib/images" ]; then
+    mkdir -p "$DIR/previous.tmp/lib/images"
+    for file in LOCK verify.sh SHA256SUMS; do cp -p "$DIR/lib/images/$file" "$DIR/previous.tmp/lib/images/"; done
+    check_site_images "$DIR/previous.tmp"
+  fi
   if [ -d "$DIR/catalog.d" ]; then
     cp -R "$DIR/catalog.d" "$DIR/previous.tmp/catalog.d"
   else
@@ -1588,16 +2010,32 @@ cmd_upgrade() {
   fi
   printf '%s\n' "$from" > "$DIR/previous.tmp/VERSION"
   printf '%s\n' "$BACKUP_PATH" > "$DIR/previous.tmp/BACKUP"
-  [ "$upgrade_db_host" = postgres ] || : > "$DIR/previous.tmp/EXTERNAL_DATABASE"
+  [ "$backup_db_host" = postgres ] || : > "$DIR/previous.tmp/EXTERNAL_DATABASE"
   printf '%s\n' "$before_image" > "$DIR/previous.tmp/IMAGE_ID"
   printf '%s\n' "$backup_hashes" > "$DIR/previous.tmp/BACKUP.sha256"
-  printf '%s\n' 1 > "$DIR/previous.tmp/BACKUP_FORMAT"
+  printf '%s\n' 2 > "$DIR/previous.tmp/BACKUP_FORMAT"
+  check_backup_config
+  cmp -s "$DIR/previous.tmp/application.yaml" "$BACKUP_PATH/application.yaml" ||
+    die "升级快照与备份的配置不一致，已保留原回退点。请核对配置后重试。"
+  # Keep the old rollback point protected while checking the archives. If
+  # this fails, previous/ still names the last known good installation.
+  check_data_root
+  [ "$disk_id" = "$original_disk_id" ] || die "升级期间数据盘发生变化，升级已中止。"
+  prune_backups "$(dirname "$BACKUP_PATH")" 5 "$backup_db_host" upgrade
+  if [ -n "$legacy_data" ]; then
+    register_data_root "$disk_id"
+    # Older releases did not have all the auxiliary observability volumes.
+    for v in $VOLUMES; do
+      case $v in picus | postgres) continue ;; esac
+      [ -d "$data_root/$v" ] || mkdir "$data_root/$v"
+    done
+  fi
   rm -rf "$DIR/previous"
   mv "$DIR/previous.tmp" "$DIR/previous"
+  before_dependencies=""
   FAIL_HINT="升级没有完成。回到 $from：
   sh $DIR/install.sh rollback
 $rollback_note"
-  prune_backups "$(dirname "$BACKUP_PATH")" 5 upgrade
   copy_release replace
   mv "$DIR/.compose.env.next" "$ENVF"
   up
@@ -1613,12 +2051,35 @@ $rollback_note"
   config_notice
 }
 
+# Resolve the image Compose will use for the data volume before stopping the
+# platform. Use that same immutable build for the offline database marker.
+rollback_platform_image() (
+  [ "$(env_get IMAGE_TAG)" = "$current" ] || die "当前站点的镜像版本与已安装版本不一致。"
+  ref="$(env_get IMAGE_REGISTRY)picus/picus:$current"
+  actual=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$ref") ||
+    die "当前站点缺少用于回退核对的镜像 $ref，请先恢复该镜像。"
+  case $actual in
+    "linux/$(arch) sha256:"?*) ;;
+    *) die "当前站点的镜像 $ref 架构或标识不符。" ;;
+  esac
+  if [ -f "$DIR/lib/images/LOCK" ]; then
+    PKG=$DIR VERSION=$current
+    verify_image_inputs "$DIR/lib/images/LOCK"
+    verify_platform_id "${actual#* }"
+  fi
+  printf '%s\n' "${actual#* }"
+)
+
 check_rollback_files() {
   prev=$DIR/previous
   [ ! -L "$prev" ] || die "回退目录不能是符号链接。"
   if [ -d "$prev/bin" ] || [ -L "$prev/bin" ]; then check_cli "$prev"; fi
   for f in BACKUP VERSION install.sh application.yaml .compose.env; do
     [ -f "$prev/$f" ] || die "没有可回退的升级：$prev 不存在或不完整（只有 upgrade 之后才能 rollback，且只能回退一次）。"
+  done
+  for key in DATA_ROOT COMPOSE_PROJECT_NAME; do
+    [ "$(env_get "$key" "$prev/.compose.env")" = "$(env_get "$key")" ] ||
+      die "回退快照的项目或数据目录与当前站点不符。"
   done
   bk=$(head -n 1 "$prev/BACKUP")
   to=$(head -n 1 "$prev/VERSION" | tr -d ' \r\n')
@@ -1632,17 +2093,39 @@ check_rollback_files() {
     [ -f "$backup_format" ] && [ ! -L "$backup_format" ] &&
       [ -f "$backup_manifest" ] && [ ! -L "$backup_manifest" ] ||
       die "升级快照的备份格式或校验清单不完整。"
-    printf '%s\n' 1 | cmp -s "$backup_format" - || die "升级快照的备份格式无法识别。"
+    if printf '%s\n' 2 | cmp -s "$backup_format" -; then
+      verified_backup=2
+    elif printf '%s\n' 1 | cmp -s "$backup_format" -; then
+      verified_backup=1
+    else
+      die "升级快照的备份格式无法识别。"
+    fi
     [ -n "$bk" ] || die "升级快照未记录升级备份路径。"
     backup_hashes=$(upgrade_backup_hashes "$bk") ||
       die "无法读取升级备份 $bk 的校验内容。请检查备份内是否有符号链接或不可读的文件。"
     printf '%s\n' "$backup_hashes" | cmp -s "$backup_manifest" - ||
       die "升级备份 $bk 的校验和不匹配。"
-    verified_backup=1
   elif [ "$CMD" = rollback-check ]; then
     warn "旧版升级快照没有备份校验清单，只能按旧版格式进行有限核验。"
   else
     warn "旧版升级快照没有备份校验清单，继续按旧版格式回退。"
+  fi
+  for field in BUILD_COMMIT PACKAGE_MANIFEST_DIGEST; do
+    if [ -e "$prev/$field" ] || [ -L "$prev/$field" ] || { [ -n "$verified_backup" ] && [ -e "$bk/$field" ]; }; then
+      [ -n "$verified_backup" ] && [ -f "$bk/$field" ] && [ -f "$prev/$field" ] && [ ! -L "$prev/$field" ] &&
+        cmp -s "$prev/$field" "$bk/$field" || die "回退快照的 $field 与已校验备份不一致。"
+    fi
+  done
+  if [ "$verified_backup" = 2 ] || [ -e "$DIR/lib/images" ] || [ -L "$DIR/lib/images" ]; then
+    load_site_images
+  fi
+  restore_image=$(rollback_platform_image) || exit 1
+  check_data_root "$restore_image"
+  if [ "$verified_backup" = 2 ]; then
+    if [ -e "$prev/lib/images" ] || [ -L "$prev/lib/images" ]; then check_site_images "$prev"; fi
+    check_dependency_images "$bk" "$prev"
+  elif [ -n "$bk" ] && [ -e "$bk/DEPENDENCY_IMAGES" ]; then
+    die "依赖镜像记录与回退快照的格式不符。"
   fi
   # The program goes back by the image the platform ran before the upgrade, not by the version's tag, which
   # a reinstall may have pointed at another build.
@@ -1663,8 +2146,11 @@ check_rollback_files() {
     fi
     current_db_host=$previous_db_host
   else
-    current_db_host=$(database_host "$current" "$DIR/application.yaml") || exit 1
+    backup_target
+    current_db_host=$backup_db_host
     previous_db_host=$(database_host "$prev_image" "$prev/application.yaml") || exit 1
+    [ "$current_db_host" = "$previous_db_host" ] ||
+      die "当前已应用的数据库目标与升级前不同。请核对数据库配置后再回退。"
   fi
   rollback_db=""
   if [ -n "$verified_backup" ]; then
@@ -1717,7 +2203,7 @@ cmd_rollback_check() {
   if [ -n "$rollback_db" ]; then
     say "按升级备份判断，数据库为内置 PostgreSQL。"
   else
-    say "按升级备份判断，数据库为外置 PostgreSQL。请用升级前的外置 PostgreSQL 备份自行还原数据库。"
+    say "按升级备份判断，数据库为外置 PostgreSQL。请先停站并禁用自启动，自行还原升级前的数据库，再用当前镜像和 previous/application.yaml 执行 --prepare-restore 取得恢复编号。"
   fi
   if [ -n "$verified_backup" ]; then
     say "升级备份 SHA-256：与清单一致。"
@@ -1733,12 +2219,19 @@ cmd_rollback_check() {
 cmd_rollback() {
   need_install
   restore_lock
-  check_restore_progress
+  # An interrupted switch may already have replaced the site's files. Report
+  # recovery instructions even then, but don't start postgres or drop a scratch
+  # database until the rollback target, image and data disk have been verified.
+  check_restore_progress inspect
   check_rollback_files
+  check_restore_progress
   if [ -n "$rollback_db" ]; then
     say "将用 $bk 恢复数据库，升级之后写入的数据会丢失。"
   else
-    warn "数据库为外置，rollback 不会恢复数据库。请先用外置 PostgreSQL 的升级前备份自行还原数据库。"
+    warn "数据库为外置，rollback 不会恢复数据库。"
+    [ -n "${PICUS_RESTORE_ID:-}" ] || die "外置库回退需要 PICUS_RESTORE_ID。请先停止站点并禁用自启动，自行还原升级前的外置库，再用当前镜像和升级前的配置取得恢复编号：
+  docker run --rm --pull never --network $(shell_quote "$(env_get COMPOSE_PROJECT_NAME)_default") --user 0 -v $(shell_quote "$prev/application.yaml:/etc/picus/application.yaml:ro") $(shell_quote "$restore_image") --prepare-restore='实际库名'
+核对备份时间、未结审批和外部回执后，执行 PICUS_RESTORE_ID='恢复编号' sh $(shell_quote "$DIR/install.sh") rollback。"
     if [ -n "$bk" ]; then
       say "将用 $bk 还原平台数据卷。"
     else
@@ -1750,19 +2243,26 @@ cmd_rollback() {
     say "数据卷仅精确恢复 /data/skills，其余内容按备份覆盖。升级后对原有技能的修改会被备份覆盖，skills 顶层普通文件不另行留存。"
   fi
   [ -n "$YES" ] || confirm "确定吗？" rollback
+  check_backup_config
 
   FAIL_HINT="回退没有完成。处理好问题后重新执行 sh $DIR/install.sh rollback。"
   if [ -n "$rollback_db" ]; then
     # The current database may be what broke, so failing to save it does not stop the rollback.
     do_backup "$DIR/backups" || warn "回退前的保险备份失败，继续回退。"
     restore_db "$bk"
-    # The old image may predate the marker. Use the current binary with the restored version's
-    # database configuration, without running its migrations or starting any workers.
-    docker run --rm --pull never --network "$(env_get COMPOSE_PROJECT_NAME)_default" --user 0 \
-      -v "$prev/application.yaml:/etc/picus/application.yaml:ro" "picus/picus:$current" --reconcile-restore
+    restore_action=--reconcile-restore
   else
-    dc stop picus
+    running=$(dc ps --status running --services) || die "无法确认平台已停机，外置库回退中止。"
+    if printf '%s\n' "$running" | grep -qx picus; then
+      die "平台仍在运行。请先停止站点并禁用自启动，再按外置库恢复流程操作。"
+    fi
+    restore_action="--confirm-restore=$PICUS_RESTORE_ID"
   fi
+  # The old image may predate the marker. Use the current binary with the restored version's
+  # database configuration, without running its migrations or starting any workers.
+  docker run --rm --pull never --network "$(env_get COMPOSE_PROJECT_NAME)_default" --user 0 \
+    -v "$prev/application.yaml:/etc/picus/application.yaml:ro" "$restore_image" "$restore_action" ||
+    die "恢复标记核对失败，未启动旧版本。请保持停机并核对恢复目标和恢复编号。"
   if [ -n "$bk" ] && [ -f "$bk/picus-data.tar" ]; then
     skills_kept=$(replace_data "$bk" rollback) || die "平台数据卷没能恢复。请查看上面的错误。"
     [ -z "$skills_kept" ] || say "升级后新增的自定义技能已留存于平台数据卷的 $skills_kept，Picus 不会加载该目录。"
@@ -1785,14 +2285,22 @@ cmd_rollback() {
   put_file "$prev/.compose.env" "$ENVF"
   if [ -f "$prev/EDGE_VERSION" ]; then put_file "$prev/EDGE_VERSION" "$DIR/EDGE_VERSION"; else rm -f "$DIR/EDGE_VERSION"; fi
   point_tags "$prev_image" "$to" || die "无法把镜像标签 picus/picus:$to 指回升级前的镜像 $prev_image。"
+  if [ "$verified_backup" = 2 ]; then restore_dependency_images "$bk"; fi
   up
   wait_healthy || exit 1
+  if [ "$verified_backup" = 2 ]; then verify_dependency_images "$bk"; fi
   now_image=$(container_image) || now_image=""
   [ "$now_image" = "$prev_image" ] ||
     die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
   [ -z "$rollback_db" ] || finish_restore
+  copy_build_info "$prev" "$DIR"
   printf '%s\n' "$to" > "$DIR/VERSION"
   if [ -f "$prev/application.template.yaml" ]; then put_file "$prev/application.template.yaml" "$DIR/application.template.yaml"; fi
+  if [ "$verified_backup" = 2 ] && [ -d "$prev/lib/images" ]; then
+    install_site_images "$prev/lib/images"
+  else
+    remove_site_images
+  fi
   if [ -d "$prev/bin" ]; then install_layout "$prev"; else remove_layout; fi
   put_file "$prev/install.sh" "$DIR/install.sh"
   FAIL_HINT=""
@@ -1806,23 +2314,36 @@ cmd_rollback() {
 
 cmd_backup() {
   need_install
-  backup_db_host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  backup_target
   [ "$backup_db_host" = postgres ] || warn "数据库为外置，请通过外置 PostgreSQL 的备份工具另行备份数据库。"
   do_backup "${TO:-$DIR/backups}" "" "$backup_db_host" || die "备份失败。"
+  [ -z "$KEEP" ] || prune_backups "$(dirname "$BACKUP_PATH")" "$KEEP" "$backup_db_host"
   size=$(du -sk "$BACKUP_PATH" | awk '{ printf "%.1f MB", $1 / 1024 }')
   say ""
   say "备份完成：$BACKUP_PATH（$size）"
   [ "$backup_db_host" != postgres ] || say "包含整个 PostgreSQL 数据库。"
   say "包含平台数据卷（含自定义技能 /data/skills）、catalog.d 和 application.yaml。指标、日志、调用链在 Prometheus / Loki / Tempo 各自的卷里，不在备份和恢复范围内。"
   say "备份里含数据库密码和主密钥，请妥善保管，并拷到别的机器上。"
-  [ -z "$KEEP" ] || prune_backups "$(dirname "$BACKUP_PATH")" "$KEEP"
 }
 
 cmd_restore() {
   need_install
   restore_lock
   check_restore_progress
-  restore_db_host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  # A disaster recovery site may have neither a container nor the old config
+  # volume. A stopped or removed container alone is not proof of that.
+  applied_source=$(dc ps -aq picus 2> /dev/null) || die "无法确认平台容器状态，已停止恢复。"
+  if [ -z "$applied_source" ]; then
+    project=$(env_get COMPOSE_PROJECT_NAME) && [ -n "$project" ] &&
+      volumes=$(docker volume ls -q 2> /dev/null) || die "无法核对配置卷，已停止恢复。"
+    applied_source=$(printf '%s\n' "$volumes" | grep -Fx -- "${project}_picus-config" || true)
+  fi
+  if [ -n "$applied_source" ]; then
+    backup_target
+    restore_db_host=$backup_db_host
+  else
+    restore_db_host=$(database_host "$(installed_version)" "$DIR/application.yaml") || exit 1
+  fi
   [ "$restore_db_host" = postgres ] || die "数据库为外置，请通过外置 PostgreSQL 的恢复工具还原数据库。"
   [ -n "$POS" ] || bad_usage "restore 需要备份目录，如：sh $0 restore $DIR/backups/picus-backup-<时间>"
   [ -f "$POS/db.dump" ] || die "$POS 里没有 db.dump，无法恢复数据库。"
@@ -1845,6 +2366,7 @@ cmd_restore() {
     say "将用 $src 覆盖当前数据库的全部内容（平台数据卷和 catalog.d 不动；换机恢复用 --full）。"
   fi
   [ -n "$YES" ] || confirm "确定吗？" restore
+  if [ -n "$backup_config_sum" ]; then check_backup_config; fi
 
   if [ -z "$NO_SAFETY" ]; then
     do_backup "$DIR/backups" || die "恢复前的保险备份失败，已中止（确认不需要时可加 --no-safety-backup）。"
@@ -1901,10 +2423,12 @@ cmd_service() {
       dc ps -a "$POS"
       check_services || exit 1
       [ -z "$pending" ] || die "$POS 未就绪。"
+      report_readiness "$POS"
       ;;
     stop) dc stop "$POS" ;;
     start | restart)
       [ -n "$(dc ps -aq "$POS")" ] || die "没有 $POS 容器，请先启动整个服务栈。"
+      if [ "$POS" = picus ] && [ -n "$data_root" ]; then check_site_database; fi
       if [ "$CMD" = start ]; then dc start "$POS"; else dc restart --no-deps "$POS"; fi
       wait_healthy "$POS" || exit 1
       ;;
@@ -1979,16 +2503,21 @@ cmd_config_summary() (
 cmd_status() {
   need_install
   say "版本：$(installed_version)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
+  if [ -n "$data_root" ]; then
+    LC_ALL=C df -Pk "$data_root" 2>/dev/null | awk '
+      NR == 2 && $4 ~ /^-?[0-9]+$/ && $5 ~ /^[0-9]+%$/ {print "数据盘：可用 " $4 " KiB，已用 " $5; ok=1}
+      END {exit !ok}' || die "无法读取数据盘容量。"
+  fi
   dc ps
   say "访问地址：$(access_url)"
   expected_services || return 1
   check_services || return 1
+  report_readiness
   if [ -n "$pending" ]; then
-    say "健康检查：不通过，未就绪的服务：$pending" >&2
+    say "就绪检查：不通过，未就绪的服务：$pending" >&2
     for s in $pending; do say "  sh $DIR/install.sh logs $s" >&2; done
     return 1
   fi
-  say "健康检查：通过"
   delivery_notice
 }
 
@@ -2017,6 +2546,8 @@ cmd_uninstall() {
     else
       confirm "确定要彻底删除吗？" "$project"
     fi
+    check_data_root
+    check_existing_site_images
     dc down -v --remove-orphans
     root=$(env_get DATA_ROOT)
     if [ -n "$root" ]; then
@@ -2025,11 +2556,14 @@ cmd_uninstall() {
       for v in $VOLUMES; do
         rm -rf "${root:?}/$v" || warn "删不掉 $root/$v，请用 sudo 手工删除。"
       done
+      rm -f "$root/.picus-volume" "$DIR/.picus-data"
     fi
     release_catalog_ui_for_purge
+    remove_site_images
     remove_layout
     rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
-      "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
+      "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" \
+      "$DIR/BUILD_COMMIT" "$DIR/PACKAGE_MANIFEST_DIGEST" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
   else
     say "将停止并删除 Picus 的容器。数据卷、$DIR/application.yaml 和 $DIR/backups 都会保留。"
@@ -2062,22 +2596,7 @@ cmd_bundle() {
   # The platform image is listed once per service that runs it.
   # shellcheck disable=SC2086
   images=$(printf '%s\n' $images | awk '!seen[$0]++')
-  for img in $images; do
-    case $img in
-      "picus/picus:$VERSION") own=picus-$VERSION.tar.gz ;;
-      *) own="" ;;
-    esac
-    if [ -n "$own" ] && [ -f "$PKG/images/$own" ]; then
-      # The package's own images win over same-named ones already on this machine.
-      docker load -i "$PKG/images/$own"
-    elif docker image inspect "$img" > /dev/null 2>&1; then
-      :
-    elif [ -n "$own" ]; then
-      die "本机没有 $img，发布包里也没有 images/$own。"
-    else
-      docker pull "$img" || die "拉取镜像 $img 失败。"
-    fi
-  done
+  prepare_locked_bundle "$images"
   say "打包镜像到 $out ……"
   # Next to the output, so the final rename stays on one filesystem; removed on exit either way.
   CLEANUP=$(mktemp -d "$(dirname "$out")/.picus-bundle.XXXXXX") || die "无法在 $(dirname "$out") 里创建临时目录。"
@@ -2085,6 +2604,7 @@ cmd_bundle() {
   # shellcheck disable=SC2086
   { docker save $images || : > "$CLEANUP/failed"; } | gzip > "$CLEANUP/part"
   [ ! -e "$CLEANUP/failed" ] || die "docker save 失败。"
+  verify_saved_bundle "$CLEANUP/part"
   if [ -n "$edge_archive" ]; then
     cp "$PKG/edge/$edge_archive" "$CLEANUP/$edge_archive"
     mv "$CLEANUP/$edge_archive" "$(dirname "$out")/$edge_archive"
@@ -2130,6 +2650,7 @@ OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
 OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
 RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED="" MIN_FREE_MIB=1024
+DATA_BOOTSTRAP="" disk_id="" PLATFORM_IMAGE_ID=""
 TAIL=200 SINCE=""
 unset PROJECT
 while [ $# -gt 0 ]; do
@@ -2264,7 +2785,7 @@ case $CMD in
   status) cmd_status ;;
   reset-password)
     need_install
-    picus_healthy || die "平台没有在运行，先执行 sh $DIR/install.sh start。"
+    picus_ready || die "平台未就绪，请执行 sh $DIR/install.sh status 查看状态。"
     dc exec -T picus picus users reset-password "${POS:-admin}" || exit 1
     ;;
   logs) cmd_logs ;;

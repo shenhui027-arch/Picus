@@ -60,7 +60,7 @@ func (w indexWorker) Work(ctx context.Context, _ *jobs.Job[indexArgs]) error {
 	if err != nil {
 		return err
 	}
-	spaces, err := w.m.loadSpaces(ctx)
+	spaces, err := loadSpaces(ctx, w.m.store.pool)
 	if err != nil {
 		return err
 	}

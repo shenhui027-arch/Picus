@@ -593,6 +593,7 @@ func TestRCAVerdictDegradesWithoutForgingRanks(t *testing.T) {
 func TestRCANoAnomalyPreservesMetricCoverage(t *testing.T) {
 	doc := Document{Header: Header{Title: "Investigation"}, Blocks: []Block{{Type: "ranking", Ref: "E1", Pick: "candidates", Limit: 3}}}
 	src := testSource("get_rca_candidates", `{"verdict":"no_anomaly","candidates":[],"alert_metric":"latency",
+		"requested_scope":{"environment":"prod"},"scoped":{"environment":"prod"},"blind_spots":["logs"],
 		"observed_metrics":["latency"],"missing_metrics":["error_rate"],"note":"告警对象在已观测的延迟指标中未见异常。"}`)
 	out, err := Resolve(doc, "en", map[string]Source{"E1": src})
 	if err != nil || out.Blocks[0].State != "no_anomaly" {
@@ -600,6 +601,8 @@ func TestRCANoAnomalyPreservesMetricCoverage(t *testing.T) {
 	}
 	data := record(out.Blocks[0].Data)
 	if data["alert_metric"] != "latency" || !slices.Equal(list(data["observed_metrics"]), []any{"latency"}) ||
+		!slices.Equal(list(data["blind_spots"]), []any{"logs"}) ||
+		record(data["requested_scope"])["environment"] != "prod" || record(data["scoped"])["environment"] != "prod" ||
 		!slices.Equal(list(data["missing_metrics"]), []any{"error_rate"}) ||
 		data["note"] != "告警对象在已观测的延迟指标中未见异常。" {
 		t.Fatalf("rendered no-anomaly block lost its metric scope: %+v", data)

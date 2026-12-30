@@ -9,6 +9,24 @@ import unittest
 SCRIPT = Path(__file__).with_name("lab-linux-check.sh").read_text(encoding="utf-8")
 STUB = r"""
 tick=1
+curl() {
+  for url do :; done
+  code=200
+  case "$url" in
+    */healthz) body='{"status":"ok"}' ;;
+    */readyz)
+      case "$fault" in
+        down) body='{"status":"not_ready"}'; code=503 ;;
+        degraded) body='{"status":"degraded"}' ;;
+        console) body='<html>Picus</html>' ;;
+        *) body='{"status":"ready"}' ;;
+      esac ;;
+    */api/v1/system/public) body='{"site":{"name":"test"}}' ;;
+    */) body='<div id="root"></div>' ;;
+    *) return 93 ;;
+  esac
+  printf '%s\n\n%s 0.012\n' "$body" "$code"
+}
 sleep() {
   [ "$1" = 45 ] || exit 90
   if [ "$fault:$tick" = interrupted_wait:1 ]; then
@@ -131,6 +149,16 @@ docker() {
 def run_check(*args, fault=""):
     return subprocess.run(["sh", "-s", "--", *args], input=STUB + SCRIPT, text=True,
                           capture_output=True, timeout=15, env=dict(os.environ, fault=fault))
+
+
+class PlatformTest(unittest.TestCase):
+    def test_readiness(self):
+        for fault in ("", "degraded", "down", "console"):
+            with self.subTest(fault=fault):
+                result = run_check("platform", fault=fault)
+                self.assertIn("/readyz ", result.stdout)
+                self.assertEqual(result.returncode == 0, fault in ("", "degraded"), result.stderr)
+                self.assertEqual("[DEGRADED]" in result.stdout, fault == "degraded")
 
 
 class ResourceTest(unittest.TestCase):

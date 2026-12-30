@@ -194,10 +194,12 @@ export function LogTable({
     ? classifyLogState(displayData, logs.isError ? logs.error : null)
     : 'ok';
 
+  const verifiedHits = structured && coverageState === 'ok' ? displayData?.hits_total : undefined;
   const showTopCoverageBanner =
     structured &&
-    displayData !== undefined &&
-    (coverageState === 'partial_shards_failed' ||
+    displayData !== undefined && displayData.items.length > 0 &&
+    (coverageState === 'partial' ||
+      coverageState === 'partial_shards_failed' ||
       coverageState === 'cursor_expired' ||
       coverageState === 'timeout' ||
       coverageState === 'forbidden');
@@ -241,9 +243,9 @@ export function LogTable({
       <>
         {structured && cov && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-panel-2 bg-bg/50 px-4 py-1.5 text-xs text-muted md:px-5">
-            {displayData.hits_total !== undefined && (
+            {verifiedHits !== undefined && (
               <span className="tabular-nums">
-                {t('logs.coverage.hitsTotal', { count: displayData.hits_total })}
+                {t('logs.coverage.hitsTotal', { count: verifiedHits })}
               </span>
             )}
             {cov.shards_total > 0 && (
@@ -289,8 +291,8 @@ export function LogTable({
           </tbody>
         </table>
         <p className="px-4 py-1.5 text-xs tabular-nums text-dim md:px-5">
-          {structured && displayData.hits_total !== undefined
-            ? t('logs.table.shownOfTotal', { count: items.length, total: formatNumber(displayData.hits_total) })
+          {verifiedHits !== undefined
+            ? t('logs.table.shownOfTotal', { count: items.length, total: formatNumber(verifiedHits) })
             : t('logs.table.shown', { count: items.length })}
         </p>
       </>

@@ -87,6 +87,22 @@ describe('PowerPoint report', () => {
     expect(xml + workbooks.join('')).not.toMatch(/PRIVATE_|TargetMode="External"/);
   });
 
+  it('keeps a missing hour off native Office lines and carries the warning into the slide and notes', async () => {
+    const end = start + 3_600_000;
+    const points = [[start, 0], [end, 0]];
+    for (const [step_ms, notice] of [[15_000, 'Missing samples'], [undefined, 'Sampling interval unknown']] as const) {
+      const source = report([{ ...metric, data: { kind: 'line', window: [start, end],
+        series: [{ label: 'Errors', step_ms, points }] } }]);
+      const { result, slides, notes, workbooks } = await unpack(source);
+      expect(result.native).toBe(0);
+      expect(workbooks).toHaveLength(0);
+      expect(slides.join('')).toContain(notice);
+      expect(notes.join('')).toContain(notice);
+    }
+    const complete = report([{ ...metric, data: { kind: 'line', series: [{ label: 'Errors', step_ms: end - start, points }] } }]);
+    expect((await unpack(complete)).result.native).toBeGreaterThan(0);
+  });
+
   it.each(['en', 'zh-CN', 'zh-TW'])('marks unavailable sparse plots and keeps event provenance in %s', async language => {
     const { result, slides, notes, workbooks } = await unpack(report([
       { ...metric, data: { kind: 'line', series: [{ label: 'P99', points: [[start, 4], [start + 60000, null]] }] } },
@@ -162,7 +178,7 @@ describe('PowerPoint report', () => {
     expect(chunks.map(part => part.length)).toEqual([8, 7]);
     expect(chunks.flat()).toEqual(paragraphs);
     const series = Array.from({ length: 8 }, (_, i) => ({
-      label: 'zone-' + i, points: [[start, i], [start + 60000, i + 1]],
+      label: 'zone-' + i, step_ms: 60_000, points: [[start, i], [start + 60000, i + 1]],
     }));
     const source = report([{ ...metric, data: { kind: 'line', unit: 'ms', series } }]);
     const plan = planPptx(buildVersionExportDoc(source, 'en'), 'en', 'UTC');

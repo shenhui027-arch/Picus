@@ -366,7 +366,8 @@ func TestTraceLimitsAndPause(t *testing.T) {
 	if out.Stop != "limit_bytes" || len(out.Intervals) != 1 || out.Cursor != "" || out.Bytes == 0 {
 		t.Fatalf("bytes: %+v", out)
 	}
-	traceMaxBytes, traceMaxDuration = 64<<20, time.Nanosecond
+	// Exhaust the budget even when the first check falls on the clock tick that started the trace.
+	traceMaxBytes, traceMaxDuration = 64<<20, 0
 	if out = get(t.Context(), start); out.Stop != "limit_time" || len(out.Intervals) != 0 || out.Cursor != "" {
 		t.Fatalf("time: %+v", out)
 	}

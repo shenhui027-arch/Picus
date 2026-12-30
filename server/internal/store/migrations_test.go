@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
@@ -401,6 +402,67 @@ func TestConcurrentOpenFromV015(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("unexpected migration history, template or token scope: %v", err)
 	}
+}
+
+func TestDatabaseReadiness(t *testing.T) {
+	url, db := migrationDatabase(t)
+	ctx := t.Context()
+	pool, err := store.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ready := store.DatabaseReadiness(pool)
+	check := func(state string, want bool) {
+		t.Helper()
+		if err := ready(ctx); (err == nil) != want {
+			t.Fatalf("%s: readiness error = %v, want ready=%t", state, err, want)
+		}
+	}
+	check("after startup", true)
+	readOnlyConfig := pool.Config()
+	readOnlyConfig.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	readOnly, err := pgxpool.NewWithConfig(ctx, readOnlyConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	if err := readOnly.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if store.DatabaseReadiness(readOnly)(ctx) == nil {
+		t.Fatal("read-only database reported ready")
+	}
+	migrating, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrating.Rollback()
+	if _, err := migrating.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", lock.DefaultLockID); err != nil {
+		t.Fatal(err)
+	}
+	check("migration in progress", false)
+	if err := migrating.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	check("migration finished", true)
+	for _, step := range []struct {
+		sql   string
+		ready bool
+	}{
+		{`UPDATE public.goose_db_version SET is_applied = false WHERE version_id = 1`, false},
+		{`UPDATE public.goose_db_version SET is_applied = true WHERE version_id = 1`, true},
+		{`INSERT INTO public.jobs (kind, args, max_attempts, run_at)
+			VALUES ('database_restore_pending', '{}', 1, 'infinity')`, false},
+		{`DELETE FROM public.jobs WHERE ` + store.RestoreMarker, true},
+	} {
+		if _, err := db.ExecContext(ctx, step.sql); err != nil {
+			t.Fatal(err)
+		}
+		check(step.sql, step.ready)
+	}
+	pool.Close()
+	check("lost pool", false)
 }
 
 func TestOpenRejectsDevelopmentBaseline(t *testing.T) {

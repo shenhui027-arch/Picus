@@ -26,6 +26,7 @@ type DeliveryDailyPoint struct {
 	Digested     int      `json:"digested"`
 	Muted        int      `json:"muted"`
 	Skipped      int      `json:"skipped"`
+	Unknown      int      `json:"unknown"`
 	AvgLatencyMS *float64 `json:"avg_latency_ms"`
 }
 
@@ -36,6 +37,7 @@ type ChannelDeliverySummary struct {
 	Total       int      `json:"total"`
 	Sent        int      `json:"sent"`
 	Failed      int      `json:"failed"`
+	Unknown     int      `json:"unknown"`
 	SuccessRate *float64 `json:"success_rate"`
 }
 
@@ -119,7 +121,8 @@ func (s *Service) queryDeliveriesSummary(ctx context.Context, now time.Time, loc
 				count(*) FILTER (WHERE n.status = 'held'),
 				count(*) FILTER (WHERE n.status = 'digested'),
 				count(*) FILTER (WHERE n.status = 'muted'),
-				count(*) FILTER (WHERE n.status = 'skipped'),
+				count(*) FILTER (WHERE n.status = 'skipped' AND n.error_info->>'code' IS DISTINCT FROM 'notify.delivery_unknown'),
+				count(*) FILTER (WHERE n.status = 'skipped' AND n.error_info->>'code' = 'notify.delivery_unknown'),
 				AVG(EXTRACT(EPOCH FROM (n.sent_at - n.created_at)) * 1000.0)
 					FILTER (WHERE n.status = 'sent' AND n.sent_at IS NOT NULL AND n.sent_at >= n.created_at)
 			FROM days d
@@ -136,7 +139,7 @@ func (s *Service) queryDeliveriesSummary(ctx context.Context, now time.Time, loc
 			var i int
 			var pt DeliveryDailyPoint
 			if err := dailyRows.Scan(&i, &pt.Sent, &pt.Failed, &pt.Retrying, &pt.Pending,
-				&pt.Held, &pt.Digested, &pt.Muted, &pt.Skipped, &pt.AvgLatencyMS); err != nil {
+				&pt.Held, &pt.Digested, &pt.Muted, &pt.Skipped, &pt.Unknown, &pt.AvgLatencyMS); err != nil {
 				return fmt.Errorf("scan delivery daily summary: %w", err)
 			}
 			pt.Date = labels[i]
@@ -153,7 +156,8 @@ func (s *Service) queryDeliveriesSummary(ctx context.Context, now time.Time, loc
 				c.kind,
 				count(d.id)::int AS total,
 				count(d.id) FILTER (WHERE d.status = 'sent')::int AS sent,
-				count(d.id) FILTER (WHERE d.status = 'failed')::int AS failed
+				count(d.id) FILTER (WHERE d.status = 'failed')::int AS failed,
+				count(d.id) FILTER (WHERE d.status = 'skipped' AND d.error_info->>'code' = 'notify.delivery_unknown')::int AS unknown
 			FROM notify_channels c
 			LEFT JOIN notify_deliveries d ON d.channel_id = c.id AND d.created_at >= $1
 			GROUP BY c.id, c.name, c.kind
@@ -164,7 +168,7 @@ func (s *Service) queryDeliveriesSummary(ctx context.Context, now time.Time, loc
 		defer chRows.Close()
 		for chRows.Next() {
 			var row ChannelDeliverySummary
-			if err := chRows.Scan(&row.ChannelID, &row.ChannelName, &row.Kind, &row.Total, &row.Sent, &row.Failed); err != nil {
+			if err := chRows.Scan(&row.ChannelID, &row.ChannelName, &row.Kind, &row.Total, &row.Sent, &row.Failed, &row.Unknown); err != nil {
 				return fmt.Errorf("scan delivery channel summary: %w", err)
 			}
 			row.SuccessRate = channelSuccessRate(row.Sent, row.Failed)

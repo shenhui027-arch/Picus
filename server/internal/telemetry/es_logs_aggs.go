@@ -345,20 +345,46 @@ func (s indexedLogs) samples(w http.ResponseWriter, r *http.Request) {
 // A terms key may be numeric (e.g. a port). Keep json.Number precision for
 // terms and require integer milliseconds for the date histogram.
 type esAggregation struct {
-	OtherCount int64 `json:"sum_other_doc_count"`
-	Buckets    []struct {
-		Key      any           `json:"key"`
-		DocCount int64         `json:"doc_count"`
-		Levels   esAggregation `json:"levels"`
-		ms       int64
+	OtherCount int64  `json:"sum_other_doc_count"`
+	DocCount   *int64 `json:"doc_count"`
+	Values     struct {
+		Value *int64 `json:"value"`
+	} `json:"values"`
+	Buckets []struct {
+		Key         any           `json:"key"`
+		DocCount    int64         `json:"doc_count"`
+		Levels      esAggregation `json:"levels"`
+		KnownLevels esAggregation `json:"known_levels"`
+		ms          int64
 	} `json:"buckets"`
 }
 
-func (a esAggregation) levelCounts() map[string]int64 {
-	counts := make(map[string]int64, len(a.Buckets))
+// A complete terms dimension includes both returned and discarded buckets.
+func (a esAggregation) bucketTotal() (int64, bool) {
+	if a.Buckets == nil || a.OtherCount < 0 {
+		return 0, false
+	}
+	total := a.OtherCount
 	for _, b := range a.Buckets {
-		level := cmp.Or(normalizeESLevel(fmt.Sprint(b.Key), ""), "unknown")
-		counts[level] += b.DocCount
+		if b.Key == nil || b.DocCount < 0 || b.DocCount > math.MaxInt64-total {
+			return 0, false
+		}
+		total += b.DocCount
+	}
+	return total, true
+}
+
+func (a esAggregation) levelCounts(known esAggregation, cov *LogCoverage) map[string]int64 {
+	counts := make(map[string]int64, len(a.Buckets)+len(known.Buckets))
+	for _, levels := range []esAggregation{known, a} {
+		for _, b := range levels.Buckets {
+			level := cmp.Or(normalizeESLevel(fmt.Sprint(b.Key), ""), "unknown")
+			counts[level] += b.DocCount
+		}
+		if levels.OtherCount > 0 {
+			counts["other"] += levels.OtherCount
+			cov.markPartial()
+		}
 	}
 	return counts
 }
@@ -377,20 +403,43 @@ func (m *Module) esRunAgg(ctx context.Context, store esStoreResolved, f esQueryF
 	if len(aggs) != 0 {
 		body["aggs"] = aggs
 	}
-	var resp esSearchResponse
+	scope := esScopeFields(store.cfg, f, aggs)
+	addESScopeChecks(body, scope)
 	path := "/" + escapeIndicesPath(indices) + "/_search"
-	if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, path, body, &resp); err != nil {
-		return esSearchResponse{}, err
+	resp, err := m.esScopedSearch(ctx, store, path, body, scope)
+	if err != nil || resp.unverifiedScope {
+		return resp, err
 	}
+	var rawLevels, knownLevels int64
 	for name := range aggs {
-		buckets := resp.Aggregations[name].Buckets
-		if buckets == nil {
-			return esSearchResponse{}, &badResponseError{fmt.Errorf("missing %s buckets", name)}
+		agg := resp.Aggregations[name]
+		total, ok := agg.bucketTotal()
+		if !ok {
+			return esSearchResponse{}, &badResponseError{fmt.Errorf("invalid %s buckets", name)}
 		}
-		for i := range buckets {
-			b := &buckets[i]
-			if b.Key == nil || b.DocCount < 0 || ((name == "timeline" || name == "by_service") && b.Levels.Buckets == nil) {
-				return esSearchResponse{}, &badResponseError{fmt.Errorf("invalid %s bucket", name)}
+		switch name {
+		case "by_level":
+			rawLevels = total
+		case "known_levels":
+			knownLevels = total
+		case "by_service", "timeline":
+			if total != resp.Hits.Total.Value {
+				resp.discardScope()
+				return resp, nil
+			}
+		}
+		for i := range agg.Buckets {
+			b := &agg.Buckets[i]
+			if name == "timeline" || name == "by_service" {
+				raw, rawOK := b.Levels.bucketTotal()
+				known, knownOK := b.KnownLevels.bucketTotal()
+				if !rawOK || !knownOK {
+					return esSearchResponse{}, &badResponseError{fmt.Errorf("invalid %s levels", name)}
+				}
+				if raw != b.DocCount-known {
+					resp.discardScope()
+					return resp, nil
+				}
 			}
 			if name == "timeline" || name == "minutes" {
 				n, _ := b.Key.(json.Number)
@@ -401,11 +450,29 @@ func (m *Module) esRunAgg(ctx context.Context, store esStoreResolved, f esQueryF
 			}
 		}
 	}
+	if aggs["by_level"] != nil && rawLevels != resp.Hits.Total.Value-knownLevels {
+		resp.discardScope()
+	}
 	return resp, nil
 }
 
-func esLevelCounts(field string) map[string]any {
-	return map[string]any{"terms": map[string]any{"field": field, "size": 20, "missing": "unknown"}}
+var esKnownLevels = expandLevelVariants([]string{
+	logpattern.LevelFatal, logpattern.LevelError, logpattern.LevelWarn,
+	logpattern.LevelInfo, logpattern.LevelDebug, logpattern.LevelTrace,
+})
+
+// Keep the query's standard spellings out of the top-N competition with custom
+// labels. Missing levels count towards statistics but cannot be clicked as
+// an "unknown" term in a selector.
+func esLevelAggs(name, field string, limit int, countMissing bool) map[string]any {
+	custom := map[string]any{"field": field, "exclude": esKnownLevels, "size": limit}
+	if countMissing {
+		custom["missing"] = "unknown"
+	}
+	return map[string]any{
+		"known_levels": map[string]any{"terms": map[string]any{"field": field, "include": esKnownLevels, "size": len(esKnownLevels)}},
+		name:           map[string]any{"terms": custom},
+	}
 }
 
 // The product reports both the number of omitted services and their
@@ -432,21 +499,16 @@ func (s indexedLogs) stats(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
-		"by_level": esLevelCounts(fields.Level),
-		"by_service": map[string]any{
-			"terms": map[string]any{"field": fields.Service, "size": maxIndexedStatServices, "missing": "(无 service_name)"},
-			"aggs": map[string]any{
-				"levels": esLevelCounts(fields.Level),
-			},
-		},
-		"timeline": map[string]any{
-			"date_histogram": map[string]any{"field": fields.Timestamp, "fixed_interval": strconv.Itoa(step) + "s"},
-			"aggs": map[string]any{
-				"levels": esLevelCounts(fields.Level),
-			},
-		},
-	})
+	aggs := esLevelAggs("by_level", fields.Level, maxFacetValues, true)
+	aggs["by_service"] = map[string]any{
+		"terms": map[string]any{"field": fields.Service, "size": maxIndexedStatServices, "missing": "(无 service_name)"},
+		"aggs":  esLevelAggs("levels", fields.Level, maxFacetValues, true),
+	}
+	aggs["timeline"] = map[string]any{
+		"date_histogram": map[string]any{"field": fields.Timestamp, "fixed_interval": strconv.Itoa(step) + "s"},
+		"aggs":           esLevelAggs("levels", fields.Level, maxFacetValues, true),
+	}
+	resp, err := m.esRunAgg(ctx, store, f, aggs)
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
@@ -460,7 +522,7 @@ func (s indexedLogs) stats(w http.ResponseWriter, r *http.Request) {
 		ServiceLabel: "service_name", Total: resp.Hits.Total.Value,
 		Levels: []statsLevel{}, Services: []statsService{}, Points: []statsPoint{}, Step: step,
 	}
-	for level, count := range resp.Aggregations["by_level"].levelCounts() {
+	for level, count := range resp.Aggregations["by_level"].levelCounts(resp.Aggregations["known_levels"], &cov) {
 		body.Levels = append(body.Levels, statsLevel{Level: level, Count: count})
 	}
 	sort.Slice(body.Levels, func(i, j int) bool {
@@ -468,18 +530,23 @@ func (s indexedLogs) stats(w http.ResponseWriter, r *http.Request) {
 		return cmp.Or(cmp.Compare(levelRank(a), levelRank(b)), cmp.Compare(a, b)) < 0
 	})
 	for _, b := range resp.Aggregations["by_service"].Buckets {
-		body.Services = append(body.Services, statsService{Service: fmt.Sprint(b.Key), Count: b.DocCount, Levels: b.Levels.levelCounts()})
+		body.Services = append(body.Services, statsService{Service: fmt.Sprint(b.Key), Count: b.DocCount, Levels: b.Levels.levelCounts(b.KnownLevels, &cov)})
 	}
 	for _, b := range resp.Aggregations["timeline"].Buckets {
-		body.Points = append(body.Points, statsPoint{Time: b.ms, Counts: b.Levels.levelCounts()})
+		body.Points = append(body.Points, statsPoint{Time: b.ms, Counts: b.Levels.levelCounts(b.KnownLevels, &cov)})
 	}
 	body.limitServices()
+	var total *int64
+	if !resp.unverifiedScope {
+		total = &body.Total
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		logStatsBody
+		Total      *int64      `json:"total,omitempty"`
 		SourceKind string      `json:"source_kind"`
 		Status     string      `json:"status"`
 		Coverage   LogCoverage `json:"coverage"`
-	}{body, store.kind, cov.Status, cov})
+	}{body, total, store.kind, cov.Status, cov})
 }
 
 func (s indexedLogs) volume(w http.ResponseWriter, r *http.Request) {
@@ -504,18 +571,17 @@ func (s indexedLogs) volume(w http.ResponseWriter, r *http.Request) {
 	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
 		"timeline": map[string]any{
 			"date_histogram": map[string]any{"field": fields.Timestamp, "fixed_interval": strconv.Itoa(step) + "s"},
-			"aggs": map[string]any{
-				"levels": esLevelCounts(fields.Level),
-			},
+			"aggs":           esLevelAggs("levels", fields.Level, maxFacetValues, true),
 		},
 	})
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
 	}
+	cov := buildCoverage(resp, nil)
 	byLevel := map[string][]point{}
 	for _, tb := range resp.Aggregations["timeline"].Buckets {
-		for lvl, count := range tb.Levels.levelCounts() {
+		for lvl, count := range tb.Levels.levelCounts(tb.KnownLevels, &cov) {
 			byLevel[lvl] = append(byLevel[lvl], point{ms: tb.ms, value: float64(count)})
 		}
 	}
@@ -524,10 +590,11 @@ func (s indexedLogs) volume(w http.ResponseWriter, r *http.Request) {
 		items = append(items, volumeItem{Level: lvl, Points: pts})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return levelRank(items[i].Level) < levelRank(items[j].Level) })
-	cov := buildCoverage(resp, nil)
 	body := list(items)
 	body["step"] = step
-	body["count"] = resp.Hits.Total.Value
+	if !resp.unverifiedScope {
+		body["count"] = resp.Hits.Total.Value
+	}
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
 	body["coverage"] = cov
@@ -550,25 +617,31 @@ func (s indexedLogs) facets(w http.ResponseWriter, r *http.Request) {
 	fields := store.cfg.EffectiveFields()
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
-		"services": map[string]any{"terms": map[string]any{"field": fields.Service, "size": maxFacetValues}},
-		"levels":   map[string]any{"terms": map[string]any{"field": fields.Level, "size": maxFacetValues}},
-	})
+	aggs := esLevelAggs("levels", fields.Level, maxFacetValues, false)
+	aggs["services"] = map[string]any{"terms": map[string]any{"field": fields.Service, "size": maxFacetValues}}
+	resp, err := m.esRunAgg(ctx, store, f, aggs)
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
 	}
-	toVals := func(agg esAggregation) []facetValue {
-		out := make([]facetValue, 0, len(agg.Buckets))
-		for _, b := range agg.Buckets {
-			out = append(out, facetValue{Value: fmt.Sprint(b.Key), Count: b.DocCount})
+	toVals := func(groups ...esAggregation) []facetValue {
+		out := []facetValue{}
+		for _, agg := range groups {
+			for _, b := range agg.Buckets {
+				out = append(out, facetValue{Value: fmt.Sprint(b.Key), Count: b.DocCount})
+			}
+		}
+		if len(groups) > 1 {
+			sort.Slice(out, func(i, j int) bool {
+				return cmp.Or(cmp.Compare(out[j].Count, out[i].Count), cmp.Compare(out[i].Value, out[j].Value)) < 0
+			})
 		}
 		return out
 	}
 	cov := buildCoverage(resp, nil)
 	body := list([]facet{
 		{Label: "service_name", Title: "服务", Values: toVals(resp.Aggregations["services"])},
-		{Label: "detected_level", Title: "级别", Values: toVals(resp.Aggregations["levels"])},
+		{Label: "detected_level", Title: "级别", Values: toVals(resp.Aggregations["known_levels"], resp.Aggregations["levels"])},
 	})
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
@@ -612,14 +685,22 @@ func (s indexedLogs) labels(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
-		"values": map[string]any{"terms": map[string]any{"field": targetField, "size": 200}},
-	})
+	const limit = 200
+	aggs := map[string]any{"values": map[string]any{"terms": map[string]any{"field": targetField, "size": limit}}}
+	if label == "detected_level" {
+		aggs = esLevelAggs("values", targetField, limit, false)
+	}
+	resp, err := m.esRunAgg(ctx, store, f, aggs)
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
 	}
-	buckets := resp.Aggregations["values"].Buckets
+	cov := buildCoverage(resp, nil)
+	buckets := append(resp.Aggregations["known_levels"].Buckets, resp.Aggregations["values"].Buckets...)
+	if len(buckets) > limit {
+		cov.markPartial()
+		buckets = buckets[:limit]
+	}
 	vals := make([]string, 0, len(buckets))
 	for _, b := range buckets {
 		if value := fmt.Sprint(b.Key); value != "" {
@@ -627,7 +708,6 @@ func (s indexedLogs) labels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Strings(vals)
-	cov := buildCoverage(resp, nil)
 	body := list([]map[string]any{{"name": label, "values": vals}})
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status

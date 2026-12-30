@@ -249,7 +249,7 @@ func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, 
 	return r, true, nil
 }
 
-// setDecision moves a request to a decided status and records who decided. Approval also sets
+// A rejection is final at the decision. Approval leaves the request open and sets
 // execute_by, window from now: the time the run must start by, or a terminal window's end.
 // terms are an approved terminal's, nil for anything else.
 func setDecision(ctx context.Context, db querier, id int64, status, by string, byID int64, byName, note string, window time.Duration, terms *TerminalTerms) (Request, error) {
@@ -261,6 +261,7 @@ func setDecision(ctx context.Context, db querier, id int64, status, by string, b
 	}
 	r, err := scanRequest(db.QueryRow(ctx,
 		`UPDATE action_requests SET status = $2, decided_by = $3, decided_by_id = $7, decided_by_name = $4, decided_at = now(), decision_note = $5,
+		     finished_at = CASE WHEN $2 = 'rejected' THEN now() END,
 		     execute_by = CASE WHEN $2 = 'approved' THEN now() + make_interval(secs => $6) END, terminal_record = $8,
 		     terminal_max_transfers = $9, terminal_root = $10, terminal_upload = $11, terminal_download = $12
 		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, window.Seconds(), byID, record, maxTransfers, root, upload, download))
@@ -270,12 +271,14 @@ func setDecision(ctx context.Context, db querier, id int64, status, by string, b
 	return r, nil
 }
 
-// setStatus moves a request to a status that ends it without a run, with the reason as error_code.
-func setStatus(ctx context.Context, db querier, id int64, status, reason string) (Request, error) {
+// Both the decision path and the periodic sweep record the same time as the expiry audit.
+const expirePendingSQL = `UPDATE action_requests SET status = 'expired', finished_at = now()`
+
+func expirePending(ctx context.Context, db querier, id int64) (Request, error) {
 	r, err := scanRequest(db.QueryRow(ctx,
-		`UPDATE action_requests SET status = $2, error_code = $3 WHERE id = $1 RETURNING `+selectColumns(true), id, status, reason))
+		expirePendingSQL+` WHERE id = $1 RETURNING `+selectColumns(true), id))
 	if err != nil {
-		return r, fmt.Errorf("set action request status: %w", err)
+		return r, fmt.Errorf("expire action request: %w", err)
 	}
 	return r, nil
 }

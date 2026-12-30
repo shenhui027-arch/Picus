@@ -507,21 +507,54 @@ func testToolset() *toolset {
 }
 
 func TestTraceSummaryVerdict(t *testing.T) {
-	ts := testToolset()
-	fault := window{testNow.Add(-30 * time.Minute), testNow}
 	threshold := 800.0
-	quiet := telemetry.RCATracesResponse{Normal: 40, Sampling: telemetry.RCASampling{Slices: 6, Fetched: 40, SlowThresholdMS: &threshold}, Incomplete: []string{"有 1 片搜索超时"}}
-	got := ts.traceSummaryVerdict(rcaArgs{Service: "checkout"}, fault, quiet)
-	for _, want := range []string{"trace_error_summary：服务 checkout 及其上下游", "2026-11-13 09:30:00–10:00:00 +08:00", "无异常", "40 条调用链里没有出错的", "慢调用阈值 800 ms", "盲区：有 1 片搜索超时"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%q lacks %q", got, want)
-		}
-	}
-	if got := ts.traceSummaryVerdict(rcaArgs{}, fault, telemetry.RCATracesResponse{}); !strings.Contains(got, "无数据") || !strings.Contains(got, "全部服务") {
-		t.Errorf("nothing sampled: %q", got)
-	}
-	if got := ts.traceSummaryVerdict(rcaArgs{}, fault, telemetry.RCATracesResponse{Failed: 3, Normal: 40}); got != "" {
-		t.Errorf("failed traces concluded %q", got)
+	for _, tc := range []struct {
+		name        string
+		resp        telemetry.RCATracesResponse
+		observation string
+		normal      bool
+	}{
+		{"baseline only", telemetry.RCATracesResponse{Normal: 40}, agent.ObservationNoData, false},
+		{"all fault slices timed out", telemetry.RCATracesResponse{Normal: 40, Incomplete: []string{"全部故障分片超时"}}, agent.ObservationNoData, false},
+		{"no classified roots", telemetry.RCATracesResponse{Normal: 40, FaultUnknown: 2}, agent.ObservationNoData, false},
+		{"successes", telemetry.RCATracesResponse{Normal: 40, FaultKnown: 3}, "", true},
+		{"partial search", telemetry.RCATracesResponse{Normal: 40, FaultKnown: 3, Incomplete: []string{"有 1 片搜索超时"}}, agent.ObservationPartialScan, false},
+		{"partial outcomes", telemetry.RCATracesResponse{Normal: 40, FaultKnown: 3, FaultUnknown: 1}, agent.ObservationPartialScan, false},
+		{"no latency baseline", telemetry.RCATracesResponse{FaultKnown: 3}, agent.ObservationPartialScan, false},
+		{"failure", telemetry.RCATracesResponse{FaultKnown: 3, Failed: 1, Normal: 40}, "", false},
+		{"legacy slow trace", telemetry.RCATracesResponse{Slow: 1, Normal: 40}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.resp.Sampling = telemetry.RCASampling{Slices: 6, Fetched: tc.resp.Normal + tc.resp.FaultKnown + tc.resp.FaultUnknown}
+			if tc.resp.Normal > 0 {
+				tc.resp.Sampling.SlowThresholdMS = &threshold
+			}
+			body, err := json.Marshal(tc.resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newFake(map[string]reply{"GET /api/v1/telemetry/rca/traces": ok(string(body))})
+			res, out := mustRun(t, f, "trace_error_summary", `{"service":"checkout","lookback_minutes":30}`)
+			sampling := asMap(t, out["sampling"])
+			if res.Observation != tc.observation || sampling["normal"] != float64(tc.resp.Normal) ||
+				sampling["fault_known"] != float64(tc.resp.FaultKnown) || sampling["fault_unknown"] != float64(tc.resp.FaultUnknown) {
+				t.Fatalf("unexpected observation or sample counts: %+v", res)
+			}
+			switch {
+			case tc.normal:
+				for _, want := range []string{"服务 checkout 及其上下游", "2026-11-13 09:30:00–10:00:00 +08:00", "无异常", "抽样到的 3 条调用链", "慢调用阈值 800 ms"} {
+					if !strings.Contains(res.Conclusion, want) {
+						t.Errorf("%q lacks %q", res.Conclusion, want)
+					}
+				}
+			case tc.observation == agent.ObservationNoData:
+				if !strings.Contains(res.Conclusion, "无数据") || strings.Contains(res.Conclusion, "无异常") || len(res.Targets) != 0 {
+					t.Errorf("no fault observations: %+v", res)
+				}
+			case res.Conclusion != "":
+				t.Errorf("incomplete or anomalous sample concluded %q", res.Conclusion)
+			}
+		})
 	}
 }
 
@@ -530,7 +563,10 @@ func TestAnomaliesVerdict(t *testing.T) {
 	fault := window{testNow.Add(-30 * time.Minute), testNow}
 	quiet := rcaAnomaliesOutput{Normal: []string{"checkout", "payment", "host-a"}, Baseline: windowOut{"2026-11-13T08:30:00+08:00", "2026-11-13T09:30:00+08:00"},
 		Services: []rcaServiceOutput{{Service: "ledger", Status: rca.StatusMissing}}, Missing: []string{"主机资源指标整体缺失"}}
-	got := ts.anomaliesVerdict(rcaArgs{Service: "checkout"}, fault, quiet)
+	got, observation := ts.anomaliesVerdict(rcaArgs{Service: "checkout"}, fault, quiet)
+	if observation != "" {
+		t.Errorf("measured objects marked as %q", observation)
+	}
 	for _, want := range []string{"service_anomalies：", "相对基线未见变化", "只比较了与基线相比有没有变化", "3 个对象（checkout、payment、host-a）", "无法判断的对象：ledger（数据缺失）", "主机资源指标整体缺失"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q lacks %q", got, want)
@@ -538,11 +574,25 @@ func TestAnomaliesVerdict(t *testing.T) {
 	}
 	anomalous := quiet
 	anomalous.Services = []rcaServiceOutput{{Service: "ledger", Status: rca.StatusAnomalous}}
-	if got := ts.anomaliesVerdict(rcaArgs{}, fault, anomalous); got != "" {
+	if got, observation := ts.anomaliesVerdict(rcaArgs{}, fault, anomalous); got != "" || observation != "" {
 		t.Errorf("an anomaly concluded %q", got)
 	}
-	if got := ts.anomaliesVerdict(rcaArgs{}, fault, rcaAnomaliesOutput{Services: quiet.Services}); !strings.Contains(got, "无数据") {
+	if got, observation := ts.anomaliesVerdict(rcaArgs{}, fault, rcaAnomaliesOutput{Services: quiet.Services}); !strings.Contains(got, "无数据") || observation != agent.ObservationNoData {
 		t.Errorf("nothing judged: %q", got)
+	}
+	quiet.Budget = &rcaBudgetOutput{RCABudget: telemetry.RCABudget{Incomplete: []string{"部分序列超过预算"}}}
+	if got, observation := ts.anomaliesVerdict(rcaArgs{}, fault, quiet); observation != agent.ObservationPartialScan || !strings.Contains(got, "部分序列超过预算") {
+		t.Errorf("budget gap lost: %q, %q", observation, got)
+	}
+	for _, off := range []bool{false, true} {
+		f := newFake(map[string]reply{
+			"GET /api/v1/telemetry/rca/anomalies": ok(`{"services":[{"name":"checkout","kind":"service","metrics":[{"metric":"rps","onset":{"status":"insufficient"}}]}],"resources":[{"name":"store","metrics":[{"metric":"cpu","onset":{"status":"missing"}}]}]}`),
+			"GET /api/v1/telemetry/rca/traces":    ok(`{}`),
+		})
+		res, err := runWith(t, f, Verdicts{Off: off}, "service_anomalies", `{"lookback_minutes":30}`)
+		if err != nil || res.Observation != agent.ObservationNoData || !NoData(res.Summary) || len(res.Targets) != 0 || strings.Contains(res.Conclusion, "无数据") == off {
+			t.Errorf("no usable metrics with verdicts off=%v: %+v, %v", off, res, err)
+		}
 	}
 }
 
@@ -557,6 +607,11 @@ func TestOverviewVerdict(t *testing.T) {
 	resp.Lines.Fault = logClassCounts{Severe: 4, Other: 900}
 	resp.Templates = []logRouteTemplate{{Change: "steady", Level: "error"}, {Change: "steady", Level: "info"}}
 	got := ts.overviewVerdict(out, resp, map[string]int{}, fault)
+	unverified := out
+	unverified.ScopeUnverified = true
+	if verdict := ts.overviewVerdict(unverified, resp, map[string]int{}, fault); verdict != "" {
+		t.Errorf("untagged logs cleared a scoped request: %q", verdict)
+	}
 	for _, want := range []string{"log_overview：2 个服务（checkout、payment）", "对照基线", "无异常", "故障窗 904 行", "2 个模板", "1 个 warn 及以上的模板在基线里同样存在", "盲区：info 及以下级别是抽样估算"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q lacks %q", got, want)

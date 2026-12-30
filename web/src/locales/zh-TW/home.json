@@ -4,6 +4,7 @@
     "watch": "值班",
     "demo": "含演示資料",
     "updated": "更新於 {{time}}",
+    "latest": "最近更新 {{time}}",
     "period": "趨勢時間範圍",
     "periods": {
       "900": "15 分鐘",
@@ -52,6 +53,12 @@
   "moreCount": "另 {{count}} 項",
   "stale": "這次重新整理沒讀到，顯示的是上一次的資料；會自動重試",
   "refresh": {
+    "stale": "舊值",
+    "missing": "缺失",
+    "denied": "無權檢視",
+    "refreshingAt": "正在更新，顯示 {{time}} 的記錄",
+    "retrySource": "重試{{source}}",
+    "restartFailed": "重啟記錄讀取失敗",
     "updated": "事件更新於 {{time}} {{zone}}",
     "loading": "正在讀取",
     "now": "立即重新整理",
@@ -243,7 +250,8 @@
       "otherWithoutHost": "{{actor}} 執行了 {{what}}",
       "managedDecision": "{{actor}} 審批了 {{what}}（{{subject}}）",
       "mcpCall": "{{actor}} 呼叫了外部工具",
-      "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}"
+      "mcpCallSubject": "{{actor}} 呼叫了外部工具 {{subject}}",
+      "inspection_task_delete": "移除了巡檢任務"
     },
     "sources": {
       "action": "執行的操作",

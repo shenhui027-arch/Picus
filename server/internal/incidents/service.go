@@ -124,8 +124,9 @@ type ingestRun struct {
 
 	changes     []Change   // changes made while the alerts were applied (a round ended on the way)
 	changeKind  ChangeKind // ChangeCreated or ChangeReopened, when the incident was opened or reopened
-	newTriggers int        // firings taken in, for the alert cycle
+	newTriggers int        // accepted starts not yet counted in a cycle
 	recovered   bool       // a firing alert of the incident recovered
+	reportedEnd time.Time  // earliest explicit end to check against generations received earlier
 }
 
 func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload webhookPayload, group alertGroup) error {
@@ -140,10 +141,13 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&received); err != nil {
 		return fmt.Errorf("read notification receipt time: %w", err)
 	}
+	group.orderReported(received)
 	r := &ingestRun{s: s, tx: tx, payload: payload, group: group, f: f, inc: inc, before: inc, found: found, received: received}
 	for _, alert := range group.alerts {
 		// A historical incident may already have handled this firing.
-		historical, err := historicalHasAlert(ctx, tx, r.inc.ID, group.key, alert.Fingerprint, alert.StartsAt)
+		completePast := r.found && alert.Status == "resolved" && alert.reportedTimes(received) &&
+			r.inc.StartedAt.Sub(alert.EndsAt.Truncate(time.Microsecond)) > s.fusion.Window
+		historical, err := historicalHasAlert(ctx, tx, r.inc.ID, group.key, alert.Fingerprint, alert.StartsAt, completePast)
 		if err != nil {
 			return err
 		}
@@ -154,7 +158,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 			continue
 		}
 		if alert.Status == "resolved" {
-			err = r.recover(ctx, alert)
+			err = r.recover(ctx, alert, completePast)
 		} else {
 			_, err = r.fire(ctx, alert)
 		}
@@ -171,6 +175,15 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, f fuser, payload w
 // flush finishes the changes of the current incident before emitting them or moving to another incident.
 func (r *ingestRun) flush(ctx context.Context) error {
 	var err error
+	// Establish ownership before constructing any cycle changes. An escalation
+	// in this body may belong to the newly separated interval.
+	if !r.reportedEnd.IsZero() {
+		end := r.reportedEnd
+		r.reportedEnd = time.Time{}
+		if err := r.correctRecurrence(ctx, end); err != nil {
+			return err
+		}
+	}
 	if r.changeKind != "" {
 		if err := r.s.fuse(ctx, r.tx, r.f, r.inc.ID, r.changeKind == ChangeReopened); err != nil {
 			return err
@@ -187,6 +200,13 @@ func (r *ingestRun) flush(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// received_at defaults to the transaction timestamp. Do not backfill
+		// unrelated legacy generations whose original cycle is unknown.
+		if _, err := r.tx.Exec(ctx, `UPDATE incident_alert_generations SET cycle_id=$2
+			WHERE incident_id=$1 AND cycle_id IS NULL AND received_at=transaction_timestamp()`,
+			r.inc.ID, r.changes[len(r.changes)-1].Cycle.ID); err != nil {
+			return fmt.Errorf("bind alert generations to cycle: %w", err)
+		}
 		r.newTriggers = 0
 	}
 
@@ -201,7 +221,7 @@ func (r *ingestRun) flush(ctx context.Context) error {
 // generation. A repeated firing only refreshes last_seen_at.
 func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) {
 	tx, payload, group := r.tx, r.payload, r.group
-	startedAt := alert.startedAt(r.received)
+	startedAt := alert.startedAt(r.received).Truncate(time.Microsecond)
 	if !r.found {
 		return r.open(ctx, alert, startedAt)
 	}
@@ -252,7 +272,7 @@ func (r *ingestRun) fire(ctx context.Context, alert webhookAlert) (bool, error) 
 		return false, err
 	}
 	title, translation := payload.incidentTitle(group, alert)
-	if err := countFiring(ctx, tx, id, alert.severity(), title, payload.description(group, alert), translation); err != nil {
+	if err := countFiring(ctx, tx, id, alert.severity(), title, payload.description(group, alert), translation, alert.Labels["severity"]); err != nil {
 		return false, err
 	}
 	if err := addTimelineAt(ctx, tx, id, "alert", "", TimelineAlertFired, params, alert.Annotations["summary"], nil, &r.received); err != nil {
@@ -280,7 +300,7 @@ func (r *ingestRun) open(ctx context.Context, alert webhookAlert, startedAt time
 	title, translation := payload.incidentTitle(group, alert)
 	id, err := createIncident(ctx, tx, Incident{
 		GroupKey: group.key, Title: title, TitleTranslation: translation, Description: payload.description(group, alert),
-		Severity: alert.severity(), Service: alert.service(), Labels: payload.labels(group), StartedAt: startedAt,
+		Severity: alert.severity(), Service: alert.service(), Labels: openingLabels(payload.labels(group), alert), StartedAt: startedAt,
 		Rule: group.rule, ObjectKind: group.object.Kind, Object: group.object.Name,
 	})
 	if err != nil {
@@ -304,9 +324,9 @@ func (r *ingestRun) open(ctx context.Context, alert webhookAlert, startedAt time
 
 // recover takes in a recovery of the alert. A recovery of a generation the incident does not hold
 // yet, newer than the one it holds, is a recovery that overtook its firing: the firing is taken in
-// first, then the recovery, so the outcome is that of the two arriving in order. A recovery of an
-// older generation than the one held, which the incident never took in, is history and changes nothing.
-func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
+// first, then the recovery. A complete older interval beyond the window is
+// recorded as history without opening a live alert or investigation.
+func (r *ingestRun) recover(ctx context.Context, alert webhookAlert, completePast bool) error {
 	if alert.reconciledAt != nil {
 		// The reconciler read a snapshot before this transaction. Only recover a firing still held.
 		if !r.found {
@@ -323,6 +343,11 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 		err                       error
 	)
 	if r.found {
+		if r.before.AlertCount+r.newTriggers > 1 {
+			if protected, err := r.protectRecurrence(ctx, r.inc.ID, alert); err != nil || protected {
+				return err
+			}
+		}
 		known, changed, corrected, episodeID, err = endGeneration(ctx, r.tx, r.inc.ID, alert, r.received)
 		if err != nil {
 			return err
@@ -333,6 +358,11 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 			kind, _, err := classifyFiring(ctx, r.tx, r.inc.ID, alert)
 			if err != nil {
 				return err
+			}
+			// An older recovery may be our first evidence of a separate
+			// incident. A still-held legacy firing must first recover in place.
+			if kind != firingRepeat && completePast {
+				return r.recordPastRecurrence(ctx, alert)
 			}
 			switch kind {
 			case firingStale:
@@ -376,6 +406,10 @@ func (r *ingestRun) recover(ctx context.Context, alert webhookAlert) error {
 		r.recovered = true
 	}
 	if changed {
+		if r.before.ID == r.inc.ID && r.before.AlertCount+r.newTriggers > 1 && alert.reportedTimes(r.received) &&
+			(r.reportedEnd.IsZero() || alert.EndsAt.Before(r.reportedEnd)) {
+			r.reportedEnd = alert.EndsAt.Truncate(time.Microsecond)
+		}
 		return r.refreshRecovery(ctx, r.inc.ID, alert, corrected, episodeID)
 	}
 	return nil
@@ -385,15 +419,25 @@ func (r *ingestRun) recoverHistorical(ctx context.Context, alert webhookAlert) e
 	if alert.Status != "resolved" || alert.reconciledAt != nil || !alert.hasReportedEnd(r.received) {
 		return nil
 	}
-	id, err := lockHistoricalReconciliation(ctx, r.tx, r.inc.ID, r.group.key, alert)
+	id, readOnly, err := lockHistoricalRecovery(ctx, r.tx, r.inc.ID, r.group.key, alert)
 	if err != nil || id == 0 {
 		return err
 	}
-	_, _, corrected, episodeID, err := endGeneration(ctx, r.tx, id, alert, r.received)
-	if err != nil || !corrected {
+	if protected, err := r.protectRecurrence(ctx, id, alert); err != nil || protected || readOnly {
 		return err
 	}
-	return r.refreshRecovery(ctx, id, alert, true, episodeID)
+	_, changed, corrected, episodeID, err := endGeneration(ctx, r.tx, id, alert, r.received)
+	if err != nil || !changed {
+		return err
+	}
+	if err := r.refreshRecovery(ctx, id, alert, corrected, episodeID); err != nil {
+		return err
+	}
+	if !alert.reportedTimes(r.received) {
+		return nil
+	}
+	history := ingestRun{s: r.s, tx: r.tx, f: r.f, group: r.group, inc: Incident{ID: id}, received: r.received}
+	return history.correctRecurrence(ctx, alert.EndsAt.Truncate(time.Microsecond))
 }
 
 func (r *ingestRun) refreshRecovery(ctx context.Context, id int64, alert webhookAlert, corrected bool, episodeID *int64) error {
@@ -442,7 +486,7 @@ func (r *ingestRun) endRound(ctx context.Context) error {
 		code = TimelineAutoReconciled
 	}
 	if reconciledEnd != nil {
-		params = map[string]any{"episode_id": episodeID}
+		params = map[string]any{"episode_id": episodeID, "previous_status": r.inc.Status}
 	}
 	if err := addTimelineAt(ctx, tx, r.inc.ID, "system", "", code, params, "", reconciledEnd, &r.received); err != nil {
 		return err
@@ -467,10 +511,15 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 	return nil
 }
 
-// act runs a person's action ("acknowledge", "resolve" or "close") on an incident. takeover
-// lets an acknowledge replace someone else as the assignee; confirmFiring lets a resolve leave
-// external alerts firing.
-func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover, confirmFiring bool) error {
+type actionInput struct {
+	Note             string `json:"note"`
+	Takeover         bool   `json:"takeover"`
+	ExpectedAssignee string `json:"expected_assignee"` // username shown in the takeover confirmation
+	ConfirmFiring    bool   `json:"confirm_firing"`    // resolve only
+}
+
+// act runs a person's action ("acknowledge", "resolve" or "close") on an incident.
+func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, input actionInput) error {
 	actor := cmp.Or(user.DisplayName, user.Username)
 	audit := "incident." + action
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -489,6 +538,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		}
 		var code string
 		var params map[string]any
+		var auditDetail map[string]any
 		var changes []Change
 		switch action {
 		case "acknowledge":
@@ -496,22 +546,30 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				return conflictError{code: "closed_cannot_acknowledge", text: "事件已关闭，不能认领"}
 			}
 			code = TimelineAcknowledged
+			// Check the confirmed identity against the locked row. A stale takeover must never
+			// turn into a first claim or acknowledge a later reopening on a retry.
 			switch inc.Assignee {
 			case "":
+				if input.Takeover || input.ExpectedAssignee != "" {
+					return conflictError{code: "assignee_cleared", text: "事件当前无人认领，请重新认领"}
+				}
 			case user.Username:
 				// A reopened incident keeps its assignee and fires again; acknowledging it is
 				// the only re-acknowledge that changes anything.
-				if inc.Status != StatusFiring {
+				if inc.Status != StatusFiring || input.Takeover || (input.ExpectedAssignee != "" && input.ExpectedAssignee != user.Username) {
 					return conflictError{code: "already_assignee", text: "你已经是这个事件的负责人"}
 				}
 			default:
-				// Explicit, so two people acknowledging at once cannot silently take it from each other.
 				previous := cmp.Or(inc.AssigneeName, inc.Assignee)
-				if !takeover {
-					return conflictError{code: "assigned_to_other", text: "事件已由 " + previous + " 认领，要接手请确认"}
+				if !input.Takeover || input.ExpectedAssignee != inc.Assignee {
+					return conflictError{
+						code: "assigned_to_other", text: "事件已由 " + previous + " 认领，要接手请确认",
+						params: map[string]any{"assignee": inc.Assignee, "assignee_name": previous},
+					}
 				}
 				code, params = TimelineTakenOver, map[string]any{"previous": previous}
 				audit = "incident.takeover"
+				auditDetail = map[string]any{"previous_assignee": inc.Assignee, "assignee": user.Username}
 			}
 			status := inc.Status
 			if status == StatusFiring {
@@ -535,7 +593,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			code = TimelineMarkedResolved
 			if firing > 0 {
 				params = map[string]any{"count": firing}
-				if !confirmFiring {
+				if !input.ConfirmFiring {
 					return conflictError{code: "alerts_still_firing", text: fmt.Sprintf("仍有 %d 条告警在触发，请确认是否标记恢复", firing), params: params}
 				}
 				code = TimelineMarkedResolvedWhileFiring
@@ -572,10 +630,10 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		default:
 			return fmt.Errorf("unknown action %q", action)
 		}
-		if err := addTimeline(ctx, tx, id, "human", actor, code, params, note); err != nil {
+		if err := addTimeline(ctx, tx, id, "human", actor, code, params, input.Note); err != nil {
 			return err
 		}
-		if err := auth.AuditIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id), auditDetail); err != nil {
 			return err
 		}
 		if action == "resolve" {

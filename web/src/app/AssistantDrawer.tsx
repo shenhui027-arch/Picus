@@ -1,10 +1,12 @@
 import { Sparkles } from 'lucide-react';
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import i18n from '../i18n';
 import { assistantDock, useAssistantDock } from '../lib/assistantDock';
 import { Tooltip } from '../ui/Tooltip';
+import { useFocusReturn } from '../ui/useFocusReturn';
+import { assistantKey, keepAssistantFocus } from './assistantFocus';
 import { isMac } from './sidebarFold';
 import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 
@@ -46,6 +48,7 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
         type="button"
         data-assistant-trigger
         aria-label={folded ? t('assistantDock.entry') : undefined}
+        aria-controls={!onPage && open ? 'assistant-dock' : undefined}
         aria-expanded={onPage ? undefined : open}
         aria-keyshortcuts={shortcut}
         onMouseEnter={preloadAssistantDrawer}
@@ -69,25 +72,25 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
 }
 
 /**
- * The assistant beside the page, non-modal: no backdrop, no scroll lock, no focus trap. From 1280px
- * it is a column of the shell's row (the page gives up its width once); below that it floats over
- * the page's right edge. Once opened it stays mounted, so closing it or changing pages neither stops
- * a reply being written nor loses the draft.
+ * Only a panel covering the whole page is modal. Keep the same chat mounted when the panel
+ * closes, docks or floats, so an ongoing reply and the draft survive those transitions.
  */
-export function AssistantDrawer({ documentScroll = false }: { documentScroll?: boolean } = {}) {
+export function AssistantDrawer({ documentScroll, panelRef, modal }: {
+  documentScroll: boolean;
+  panelRef: RefObject<HTMLDivElement | null>;
+  modal: boolean;
+}) {
   const { t } = useTranslation();
   const { open } = useAssistantDock();
-  const { pathname, search } = useLocation();
+  const { pathname, search, key } = useLocation();
   const onPage = onAssistantPage(pathname);
   const [mounted, setMounted] = useState(open);
   // Stays true while the panel slides out; the column collapses after that.
   const [shown, setShown] = useState(open);
   if (open && !mounted) setMounted(true);
   if (open && !shown) setShown(true);
-  const asideRef = useRef<HTMLElement>(null);
-  const returnRef = useRef<HTMLElement | null>(null);
-  const onPageRef = useRef(onPage);
-  onPageRef.current = onPage;
+  const focus = useFocusReturn();
+  const previousLocation = useRef(key);
 
   // The column is hidden once the panel has left. `animationend` does not come while the page is in
   // the background (animations are paused there), so a timer a little past the animation backs it up.
@@ -99,41 +102,54 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
 
   // A quick question's object belongs to the page it was asked on.
   useEffect(() => assistantDock.clearAsked(), [pathname]);
-  useEffect(() => {
-    if (onPage) assistantDock.close();
-  }, [onPage]);
+  useLayoutEffect(() => {
+    const navigated = previousLocation.current !== key;
+    previousLocation.current = key;
+    if (open && (onPage || (modal && navigated))) assistantDock.close();
+  }, [key, modal, onPage, open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (open && panelRef.current && (event.key === 'Escape' || event.key === 'Tab')) {
+        assistantKey(event, panelRef.current, modal, assistantDock.close);
+        return;
+      }
       if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || (event.key.toLowerCase() !== 'i' && event.code !== 'KeyI')) return;
       if ((event.target as Element | null)?.closest?.('.xterm')) return;
+      if (modal && event.target !== document.body && !panelRef.current?.contains(event.target as Node)) return;
       // A modal dialog is open (Radix locks the page's pointer events): the shortcut is not for the page behind it.
       if (document.body.style.pointerEvents === 'none') return;
       if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
       // On the assistant page the shortcut goes to the page's own input.
-      if (onPageRef.current) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
+      if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
       else assistantDock.toggle();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [modal, onPage, open, panelRef]);
 
-  // Before the inert panel drops focus (which happens at the next rendering update), remember where
-  // focus came from on opening, and give it back on closing if it was inside.
+  // Give even a loading or failed drawer a focus target. Resizing must not replace its opener.
   useLayoutEffect(() => {
-    const aside = asideRef.current;
-    const active = document.activeElement;
+    const panel = panelRef.current;
+    if (!panel) return;
     if (open) {
-      if (active instanceof HTMLElement && !aside?.contains(active)) returnRef.current = active;
-    } else if (aside && active instanceof HTMLElement && aside.contains(active)) {
-      const target = returnRef.current;
-      const fallback = document.querySelector<HTMLElement>('[data-assistant-trigger], [data-nav-trigger]');
-      if (target?.isConnected) target.focus({ preventScroll: true });
-      else if (fallback) fallback.focus({ preventScroll: true });
-      else active.blur();
+      if (!panel.contains(document.activeElement)) {
+        focus.remember();
+        panel.focus({ preventScroll: true });
+      }
+    } else {
+      focus.restoreTo(panel, document.querySelector<HTMLElement>('[data-assistant-trigger]'));
     }
-  }, [open]);
+  }, [open, panelRef]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!modal || !panel) return;
+    const active = document.activeElement;
+    if (active === document.body || active?.closest('[inert]')) panel.focus({ preventScroll: true });
+    return keepAssistantFocus(panel);
+  }, [modal, panelRef]);
 
   const close = () => assistantDock.close();
   if (!mounted) return null;
@@ -142,20 +158,16 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
       // Clips the panel while it slides; the left inset leaves room for the floating shadow.
       className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:overflow-clip dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[380px] min-[1600px]:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
     >
-      <aside
-        ref={asideRef}
-        role="complementary"
+      <div
+        id="assistant-dock"
+        ref={panelRef}
+        role={modal ? 'dialog' : 'complementary'}
+        aria-modal={modal || undefined}
         aria-label={t('assistantDock.label')}
         inert={!open}
         tabIndex={-1}
         data-quiet-focus
         data-state={open ? 'open' : 'closed'}
-        onKeyDown={event => {
-          // Escape that an open menu, popover or tooltip took is theirs.
-          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          event.preventDefault();
-          close();
-        }}
         onAnimationEnd={event => {
           if (event.target === event.currentTarget && event.animationName.endsWith('-out')) setShown(false);
         }}
@@ -173,7 +185,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
             <DockPanel open={open} onClose={close} />
           </Suspense>
         </ErrorBoundary>
-      </aside>
+      </div>
     </div>
   );
 }

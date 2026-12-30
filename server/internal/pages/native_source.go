@@ -48,6 +48,8 @@ func ReadNativeSource(ctx context.Context, q interface {
 			FROM investigation_reports r JOIN incidents i ON r.incident_id = i.id
 			WHERE r.id = $1 AND r.finished_at IS NOT NULL`
 	case "inspection_run":
+		// Hold the source until the referring page version is committed. Retention
+		// skips locked runs and rechecks version references after taking its lock.
 		query = `SELECT t.name, jsonb_build_object(
 			'started_at', r.started_at, 'finished_at', r.finished_at, 'status', r.status, 'devices', r.device_total,
 			'pass', r.pass_count, 'warn', r.warn_count, 'fail', r.fail_count, 'nodata', r.nodata_count,
@@ -58,8 +60,9 @@ func ReadNativeSource(ctx context.Context, q interface {
 				FROM (SELECT device_name, device_id, check_id, status FROM inspection_results WHERE run_id = r.id
 					ORDER BY device_name, check_id, device_id LIMIT 121) s), '[]'::jsonb))
 			FROM inspection_runs r JOIN inspection_tasks t ON t.id = r.task_id
-			CROSS JOIN LATERAL (SELECT count(DISTINCT device_id) AS covered FROM inspection_results WHERE run_id = r.id AND status <> 'nodata') c
-			WHERE r.id = $1 AND r.status = 'done'`
+			CROSS JOIN LATERAL (SELECT CASE WHEN r.device_completed IS NOT NULL THEN r.device_covered ELSE
+				(SELECT count(DISTINCT device_id) FROM inspection_results WHERE run_id = r.id AND status <> 'nodata') END AS covered) c
+			WHERE r.id = $1 AND r.status = 'done' FOR KEY SHARE OF r`
 	default:
 		return Source{}, missing
 	}

@@ -455,7 +455,11 @@ func (e BlockEdit) projectSeries(b *ResolvedBlock) error {
 			}
 			changed = changed || len(points) != len(rawPoints)
 			partial = partial || trueValue(record(line["coverage"])["partial"])
-			delete(line, "coverage")
+			if coverage := windowSeriesCoverage(line, points, *w.FromMS, *w.ToMS); coverage != nil {
+				line["coverage"] = coverage
+			} else {
+				delete(line, "coverage")
+			}
 		}
 		out = append(out, line)
 	}

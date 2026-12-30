@@ -3,7 +3,7 @@ package notify
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -65,6 +65,7 @@ func (e emailSettings) check() string {
 
 type mailMessage struct {
 	Subject, Text, HTML, MessageID, InReplyTo string
+	DeliveryKey                               string
 	References                                []string
 }
 
@@ -106,7 +107,9 @@ func sendEmail(ctx context.Context, e emailSettings, password, to string, m mail
 	}
 	if m.MessageID == "" {
 		domain := from.Address[strings.LastIndexByte(from.Address, '@')+1:]
-		m.MessageID = fmt.Sprintf("<picus.%s@%s>", rand.Text(), domain)
+		// An SMTP Message-ID aids reconciliation, but does not guarantee deduplication.
+		digest := sha256.Sum256([]byte(strings.ToLower(to)))
+		m.MessageID = fmt.Sprintf("<picus.%s.%x@%s>", m.DeliveryKey, digest[:6], domain)
 	}
 
 	recipient := (&mail.Address{Address: to}).String()
@@ -212,6 +215,11 @@ func sendEmail(ctx context.Context, e emailSettings, password, to string, m mail
 		return fail("send", "写入 SMTP 邮件失败", err)
 	}
 	if err := body.Close(); err != nil {
+		var reply *textproto.Error
+		if !errors.As(err, &reply) {
+			// The final dot may have arrived while the acknowledgement was lost.
+			return &DeliveryFailure{Code: "notify.delivery_unknown"}
+		}
 		return fail("send", "SMTP 服务器未确认接收邮件", err)
 	}
 	return nil

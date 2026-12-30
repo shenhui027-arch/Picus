@@ -69,7 +69,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		p.IncidentID = *body.IncidentID
 	}
 	id := user.ID
-	req, _, err := m.propose(r.Context(), p, requester{name: user.Username, displayName: user.DisplayName, id: &id}, "", nil)
+	req, _, err := m.propose(r.Context(), p, requester{name: user.Username, displayName: user.DisplayName, id: &id, delegationEpoch: user.DelegationEpoch}, "", nil)
 	if err != nil {
 		m.writeError(w, r, err)
 		return

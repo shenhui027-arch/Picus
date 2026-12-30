@@ -7,6 +7,7 @@ import {
   isEmptyDiff,
   isMovedOnlyChange,
 } from './diffMetrics';
+import { projectExportBlock } from './exportPlan';
 import type { HeaderDiff, ResolvedBlock, VersionDiff } from './types';
 
 const tMock = ((key: string, opts?: { defaultValue?: string }) =>
@@ -15,6 +16,79 @@ const tMock = ((key: string, opts?: { defaultValue?: string }) =>
 const resolveLabel = (key?: string, fallback?: string) => fallback || key || '';
 
 describe('diffMetrics', () => {
+  it('compares frozen and display-only series in the same units, preserving gaps and polarity', () => {
+    const trend = (line: object): ResolvedBlock => ({
+      type: 'chart', key: 'latency', width: 'full', state: 'ok',
+      data: { kind: 'line', series: [{ label: 'P99', polarity: 'lower_better', ...line }] },
+    });
+    const compare = (a: ResolvedBlock, b: ResolvedBlock) => extractBlockMetricDeltas(a, b, resolveLabel, tMock);
+    const before = trend({ points: [[1, 900], [2, null]], unit: 'ms', original_points: [[1, 0.9], [2, null]], original_unit: 's' });
+    const after = trend({ points: [[1, 1.1]], unit: 's' });
+    const expected = {
+      beforeText: '900 ms', afterText: '1.1 s', deltaText: '+200 ms', percentText: '+22.22%', direction: 'up', tone: 'bad',
+    };
+    expect(compare(before, after)).toMatchObject([expected]);
+    expect(compare(projectExportBlock(before), projectExportBlock(after))).toEqual(compare(before, after));
+    expect(compare(after, before)).toMatchObject([{
+      deltaText: '−200 ms', percentText: '−18.18%', direction: 'down', tone: 'ok',
+    }]);
+    expect(compare(trend({ points: [[1, 900]], original_unit: 's', unit: 'ms' }), after)).toMatchObject([expected]);
+    const rounded = trend({ points: [[1, 900]], unit: 'ms', original_points: [[1, 0.9004]], original_unit: 's' });
+    expect(compare(rounded, after)).toMatchObject([{ beforeText: '900 ms', percentText: '+22.17%' }]);
+    expect(compare(trend({ points: [[1, 900], [2, null]], unit: 'ms', original_points: [[0, 4], [2, 5]], original_unit: 's' }), after))
+      .toMatchObject([expected]);
+    expect(compare(before, trend({ points: [[1, 0.9]], unit: 's' }))).toEqual([]);
+    expect(compare(before, trend({ points: [[1, 1.1]] }))).toMatchObject([{ direction: 'changed' }]);
+  });
+
+  it('keeps the primary series when a same-named secondary axis is added or removed', () => {
+    const single: ResolvedBlock = {
+      type: 'chart', key: 'trend', width: 'full', state: 'ok',
+      data: { kind: 'line', unit: 'ms', series: [{ label: 'P99', points: [[1, 900]] }] },
+    };
+    const dual = { ...single, data: { kind: 'line', axis_units: ['s', '%'], series: [
+      { label: 'P99 (s)', points: [[1, 1.1]] },
+      { label: 'P99 (%)', axis: 1, points: [[1, 5]] },
+    ] } };
+    expect(extractBlockMetricDeltas(single, dual, resolveLabel, tMock)).toMatchObject([
+      { kind: 'changed', deltaText: '+200 ms', percentText: '+22.22%' },
+      { kind: 'added', afterText: '5.00%' },
+    ]);
+    expect(extractBlockMetricDeltas(dual, single, resolveLabel, tMock)).toMatchObject([
+      { kind: 'changed', deltaText: '−200 ms', percentText: '−18.18%' },
+      { kind: 'removed', beforeText: '5.00%' },
+    ]);
+    const reordered = { ...single, data: { kind: 'line', axis_units: ['s', '%'], series: [
+      { label: 'P99', axis: 1, points: [[1, 6]] },
+      { label: 'P99', axis: 0, points: [[1, 1.2]] },
+    ] } };
+    expect(extractBlockMetricDeltas(dual, reordered, resolveLabel, tMock)).toMatchObject([
+      { kind: 'changed', deltaText: '+100 ms' },
+      { kind: 'changed', deltaText: '+1.00 pp' },
+    ]);
+  });
+
+  it('uses percentage points for custom ratios and matches legacy dual-axis labels across unit changes', () => {
+    const chart = (unit: string, value: number): ResolvedBlock => ({
+      type: 'chart', key: 'trend', width: 'full', state: 'ok',
+      data: { kind: 'line', unit: '%', axis_units: ['%', unit], series: [
+        { label: `P99 (${unit})`, axis: 1, points: [[1, value]], polarity: 'lower_better' },
+      ] },
+    });
+    expect(extractBlockMetricDeltas(chart('ms', 900), chart('s', 1.1), resolveLabel, tMock)).toMatchObject([{
+      deltaText: '+200 ms', percentText: '+22.22%', direction: 'up', tone: 'bad',
+    }]);
+    const stats = (field: object): ResolvedBlock => ({
+      type: 'stats', key: 'share', width: 'full', state: 'ok',
+      data: { items: [{ label: 'Share', ref: 'E1', of_ref: 'E2', pick: 'value', state: 'ok', polarity: 'higher_better', ...field }] },
+    });
+    const current = stats({ value: 15, unit: 'percent', original_unit: 'ratio' });
+    const old = stats({ value: 12.5, unit: '%', original_unit: 'ratio', original_value: 0.125 });
+    expect(extractBlockMetricDeltas(old, current, resolveLabel, tMock)).toMatchObject([{
+      beforeText: '12.50%', afterText: '15.00%', deltaText: '+2.50 pp', percentText: '+20.00%', direction: 'up', tone: 'ok',
+    }]);
+  });
+
   it('computes signed deltas, percentage change, cross-unit conversion, and polarity tones for stats', () => {
     const before: ResolvedBlock = {
       key: 'metrics',

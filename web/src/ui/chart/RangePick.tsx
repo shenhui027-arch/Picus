@@ -1,18 +1,22 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
-import type { ChartItem } from '../../../packages/ui/src/chartSelection';
+import type { ChartCapture, ChartItem } from '../../../packages/ui/src/chartSelection';
 import { useChartPick } from './useChartPick';
 import { bindRangeGesture } from '../rangeGesture';
 
-interface RangePickProps {
+export interface RangePickSource {
   source: string;
+  capture?: () => ChartCapture;
+  filters?: Readonly<Record<string, string>>;
+}
+
+interface RangePickProps extends RangePickSource {
   /** The plot host must allow native vertical panning and pinch zoom. */
   horizontalTouch?: boolean;
   title: string;
   timeZone?: string;
   unit?: string;
-  filters?: Readonly<Record<string, string>>;
   start: number;
   end: number;
   style: CSSProperties;
@@ -24,7 +28,7 @@ interface RangePickProps {
 
 /** Positioned over the plot only. Its parent keeps native clicks and hover until a drag starts. */
 export function RangePick(props: RangePickProps) {
-  const pick = useChartPick(props.source);
+  const pick = useChartPick(props.source, props.capture);
   const { t } = useTranslation('ui');
   const layer = useRef<HTMLSpanElement>(null);
   const draft = useRef<HTMLSpanElement>(null);

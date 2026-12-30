@@ -219,7 +219,18 @@ func TestFixedDelayPrefetchNeedsEquivalentObservation(t *testing.T) {
 	st := agent.Step{Kind: agent.StepTool, Name: investigate.TransportCheckName, Status: agent.StepOK, Ref: "E1",
 		Arguments: json.RawMessage(`{"host":"checkout-node","direction":"client","port":8443,"remote_ip":"192.0.2.44"}`),
 		Concluded: true, FullResult: call.Content, Observation: investigate.ObservationTransportSnapshot}
-	if got := score(s, r, []agent.Step{st}, nil); got.Points != 1 || got.Process.Checks[0].FirstResult == nil || *got.Process.Checks[0].FirstResult != 0 {
+	if got := score(s, r, []agent.Step{st}, nil); got.Points != 0 || got.CausalEvidenceVerified == nil || !*got.CausalEvidenceVerified ||
+		got.EvidenceInScope == nil || *got.EvidenceInScope {
+		t.Fatalf("a verified endpoint snapshot alone cannot establish the incident: %+v", got)
+	}
+	// The timestamped snapshot answers the drill's diagnostic question.
+	// The report also needs an observation covering the affected service.
+	observation := agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3",
+		Span: &agent.Span{Start: s.Incident.StartedAt, End: s.Now}, Targets: []agent.Target{{Labels: map[string]string{"service": "checkout-api"}}},
+		Result: `{"series":[{"latest":305}]}`}
+	r.Evidence = append(r.Evidence, investigate.Evidence{Ref: observation.Ref})
+	if got := score(s, r, []agent.Step{st, observation}, nil); got.Points != 1 || got.Process.Checks[0].FirstResult == nil || *got.Process.Checks[0].FirstResult != 0 ||
+		got.EvidenceInScope == nil || !*got.EvidenceInScope {
 		t.Fatalf("equivalent prefetch: %+v", got)
 	}
 	for _, change := range []func(*agent.Step){
@@ -236,7 +247,7 @@ func TestFixedDelayPrefetchNeedsEquivalentObservation(t *testing.T) {
 		change(&bad)
 		other := st
 		other.Ref = "E2"
-		if got := score(s, r, []agent.Step{bad, other}, nil); got.Points != 0 {
+		if got := score(s, r, []agent.Step{bad, other, observation}, nil); got.Points != 0 {
 			t.Fatalf("mixed unrelated citations and observations: %+v", got)
 		}
 	}

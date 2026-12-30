@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { buttonClass } from '../../ui';
+import { buttonClass, InfoTip } from '../../ui';
+import { formatCoverage, reportedTokens } from '../usage/api';
 import { useLlmUsage } from './api';
 
 function formatCompactTokens(value: number): string {
@@ -20,7 +21,7 @@ function formatPct(ratio: number | null | undefined): string {
 
 /** Compact summary strip linking straight to the full `/usage` analytics center. */
 export function UsagePanel({ isAdmin: _isAdmin }: { isAdmin: boolean }) {
-  const { t } = useTranslation('llm');
+  const { t } = useTranslation(['llm', 'usage']);
   const usage = useLlmUsage(14);
   const data = usage.data;
   const isNotFound = usage.error instanceof ApiError && usage.error.status === 404;
@@ -28,7 +29,8 @@ export function UsagePanel({ isAdmin: _isAdmin }: { isAdmin: boolean }) {
   if (isNotFound) return null;
 
   const totals = data?.totals;
-  const totalTokens = totals ? totals.input + totals.cache_read + totals.cache_write + totals.output + totals.thinking : null;
+  const coverage = totals?.usage_coverage;
+  const totalTokens = totals ? reportedTokens(totals.input + totals.cache_read + totals.cache_write + totals.output + totals.thinking, coverage) : null;
 
   return (
     <section
@@ -42,7 +44,13 @@ export function UsagePanel({ isAdmin: _isAdmin }: { isAdmin: boolean }) {
       )}
       {data && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-          <SummaryStat label={t('usage.kpi.tokens')} value={totalTokens === null ? '—' : formatCompactTokens(totalTokens)} />
+          <SummaryStat label={coverage?.missing_calls ? t('usage.kpi.reportedTokens') : t('usage.kpi.tokens')} value={totalTokens === null ? '—' : formatCompactTokens(totalTokens)} />
+          {!!coverage?.missing_calls && (
+            <div className="inline-flex items-center">
+              <SummaryStat label={t('usage.kpi.complete')} value={formatCoverage(coverage.reported_ratio)} />
+              <InfoTip>{t('usage:reporting.method')}</InfoTip>
+            </div>
+          )}
           <SummaryStat label={t('usage.kpi.cacheHit')} value={formatPct(data.totals.cache_hit_ratio)} />
           <SummaryStat label={t('usage.kpi.calls')} value={formatNumber(data.totals.calls)} />
           <SummaryStat label={t('usage.kpi.errorsRetries')} value={`${formatNumber(data.totals.errors)} / ${formatNumber(data.totals.retries)}`} />

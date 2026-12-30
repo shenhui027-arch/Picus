@@ -548,6 +548,19 @@
     "baseVersion": "Base version {{version}}",
     "executionId": "Execution ID {{id}}",
     "receipt": "Receipt {{receipt}}",
-    "reloadRequired": "Catalog files changed. Reload the catalog, review the latest content and resubmit."
+    "reloadRequired": "Catalog files changed. Reload the catalog, review the latest content and resubmit.",
+    "executionStarted": "Execution started {{at}}",
+    "filterUncertain": "Unverified",
+    "emptyUncertain": "No execution receipts to check",
+    "uncertainHint": "Application is unconfirmed. Check the receipt before submitting another proposal.",
+    "recheck": "Check receipt",
+    "recheckHint": "Checks the current result without sending it again.",
+    "inconclusive": "Still unconfirmed. Review the execution record before checking again.",
+    "missingReceipt": "No receipt found. Check the destination records. Leave this open if the outcome is unclear.",
+    "reviewMissing": "Record non-delivery",
+    "confirmTitle": "Confirm proposal #{{id}} did not run",
+    "confirmHint": "The receipt is checked again. If it is still missing, your confirmation marks this attempt as failed and is recorded in the audit log.",
+    "reviewEvidence": "Evidence (required, up to 500 characters)",
+    "confirmMissing": "Confirm non-delivery"
   }
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { chartData } from './ChartView';
+import { readSnapshot } from '../../genui/evidence';
+import { sparkPath } from '../../genui/figures';
 import { sampleExtents } from '../../ui/chart/sampleRange';
 
 const series = [
@@ -8,6 +10,24 @@ const series = [
 ];
 
 describe('chartData', () => {
+  it('replays the source interval and breaks a sparkline without adding a selection target', () => {
+    const component = { id: 'trend', component: 'Chart', kind: 'line', query: 'up' };
+    const item = {
+      labels: { instance: 'api' }, step_ms: 15_000, points: [[0, 0], [3_600_000, 1]],
+      coverage: { queried: [0, 3_600_000], observed: [0, 3_600_000], partial: true, gaps: [[15_000, 3_585_000]] },
+    };
+    const snapshot = readSnapshot({ components: [component], presentation: { version: 1, snapshots: {
+      trend: { start: 0, end: 3600, query: 'up', source: 'metrics', items: [item] },
+    } } }, component)!;
+    const replay = chartData({ kind: 'line', query: 'up' }, snapshot.items)!;
+    expect(replay.series).toMatchObject([{ step_ms: 15_000, points: item.points, coverage: item.coverage }]);
+    const path = sparkPath([0, 1], 120, 40, snapshot)!;
+    expect(path.line.match(/M/g)).toHaveLength(2);
+    expect(path.line).not.toContain('L');
+    expect(path.coords).toHaveLength(2);
+    expect(snapshot.items[0].points).toEqual(item.points);
+  });
+
   it('draws query series over time for line and area', () => {
     const data = chartData({ kind: 'line', unit: 'percent', legend: '{{instance}}', query: 'up' }, series, [0, 900000])!;
     expect(data.window).toEqual([0, 900000]);

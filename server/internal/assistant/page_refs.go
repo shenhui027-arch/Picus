@@ -13,7 +13,9 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/logpattern"
 	"picus/internal/pages"
+	"picus/internal/telemetry"
 	"picus/internal/textutil"
 )
 
@@ -200,8 +202,8 @@ func pageEvidenceState(step agent.Step, result json.RawMessage) string {
 		return "ok"
 	}
 	isError := func(level string) bool {
-		switch strings.ToLower(level) {
-		case "error", "fatal", "critical", "panic":
+		switch logpattern.NormalizeLevel(level) {
+		case logpattern.LevelError, logpattern.LevelFatal:
 			return true
 		}
 		return false
@@ -226,6 +228,9 @@ func pageEvidenceState(step agent.Step, result json.RawMessage) string {
 			if isError(line.Level) {
 				return "abnormal"
 			}
+		}
+		if step.Name == "log_stats" && telemetry.IncompleteLogStats(result) {
+			return "unknown"
 		}
 	case "query_traces", "get_trace":
 		if data.TracesWithError > 0 || data.ErrorSpans > 0 {

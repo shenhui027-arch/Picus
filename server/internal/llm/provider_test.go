@@ -225,6 +225,74 @@ func textStream(w http.ResponseWriter) {
 	sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]"))
 }
 
+func TestStreamUsagePresence(t *testing.T) {
+	t.Run("service rejects stream options", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			if body["stream_options"] != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"unsupported stream_options","type":"invalid_request_error"}}`))
+				return
+			}
+			textStream(w)
+		}))
+		defer server.Close()
+		resp, err := openAIWith(plainProfile())(server.URL).Chat(t.Context(), toolRequest(), nil)
+		if err != nil || calls.Load() != 2 || resp.Text != "ok" || resp.Usage != (Usage{}) {
+			t.Fatalf("fallback made %d calls, got %+v, %v", calls.Load(), resp, err)
+		}
+	})
+	for _, tc := range []struct {
+		name, first, last string
+		want              Usage
+	}{
+		{"absent", "", "", Usage{}},
+		{"input only", `{"prompt_tokens":10}`, "", Usage{InputTokens: 10, OutputMissing: true}},
+		{"output only", "", `{"completion_tokens":7}`, Usage{OutputTokens: 7}},
+		{"zero output", `{"prompt_tokens":10,"completion_tokens":0}`, "", Usage{InputTokens: 10}},
+		{"split zero output", `{"prompt_tokens":10}`, `{"completion_tokens":0}`, Usage{InputTokens: 10}},
+		{"split", `{"prompt_tokens":10}`, `{"completion_tokens":7}`, Usage{InputTokens: 10, OutputTokens: 7}},
+	} {
+		t.Run("openai/"+tc.name, func(t *testing.T) {
+			_, resp := chatOnce(t, func(w http.ResponseWriter) {
+				events := [][2]string{chunk(`{"content":"ok"}`, "stop", tc.first)}
+				if tc.last != "" {
+					events = append(events, usageChunk(tc.last))
+				}
+				sse(w, append(events, ev("", "[DONE]"))...)
+			}, openAIWith(plainProfile()), toolRequest())
+			if resp.Usage != tc.want {
+				t.Fatalf("usage %+v, want %+v", resp.Usage, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, start, delta string
+		want               Usage
+	}{
+		{"absent", "{}", "{}", Usage{}},
+		{"input only", `{"input_tokens":10}`, "{}", Usage{InputTokens: 10, OutputMissing: true}},
+		{"output only", "{}", `{"output_tokens":7}`, Usage{OutputTokens: 7}},
+		{"split", `{"input_tokens":10}`, `{"output_tokens":7}`, Usage{InputTokens: 10, OutputTokens: 7}},
+	} {
+		t.Run("anthropic/"+tc.name, func(t *testing.T) {
+			_, resp := chatOnce(t, func(w http.ResponseWriter) {
+				sse(w, ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":`+tc.start+`}}`),
+					ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":`+tc.delta+`}`),
+					ev("message_stop", `{"type":"message_stop"}`))
+			}, anthropicWith(plainProfile()), toolRequest())
+			if resp.Usage != tc.want {
+				t.Fatalf("usage %+v, want %+v", resp.Usage, tc.want)
+			}
+		})
+	}
+}
+
 // Both providers stream text piece by piece, collect parallel tool calls whose arguments arrive in
 // pieces, report usage, and send the conversation in the shape their API wants, a tool choice
 // ("none") included; a tool is never forced.
@@ -440,16 +508,25 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 	}
 }
 
+func checkFailedStreamUsage(t *testing.T, resp Response, want Usage) {
+	t.Helper()
+	if resp.Usage != want || resp.Text != "" || resp.Reasoning != nil || len(resp.ToolCalls) != 0 ||
+		resp.StopReason != "" || resp.StopReasonRaw != "" {
+		t.Fatalf("failed stream returned %+v, want only usage %+v", resp, want)
+	}
+}
+
 // An OpenAI stream that ends without saying why was cut off, even after some text; the text has
 // already gone out.
 func TestOpenAIStreamWithoutFinishIsTruncated(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sse(w, chunk(`{"content":"一"}`, "", ""), chunk(`{"content":"二"}`, "", ""), ev("", "[DONE]"))
+		sse(w, chunk(`{"content":"一"}`, "", `{"prompt_tokens":11}`), chunk(`{"content":"二"}`, "", ""), ev("", "[DONE]"))
 	}))
 	defer server.Close()
 	var got []string
-	_, err := newOpenAI(server.URL+"/v1", "m", "k", plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
+	resp, err := newOpenAI(server.URL+"/v1", "m", "k", plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
 		func(d string) { got = append(got, d) })
+	checkFailedStreamUsage(t, resp, Usage{InputTokens: 11, OutputMissing: true})
 	if !errors.Is(err, errTruncated) || strings.Join(got, "|") != "一|二" || Classify(err).Kind != FailureRetryable {
 		t.Fatalf("err %v, text %v", err, got)
 	}
@@ -474,7 +551,7 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 	}
 	for _, c := range cases {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sse(w, chunk(c.delta, "", ""), chunk(`{}`, c.finish, ""), ev("", "[DONE]"))
+			sse(w, chunk(c.delta, "", ""), chunk(`{}`, c.finish, `{"prompt_tokens":4,"completion_tokens":3}`), ev("", "[DONE]"))
 		}))
 		resp, err := newOpenAI(server.URL+"/v1", "m", "k", plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
@@ -483,6 +560,8 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 			t.Errorf("%s: stop %q (want %q), raw %q, err %v", c.name, resp.StopReason, c.want, resp.StopReasonRaw, err)
 		case c.fails != "" && (err == nil || Classify(err).Kind != c.fails || !strings.Contains(err.Error(), c.finish)):
 			t.Errorf("%s: err %v (%s), want %s", c.name, err, Classify(err).Kind, c.fails)
+		case c.fails != "":
+			checkFailedStreamUsage(t, resp, Usage{InputTokens: 4, OutputTokens: 3})
 		}
 	}
 
@@ -507,6 +586,8 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 			t.Errorf("anthropic %s: stop %q (want %q), raw %q, err %v", c.reason, resp.StopReason, c.want, resp.StopReasonRaw, err)
 		case c.fails != "" && (err == nil || Classify(err).Kind != c.fails || !strings.Contains(err.Error(), c.reason)):
 			t.Errorf("anthropic %s: err %v (%s), want %s", c.reason, err, Classify(err).Kind, c.fails)
+		case c.fails != "":
+			checkFailedStreamUsage(t, resp, Usage{InputTokens: 1, OutputTokens: 2})
 		}
 	}
 }
@@ -1412,7 +1493,7 @@ func TestBrokenStreamIsRetryable(t *testing.T) {
 		events [][2]string
 	}{
 		"openai": {func(url string) Client { return newOpenAI(url+"/v1", "m", "a-real-length-key", plainProfile(), nil) },
-			[][2]string{chunk(`{"content":"一"}`, "", ""), chunk(`{"content":"二"}`, "", "")}},
+			[][2]string{chunk(`{"content":"一"}`, "", `{"prompt_tokens":5,"completion_tokens":1}`), chunk(`{"content":"二"}`, "", "")}},
 		"anthropic": {func(url string) Client { return newAnthropic(url, "m", "a-real-length-key", plainProfile(), nil) },
 			[][2]string{
 				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":5,"output_tokens":1}}}`),
@@ -1421,7 +1502,8 @@ func TestBrokenStreamIsRetryable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
-			_, err := c.client(cutOff(t, c.events...).URL).Chat(context.Background(), ask, func(d string) { got = append(got, d) })
+			resp, err := c.client(cutOff(t, c.events...).URL).Chat(context.Background(), ask, func(d string) { got = append(got, d) })
+			checkFailedStreamUsage(t, resp, Usage{InputTokens: 5, OutputTokens: 1})
 			reason, text := Explain(err)
 			if err == nil || Classify(err).Kind != FailureRetryable || reason.Code != "truncated" || len(got) == 0 {
 				t.Fatalf("err %v (%+v, %s %q), text %v", err, Classify(err), reason.Code, text, got)

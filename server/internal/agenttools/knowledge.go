@@ -141,13 +141,15 @@ type knowledgeSearchResponse struct {
 	} `json:"semantic"`
 	Neighbors []struct {
 		Document struct {
-			ID      int64  `json:"id"`
-			Version string `json:"version"`
-			Title   string `json:"title"`
-			Type    string `json:"type"`
-			Path    string `json:"path"`
+			ID         int64  `json:"id"`
+			IncidentID *int64 `json:"incident_id"`
+			Version    string `json:"version"`
+			Title      string `json:"title"`
+			Type       string `json:"type"`
+			Path       string `json:"path"`
 		} `json:"document"`
 		ViaDocument struct {
+			ID    int64  `json:"id"`
 			Title string `json:"title"`
 		} `json:"via_document"`
 		Direction string `json:"direction"`
@@ -223,12 +225,13 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	own := t.ownIncidents(ctx, user)
+	ownCase := func(id *int64) bool { return id != nil && own[*id] }
 	kept := resp.Items[:0]
 	page := resp
 	excluded, n := 0, 1
 	for ; ; n++ {
 		for _, item := range page.Items {
-			if id := item.Document.IncidentID; id != nil && own[*id] {
+			if ownCase(item.Document.IncidentID) {
 				excluded++
 				continue
 			}
@@ -299,8 +302,17 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Note            string    `json:"note,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
 	if a.Neighbors {
+		// Only page one supplies neighbors. After excluding cases and filling
+		// from later pages, a seed may be gone or its neighbor a direct hit.
+		returned := make(map[int64]bool, len(resp.Items))
+		for _, item := range resp.Items {
+			returned[item.Document.ID] = true
+		}
 		list := []linked{}
 		for _, n := range resp.Neighbors {
+			if own != nil && (ownCase(n.Document.IncidentID) || !returned[n.ViaDocument.ID] || returned[n.Document.ID]) {
+				continue
+			}
 			list = append(list, linked{DocumentID: n.Document.ID, Title: n.Document.Title, Path: n.Document.Path, Type: n.Document.Type,
 				Link: fmt.Sprintf("/knowledge/documents/%d", n.Document.ID), ViaTitle: n.ViaDocument.Title, Direction: n.Direction})
 		}

@@ -835,7 +835,7 @@ func fitView(v *concurrentView, scores map[int64]int) {
 }
 
 func alertViewOf(it incidents.ConcurrentItem, loc *time.Location) alertView {
-	a := alertView{ID: it.ID, Title: textutil.ClipRunes(it.Title, 80), Severity: it.Severity, Status: it.Status,
+	a := alertView{ID: it.ID, Title: textutil.ClipRunes(masked(it.Title), 80), Severity: it.Severity, Status: it.Status,
 		StartedAt: it.EpisodeStart.In(loc).Format(time.RFC3339), Primary: it.Primary,
 		item: it}
 	a.item.EpisodeStart = it.EpisodeStart.In(loc)
@@ -908,7 +908,7 @@ func delegateBrief(d incidentDetail) string {
 		for _, r := range gm.Reasons {
 			why = append(why, incidents.ReasonText(r))
 		}
-		fmt.Fprintf(&b, "  #%d %s（%s）%s\n", gm.ID, textutil.ClipRunes(gm.Title, 80), object, strings.Join(why, "；"))
+		fmt.Fprintf(&b, "  #%d %s（%s）%s\n", gm.ID, textutil.ClipRunes(masked(gm.Title), 80), object, strings.Join(why, "；"))
 	}
 	b.WriteString("只需完成委派给你的子任务，不必判断这些事件之间的关系。")
 	return b.String()

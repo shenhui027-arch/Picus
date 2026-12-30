@@ -134,6 +134,7 @@ export interface IncidentAlert {
   starts_at: string;
   ends_at?: string | null;
   reconciled_at?: string | null;
+  resolved_received_at?: string | null;
   summary?: string;
   description?: string;
   runbook_url?: string;
@@ -162,14 +163,16 @@ export interface IncidentDetail {
   alert_route?: AlertRoute | null;
 }
 
-export type IncidentAction = 'acknowledge' | 'resolve' | 'close';
+export type IncidentActionInput = { note?: string } & (
+  | { action: 'acknowledge'; takeover?: false }
+  | { action: 'acknowledge'; takeover: true; expected_assignee: string }
+  | { action: 'resolve' | 'close'; confirm_firing?: boolean }
+);
+export type IncidentAction = IncidentActionInput['action'];
 
-export interface IncidentActionInput {
-  action: IncidentAction;
-  /** Only for acknowledge: take the incident over from another assignee. */
-  takeover?: boolean;
-  confirm_firing?: boolean;
-  note?: string;
+/** A detail poll must not silently change whom the open dialog takes over from. */
+export function takeoverInput(from: string, current: string): IncidentActionInput | null {
+  return from && from === current ? { action: 'acknowledge', takeover: true, expected_assignee: from } : null;
 }
 
 export const pageSize = 20;
@@ -392,8 +395,17 @@ export function useIncidentAction(id: string) {
   return useMutation({
     mutationFn: ({ action, ...body }: IncidentActionInput) =>
       api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body }),
-    onSuccess: detail => {
-      client.setQueryData(['incidents', 'detail', id], detail);
+    onError: (error, input) => {
+      if (input.action === 'acknowledge' && error instanceof ApiError && error.status === 409 && error.code?.startsWith('incidents.')) {
+        // Wait for the current owner before offering another confirmation. Never replay a write.
+        return client.invalidateQueries({ queryKey: incidentDetailQuery(id).queryKey });
+      }
+    },
+    onSuccess: async detail => {
+      const { queryKey } = incidentDetailQuery(id);
+      // A poll started before the write must not restore the former owner.
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, detail);
       void client.invalidateQueries({ queryKey: ['incidents', 'groups'] });
       void client.invalidateQueries({ queryKey: ['incidents', 'alerts'] });
       void client.invalidateQueries({ queryKey: ['incidents', 'detail'], predicate: query => query.queryKey[2] !== id });

@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/alertpolicy"
+	"picus/internal/notify"
 	"picus/internal/silences"
 )
 
@@ -254,6 +255,7 @@ type indexedInhibit struct {
 	source, target amlabels.Matchers
 	alerts         []replayedAlert
 	incompleteFrom time.Time
+	historyMissing bool
 }
 
 type inhibitIndex []*indexedInhibit
@@ -293,27 +295,29 @@ func (index inhibitIndex) add(a replayedAlert) {
 	}
 }
 
+func intervalScope(policies *alertpolicy.Policies, name string) *IntervalScope {
+	scope := &IntervalScope{Mode: "global_assumption", ReferencedPolicies: []string{}}
+	for _, e := range policies.Entries {
+		if slices.Contains(e.MuteTimeIntervals, name) || slices.Contains(e.ActiveTimeIntervals, name) {
+			scope.Mode = "referenced"
+			scope.ReferencedPolicies = append(scope.ReferencedPolicies, e.Name)
+		}
+	}
+	return scope
+}
+
 func evaluateBatch(
 	targets []replayedAlert,
 	policies *alertpolicy.Policies,
 	inhibits inhibitIndex,
 	intervals *alertpolicy.Intervals,
 	candidateSilence *replaySilence,
-	candidateIntervalName string,
+	globalMute string,
+	channels *notify.PolicyChannels,
 ) []evalOutcome {
-	intervalReferenced := false
-	if candidateIntervalName != "" && policies != nil {
-		for _, e := range policies.Entries {
-			if slices.Contains(e.MuteTimeIntervals, candidateIntervalName) || slices.Contains(e.ActiveTimeIntervals, candidateIntervalName) {
-				intervalReferenced = true
-				break
-			}
-		}
-	}
-
 	outcomes := make([]evalOutcome, len(targets))
 	for i, alert := range targets {
-		outcomes[i] = evaluateSingleAlert(alert, policies, inhibits, intervals, candidateSilence, candidateIntervalName, intervalReferenced)
+		outcomes[i] = evaluateSingleAlert(alert, policies, inhibits, intervals, candidateSilence, globalMute, channels)
 	}
 	return outcomes
 }
@@ -324,8 +328,8 @@ func evaluateSingleAlert(
 	inhibits inhibitIndex,
 	intervals *alertpolicy.Intervals,
 	candidateSilence *replaySilence,
-	candidateIntervalName string,
-	intervalReferenced bool,
+	globalMute string,
+	channelView *notify.PolicyChannels,
 ) evalOutcome {
 	if candidateSilence != nil && !alert.FiredAt.Before(candidateSilence.start) &&
 		(candidateSilence.end.IsZero() || alert.FiredAt.Before(candidateSilence.end)) && matchAll(candidateSilence.matchers, alert.Labels) {
@@ -336,11 +340,11 @@ func evaluateSingleAlert(
 		if !matchAll(r.target, alert.Labels) {
 			continue
 		}
-		if !r.incompleteFrom.IsZero() && !alert.FiredAt.Before(r.incompleteFrom) {
+		if r.historyMissing || !r.incompleteFrom.IsZero() && !alert.FiredAt.Before(r.incompleteFrom) {
 			uncertain = true
 		}
 		for _, src := range r.alerts {
-			active, known := src.activeAt(alert.FiredAt)
+			active, known := src.ActiveAt(alert.FiredAt)
 			// Inhibits also excludes self-inhibition and enforces equal labels.
 			if (!active && known) || !r.rule.Inhibits(src.Labels, alert.Labels) {
 				continue
@@ -361,17 +365,18 @@ func evaluateSingleAlert(
 	}
 
 	var (
-		ruleNames []string
-		channels  []string
-		allMuted  = true
-		mutedBy   string
+		ruleNames   []string
+		channels    []string
+		allMuted    = true
+		mutedBy     string
+		passthrough bool
 	)
 	for _, h := range hits {
 		ruleNames = append(ruleNames, h.Name)
 		muted, by := intervals.Mutes(h, alert.FiredAt)
-		if !muted && candidateIntervalName != "" && !intervalReferenced {
-			if active, _ := intervals.Active(candidateIntervalName, alert.FiredAt); active {
-				muted, by = true, candidateIntervalName
+		if !muted && globalMute != "" {
+			if active, _ := intervals.Active(globalMute, alert.FiredAt); active {
+				muted, by = true, globalMute
 			}
 		}
 		if muted {
@@ -387,6 +392,7 @@ func evaluateSingleAlert(
 			}
 		}
 		if len(h.Channels) == 0 && h.Passthrough != "" {
+			passthrough = true
 			ref := "passthrough:" + h.Passthrough
 			if !slices.Contains(channels, ref) {
 				channels = append(channels, ref)
@@ -408,26 +414,13 @@ func evaluateSingleAlert(
 	default:
 		slices.Sort(channels)
 		out.action = "notify:" + strings.Join(channels, ",")
+		if passthrough {
+			out.channelStatus = "unknown"
+		} else {
+			out.channelStatus = channelView.TargetStatus(channels)
+		}
 	}
 	return out
-}
-
-// A reported end closes [fired_at, ends_at). Supersession or reconciliation
-// only says the alert was inactive by then. Absence of an end is not infinity.
-func (a replayedAlert) activeAt(at time.Time) (active, known bool) {
-	if at.Before(a.FiredAt) {
-		return false, true
-	}
-	if a.EndsAt != nil {
-		return at.Before(*a.EndsAt), true
-	}
-	if a.inactiveBy != nil && !at.Before(*a.inactiveBy) {
-		return false, true
-	}
-	if at.Equal(a.FiredAt) || !at.After(a.activeThrough) {
-		return true, true
-	}
-	return false, false
 }
 
 func matchAll(matchers amlabels.Matchers, values map[string]string) bool {

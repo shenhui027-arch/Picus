@@ -159,13 +159,13 @@ func disableImportedChannel(ctx context.Context, tx pgx.Tx, id int64, name, labe
 		candidate := string(nameRunes[:min(len(nameRunes), nameLimit)]) + suffix
 		// A savepoint lets a name collision retry without aborting the caller's transaction.
 		err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-			_, err := sp.Exec(ctx, `UPDATE notify_channels SET enabled = false, name = $2, updated_at = now()
+			_, err := sp.Exec(ctx, `UPDATE notify_channels SET enabled = false, name = $2, target_revision = target_revision + 1, updated_at = now()
 				WHERE id = $1`, id, candidate)
 			return store.UniqueViolation(err, errNameTaken)
 		})
 		switch {
 		case err == nil:
-			return nil
+			return revokeChannel(ctx, tx, id, "channel_disabled", nil)
 		case errors.Is(err, errNameTaken):
 			continue
 		default:

@@ -21,7 +21,7 @@ import {
   type ApmCoverage,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
-import { defaultRangeSeconds, errorMessage, fixedRange, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, errorMessage, fixedRange, parseRangeSeconds, rangeToIso, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange, type TraceMetricNames } from '../telemetry/common';
 import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, observationWindow, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { serviceContext, serviceTopologyHref } from '../telemetry/serviceContext';
@@ -240,10 +240,9 @@ function Changes({ id }: { id: number }) {
     className="@[1040px]:min-h-60 @[1040px]:max-h-none @[1040px]:[contain:size]" />;
 }
 
-function Jumps({ service }: { service: Service }) {
+function Jumps({ service, traceMetrics }: { service: Service; traceMetrics?: TraceMetricNames | null }) {
   const { t } = useTranslation('devices');
   const [params] = useSearchParams();
-  const traceMetrics = useTelemetryConfig().data?.trace_metrics;
   const traced = (service.sources ?? []).includes('traces');
   const { interval, seconds = defaultRangeSeconds } = observationWindow(params);
   const context = { service: service.name, namespace: service.namespace, environment: service.environment, ...interval };
@@ -288,11 +287,11 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   const [profileType, setProfileType] = useState<string>();
 
   const selector = useMemo<ApmServiceSelector>(
-    () => ({ service: service.name, namespace: service.namespace || undefined, environment: service.environment || undefined }),
+    () => ({ service: service.name, namespace: service.namespace, environment: service.environment }),
     [service.name, service.namespace, service.environment],
   );
 
-  const caps = useApmCapabilities(range, service.name);
+  const caps = useApmCapabilities(range, selector);
   const telemetryCfg = useTelemetryConfig();
   const profilingProvider = caps.data?.profiling || telemetryCfg.data?.profiling || '';
   const hasProfiling = Boolean(profilingProvider);
@@ -429,7 +428,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
           </>
         }
       />
-      <Jumps service={service} />
+      <Jumps service={service} traceMetrics={caps.data?.trace_metrics ?? (caps.data?.metrics_status === 'ok' ? telemetryCfg.data?.trace_metrics : undefined)} />
 
       {stale && <StaleStrip onRetry={onRetry} />}
 

@@ -28,6 +28,7 @@ import (
 )
 
 const sessionCookie = "picus_session"
+const sessionGenerationHeader = "X-Picus-Session-Generation"
 
 const maxUsernameBytes = 64
 
@@ -51,6 +52,10 @@ type Server struct {
 	compCached []ComponentStatus
 	compAt     time.Time
 	compFlight singleflight.Group
+
+	// Only the "readyz" flight accesses this optional-source snapshot.
+	degraded   bool
+	degradedAt time.Time
 }
 
 func parseTrustedProxies(raw []string) []netip.Prefix {
@@ -70,7 +75,7 @@ func parseTrustedProxies(raw []string) []netip.Prefix {
 	return prefixes
 }
 
-// New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
+// New builds the handler. pingDatabase checks database readiness for /readyz and the component list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
 	s := &Server{
 		auth:           authService,
@@ -87,6 +92,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.HandleFunc("GET /readyz", s.readiness)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	// Logout, me and the password change stay open to an account that must change its password
@@ -299,6 +305,34 @@ func canonicalOriginHost(hostPort, defaultPort string) (string, bool) {
 
 type userKey struct{}
 
+// A precondition for a console request, never an authentication credential. Separate the
+// digest from the session lookup hash. A new login or a role change invalidates old drafts.
+func sessionGeneration(token string, user auth.User) string {
+	sum := sha256.Sum256([]byte("picus-console\x00" + token + "\x00" + strconv.FormatInt(user.ID, 10) + "\x00" + user.Role))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func writeSessionUser(w http.ResponseWriter, token string, user auth.User) {
+	WriteJSON(w, http.StatusOK, struct {
+		auth.User
+		Generation string `json:"session_generation"`
+	}{user, sessionGeneration(token, user)})
+}
+
+func matchesSession(w http.ResponseWriter, r *http.Request, token string, user auth.User) bool {
+	expected := r.Header.Get(sessionGenerationHeader)
+	// Browser WebSocket handshakes cannot set custom headers.
+	if expected == "" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		expected = r.URL.Query().Get("session_generation")
+	}
+	// Older clients do not send a precondition. The cookie and all role checks still apply.
+	if expected == "" || expected == sessionGeneration(token, user) {
+		return true
+	}
+	WriteErrorCode(w, http.StatusConflict, "auth.session_changed", "登录账号或权限已变更，请刷新页面后重新操作。")
+	return false
+}
+
 // requireUser resolves the session cookie and passes the user to the handler, or answers 401. An
 // account whose password an administrator set gets 403 auth.password_change_required until the
 // user changes it, before any role check, so the console can send them to the change.
@@ -335,6 +369,9 @@ func (s *Server) requireSession(next func(http.ResponseWriter, *http.Request, au
 		}
 		if err != nil {
 			s.fail(w, r, err)
+			return
+		}
+		if !matchesSession(w, r, cookie.Value, user) {
 			return
 		}
 		ctx := context.WithValue(s.withSource(r), userKey{}, user)
@@ -380,7 +417,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: s.cfg.Server.CookieSecure,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(auth.SessionTTL().Seconds()),
 	})
-	WriteJSON(w, http.StatusOK, user)
+	writeSessionUser(w, token, user)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +428,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if user, err := s.auth.UserByToken(r.Context(), cookie.Value); err == nil {
+			if !matchesSession(w, r, cookie.Value, user) {
+				return
+			}
 			s.audit(r, user.Username, "logout")
+		} else if !errors.Is(err, auth.ErrNoSession) {
+			s.fail(w, r, err)
+			return
 		}
 		if err := s.auth.Logout(r.Context(), cookie.Value); err != nil {
 			s.fail(w, r, err)
@@ -402,8 +445,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) me(w http.ResponseWriter, _ *http.Request, user auth.User) {
-	WriteJSON(w, http.StatusOK, user)
+func (s *Server) me(w http.ResponseWriter, r *http.Request, user auth.User) {
+	cookie, _ := r.Cookie(sessionCookie) // requireSession already authenticated it.
+	writeSessionUser(w, cookie.Value, user)
 }
 
 // changePassword checks the rules for the new password here, once; ChangePassword verifies the

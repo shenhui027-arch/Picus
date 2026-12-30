@@ -64,7 +64,7 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
       <ul className="incident-alerts">
         {alerts.map(alert => {
           const note = alertNote(alert, incident);
-          const recoveryUnknown = !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
+          const recoveryUnknown = !alert.resolved_received_at && !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
           return (
             <li key={alert.fingerprint} className="flex flex-col gap-1.5">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

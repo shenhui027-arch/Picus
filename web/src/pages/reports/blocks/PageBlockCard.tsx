@@ -32,6 +32,7 @@ import { RcaScope } from '../../investigate/RcaEvidence';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { evidenceBreakdown, formatAbsDateTime, referenceTopologyLabel } from '../format';
 import { useEvidenceToolLabel, usePageLabels } from '../labels';
+import { frozenSourceNote } from '../reportSources';
 import type { PanelExportFormat } from '../exportPanel';
 import {
   ActionListBlock,
@@ -48,7 +49,7 @@ import {
 } from './CoreBlocks';
 import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
-import { widthCols } from './dashLayout';
+import { isRcaRanking, widthCols } from './dashLayout';
 import { FrozenFigureBlock } from './FrozenFigure';
 import {
   FrozenCompareCardBlock,
@@ -124,11 +125,12 @@ export function getEmptyBlockNotice(
     }
     case 'ranking': {
       const rank = data as RankingBlockData;
-      const isRca = rank.verdict !== undefined || (rank.items ?? []).some(item => 'ranks' in item || 'object' in item);
-      if (isRca) {
+      if (isRcaRanking(rank)) {
+        // A scoped finding needs its scope alongside it, even when there are no candidates.
+        if (rank.scope_unverified || rank.scoped || rank.ambiguous_scope?.length) return null;
         const verdict = rcaVerdictText(rank, tInv);
         if (verdict) return verdict;
-        if ((rank.items?.length ?? 0) === 0 && !(rank.ambiguous_scope?.length) && rank.verdict !== 'insufficient_baseline') {
+        if ((rank.items?.length ?? 0) === 0 && rank.verdict !== 'insufficient_baseline') {
           return rank.verdict === undefined ? t('blocks.missingData') : tInv('noCandidates');
         }
         return null;
@@ -590,7 +592,7 @@ export function PageBlockCard({
   if (emptyNotice) {
     const rank = block.type === 'ranking' ? block.data as RankingBlockData | undefined : undefined;
     const verdictNote = rank ? rcaVerdictNote(rank) : null;
-    const showScope = investigation && !staticMode && rank && (rank.blind_spots?.length || rank.affected?.length);
+    const showScope = rank && (rank.blind_spots?.length || rank.affected?.length);
     const noticeTitle = showScope && !block.title ? tInv('analysisTitle') : heading;
     return (
       <section
@@ -605,14 +607,20 @@ export function PageBlockCard({
           <InterpolatedText text={noticeTitle} interpolations={titleInterpolations} at="title" />
         </span>
         <span>{emptyNotice}</span>
-        {showScope ? <RcaScope data={rank} /> : null}
+        {showScope ? <RcaScope data={rank} staticMode={staticMode} /> : null}
         <RefChips refs={block.refs} />
-        {verdictNote && <span className="basis-full truncate text-[12px] text-dim" title={verdictNote}>{verdictNote}</span>}
+        {verdictNote && <span className={cx('basis-full text-[12px] text-dim', staticMode ? 'break-words' : 'truncate')} title={verdictNote}>{verdictNote}</span>}
       </section>
     );
   }
   const folded = Boolean(block.fold) && !staticMode;
-  const frozen = (block.type === 'chart' || figure) && block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const display = block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const frozen = (block.type === 'chart' || figure) && display;
+  const provenance = display && (
+    <p className="m-0 mb-2 text-xs leading-5 text-muted tabular-nums [overflow-wrap:anywhere]">
+      {frozenSourceNote(display.meta, (key, params) => t(key, params ?? {}))}
+    </p>
+  );
   const showChartToggle = block.type === 'chart' && !frozen && !folded && !preview && !staticMode;
   const replay = frozen && block.data != null && !preview && !staticMode && (
     <span data-export-hide="" className="inline-flex shrink-0 items-center gap-1 text-xs text-muted print:hidden">
@@ -689,6 +697,7 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
+              {provenance}
               {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
                 <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               {(replay || coverageHint || exploreUrl || chartEvidence) && (
@@ -780,6 +789,7 @@ export function PageBlockCard({
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
+              {provenance}
               {isEditing && editContext && editDraft ? (
                 <div className="mb-2.5 flex flex-col gap-1">
                   <input

@@ -7,6 +7,7 @@ import (
 )
 
 type costSliceRow struct {
+	counts                                                   UsageCounts
 	dayIdx                                                   int
 	kind, userKey, modelName                                 string
 	modelID                                                  *int64
@@ -46,11 +47,12 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 	runWhere := f.buildRunWhere(&args)
 	cmpWhere := f.buildCompactionWhere(&args)
 	var tot dashboardTotals
+	var counts UsageCounts
 	var compRead, compIn, repRead, repIn, stepIn int64
 	var modelTokens, chatRuns, chatTokens, invRuns, invTokens int64
 	err := s.pool.QueryRow(ctx, `
 		WITH step_tot AS (
-		  SELECT count(*) AS calls,
+		  SELECT `+stepCoverageSQL+`, count(*) AS calls,
 		         count(DISTINCT st.run_id) AS model_runs,
 		         count(DISTINCT st.run_id) FILTER (WHERE ar.kind = 'chat') AS chat_runs,
 		         count(DISTINCT st.run_id) FILTER (WHERE ar.kind = 'investigation') AS inv_runs,
@@ -85,7 +87,7 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+runWhere+`
 		),
 		cmp_tot AS (
-		  SELECT count(*) AS compactions,
+		  SELECT `+compactionCoverageSQL+`, count(*) AS compactions,
 		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
 		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
 		    FROM assistant_compactions c
@@ -94,6 +96,7 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 		   WHERE c.created_at >= $1 AND c.created_at < $2 AND `+cmpWhere+`
 		)
 		SELECT rt.runs, st.calls, st.errors, st.retries, rt.limit_hits, ct.compactions,
+		       st.reported_calls + ct.reported_calls, st.missing_calls + ct.missing_calls, st.estimated_input_tokens,
 		       st.rate_limited, st.error_code_reported,
 		       st.uncached_in + ct.input_tokens,
 		       st.cache_read,
@@ -111,6 +114,7 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 		args...,
 	).Scan(
 		&tot.Runs, &tot.Calls, &tot.Errors, &tot.Retries, &tot.LimitHits, &tot.Compactions,
+		&counts.ReportedCalls, &counts.MissingCalls, &counts.EstimatedInputTokens,
 		&tot.RateLimited, &tot.ErrorCodeReported,
 		&tot.Input, &tot.CacheRead, &tot.CacheWrite, &tot.Output, &tot.Thinking,
 		&tot.TotalInput, &tot.TotalOutput,
@@ -122,6 +126,7 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 		return dashboardTotals{}, err
 	}
 	tot.TotalTokens = tot.Input + tot.CacheRead + tot.CacheWrite + tot.Output + tot.Thinking
+	tot.UsageCoverage = counts.coverage()
 	tot.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
 	tot.CacheReportedRatio = ratioPtr(repIn, stepIn)
 	// Averages describe runs with model calls in the window, not compactions
@@ -260,6 +265,7 @@ func (s *Service) queryDashboardCostSlices(ctx context.Context, f usageFilter, i
 			       END AS user_key,
 			       ar.model_id,
 			       COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model_name,
+			       `+stepCoverageSQL+`,
 			       COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint,
 			       COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint,
 			       COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint,
@@ -278,6 +284,7 @@ func (s *Service) queryDashboardCostSlices(ctx context.Context, f usageFilter, i
 			       END AS user_key,
 			       c.model_id,
 			       COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model_name,
+			       `+compactionCoverageSQL+`, 0::bigint,
 			       COALESCE(sum(c.input_tokens), 0)::bigint,
 			       0::bigint, 0::bigint,
 			       COALESCE(sum(c.output_tokens), 0)::bigint,
@@ -297,7 +304,9 @@ func (s *Service) queryDashboardCostSlices(ctx context.Context, f usageFilter, i
 	var costSlices []costSliceRow
 	for costRows.Next() {
 		var cs costSliceRow
-		if err := costRows.Scan(&cs.dayIdx, &cs.kind, &cs.userKey, &cs.modelID, &cs.modelName, &cs.uncachedIn, &cs.cacheRead, &cs.cacheWrite, &cs.nonThinkOut, &cs.thinking); err != nil {
+		if err := costRows.Scan(&cs.dayIdx, &cs.kind, &cs.userKey, &cs.modelID, &cs.modelName,
+			&cs.counts.ReportedCalls, &cs.counts.MissingCalls, &cs.counts.EstimatedInputTokens,
+			&cs.uncachedIn, &cs.cacheRead, &cs.cacheWrite, &cs.nonThinkOut, &cs.thinking); err != nil {
 			return nil, fmt.Errorf("scan dashboard cost slice: %w", err)
 		}
 		costSlices = append(costSlices, cs)

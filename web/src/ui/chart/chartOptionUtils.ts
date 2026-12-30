@@ -3,6 +3,7 @@ import type { EChartsCoreOption } from './echartsCore';
 import type { ChartTheme } from './theme';
 import { chartWindow, cleanSeriesLabel } from './metricFormat';
 import type { ChartBlockData, ChartSeries } from './chartData';
+import type { SamplingNotice } from './seriesSampling';
 import { reportChartTheme, type ChartMode, type ReportChartTheme, type SeriesShape } from './reportChartTheme';
 
 export interface ChartAnnotation {
@@ -12,7 +13,6 @@ export interface ChartAnnotation {
 }
 
 export interface ChartSeriesExt extends ChartSeries {
-  step_ms?: number;
   role?: 'actual' | 'previous' | 'baseline' | 'forecast' | string;
 }
 
@@ -42,6 +42,7 @@ export interface CompiledChartOption {
   option: EChartsCoreOption;
   height: number;
   summaryText: string;
+  samplingNotice?: SamplingNotice;
   degraded?: ChartDegradedInfo;
   usesEndLabel?: boolean;
   resolvedUnit?: string;
@@ -294,40 +295,6 @@ export function safeExploreUrl(raw?: string): string | null {
 }
 
 export const valueAxisInterval = (unit?: string) => (unit?.trim() === 'count' ? 1 : undefined);
-
-/** Infers the sampling step from positive median timestamp deltas across series points. */
-export function inferStepMs(points: [number, number | null][]): number {
-  const deltas: number[] = [];
-  for (let i = 1; i < points.length; i += 1) {
-    const dt = points[i][0] - points[i - 1][0];
-    if (dt > 0 && Number.isFinite(dt)) deltas.push(dt);
-  }
-  if (deltas.length === 0) return 0;
-  deltas.sort((a, b) => a - b);
-  return deltas[Math.floor(deltas.length / 2)];
-}
-
-/** Inserts explicit `null` gap markers when consecutive valid samples exceed `1.5 * stepMs` so lines break instead of bridging gaps. */
-export function insertGapNulls(points: [number, number | null][], stepMs: number): [number, number | null][] {
-  if (points.length <= 1 || stepMs <= 0) {
-    return points.map(([ts, v]) => [ts, v]);
-  }
-  const sorted = [...points].sort((a, b) => a[0] - b[0]);
-  const out: [number, number | null][] = [];
-  const gapLimit = stepMs * 1.5;
-  for (let i = 0; i < sorted.length; i += 1) {
-    const [ts, val] = sorted[i];
-    if (i > 0) {
-      const prevTs = sorted[i - 1][0];
-      const prevVal = sorted[i - 1][1];
-      if (prevVal !== null && val !== null && ts - prevTs > gapLimit) {
-        out.push([prevTs + Math.min(stepMs, Math.floor((ts - prevTs) / 2)), null]);
-      }
-    }
-    out.push([ts, val]);
-  }
-  return out;
-}
 
 /** Resolves the intended query window [start, end] in ms from chart metadata or point timestamps. */
 export function resolveQueryWindow(data: ChartBlockDataExt, pointMin: number, pointMax: number): [number, number] {

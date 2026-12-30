@@ -120,6 +120,9 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 	var req Request
 	var existing bool
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := o.checkProposalDelegate(ctx, tx, &n); err != nil {
+			return err
+		}
 		key := "action_requests:mcp:" + strconv.FormatInt(p.Call.ServerID, 10) + ":" + p.Call.Tool
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
 			return fmt.Errorf("lock mcp proposals: %w", err)

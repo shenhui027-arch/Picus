@@ -101,6 +101,8 @@ export interface DeviceMetrics {
   disk_mountpoint: string;
 }
 
+export type MetricsStatus = 'missing' | 'stale' | 'fresh';
+
 export type EdgeRuntime = 'host' | 'k8s' | 'unknown';
 export type AgentCapability = 'host' | 'terminal' | 'action' | 'skill' | 'containers' | 'kube';
 export type AgentStatus = 'online' | 'offline' | 'pending_approval';
@@ -141,7 +143,8 @@ export interface Device {
   id: number;
   name: string;
   status: 'online' | 'offline';
-  health: 'ok' | 'warn' | 'offline';
+  health: 'ok' | 'warn' | 'unknown' | 'offline';
+  metrics_status: MetricsStatus;
   /** The readings over the warning line: "cpu", "memory", "disk". */
   warning_codes: string[];
   primary_ip: string;
@@ -150,7 +153,7 @@ export interface Device {
   enrolled_at: string;
   last_seen_at: string | null;
   facts: DeviceFacts;
-  /** The last snapshot. Still returned while the device is offline, but then it is no longer current. */
+  /** Last valid sample, retained even after it expires or the Edge disconnects. */
   metrics: DeviceMetrics | null;
 }
 

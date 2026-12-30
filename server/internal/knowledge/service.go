@@ -40,6 +40,7 @@ type Module struct {
 	store                   *store
 	parser                  *parser
 	importSlots             chan struct{}
+	indexSlot               chan struct{}
 	loc                     *time.Location
 	log                     *slog.Logger
 	models                  EmbeddingSource
@@ -98,7 +99,8 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	packCtx, packCancel := context.WithCancel(context.Background())
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
-		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
+		indexSlot: make(chan struct{}, 1),
+		loc:       loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
 		traceIntervals: cfg.Knowledge.TraceIntervals, repoCache: cfg.Knowledge.RepoCache,
 		vectorOnlyMinSimilarity: cfg.Knowledge.VectorOnlyMinSimilarity,
 		version:                 "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},

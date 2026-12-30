@@ -52,7 +52,7 @@ python tools/lab-preflight.py --inventory
 
 只在获准的真机维护窗口执行。先确认本机 Docker Desktop 和 WSL 已暂停，再启动虚拟机。各台 Linux 的站内 Docker 服务按部署方式保持运行。以下命令无需把账号、令牌或数据库密码写到命令行。
 
-在 hadoop101 的平台目录外也可执行，请按实际映射替换本机 HTTP 端口和数据库容器名。
+在 hadoop101 的平台目录外也可执行，请按实际映射替换本机 HTTP 端口和数据库容器名。使用待验版本随包附带的脚本。自 v0.1.7 起，`platform` 同时检查 `/healthz` 和 `/readyz`，会单列可选源降级。回滚到 v0.1.6 等旧版本后，改用原包的脚本检查存活，并另行核验业务库。候选版缺少就绪接口时验收失败。
 
 ```sh
 sh lab-linux-check.sh platform 5280

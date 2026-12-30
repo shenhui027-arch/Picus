@@ -52,6 +52,16 @@
   "channels": {
     "all": "全部管道",
     "none": "Picus 不通知",
+    "disabled": "已停用",
+    "notFound": "不存在",
+    "incomplete": "管道清單可能不完整，未列出的管道狀態未知。",
+    "status": {
+      "enabled": "已啟用 {{count}} 個",
+      "disabled": "全部停用",
+      "empty": "未配置通知管道",
+      "unknown": "未能讀取，管道狀態未知",
+      "conclusions_only": "僅傳送調查結論"
+    },
     "empty": "還沒有通知管道，先在「通知管道」裡新增",
     "missing": "這些管道已不存在：{{names}}"
   },
@@ -82,7 +92,7 @@
     "root": "預設策略",
     "everything": "所有告警",
     "noMatchers": "不限條件",
-    "sendTo": "發往",
+    "sendTo": "目標管道",
     "inherited": "沿用上級",
     "repeatEvery": "每 {{duration}} 提醒一次",
     "continues": "繼續匹配後面的策略",
@@ -143,7 +153,8 @@
     "unsavedHint": "按編輯中的未儲存設定試算",
     "matched": "命中",
     "noHit": "沒有命中任何策略",
-    "sendsTo": "發往",
+    "sendsTo": "目標管道",
+    "deliveryUnverified": "試算只匹配路由，未驗證實際送達。",
     "mutedBy": "當前在「{{name}}」內，暫不通知，時段結束後補發",
     "outsideActive": "當前不在生效時段內，暫不通知，進入時段後補發",
     "repeat": "仍在告警時每 {{duration}} 提醒一次",
@@ -385,10 +396,10 @@
       "interval": "靜默時段"
     },
     "subtitle": {
-      "policy": "用自然語言生成路由策略草稿，並基於歷史真實告警回放校驗分流與 P1 安全影響",
+      "policy": "用自然語言生成路由策略草稿，回放歷史告警，檢視分流變化和 P1 影響",
       "inhibit": "用自然語言生成告警抑制規則，並回放歷史告警核查誤抑制與 P1 漏報風險",
       "silence": "用自然語言生成維護靜默規則，並基於歷史告警預演靜默範圍與 P1 影響",
-      "interval": "用自然語言生成靜默時間窗，並基於歷史告警回放驗證時段命中與 P1 安全"
+      "interval": "用自然語言生成靜默時間窗，回放歷史告警，檢視時段命中和 P1 影響"
     },
     "modeLabel": "工作模式",
     "mode": {
@@ -473,7 +484,31 @@
     "applyToForm": "填入表單確認儲存",
     "kindMismatch": "AI 生成的候選類型為「{{actual}}」，與當前「{{expected}}」表單不匹配，無法直接填入此表單。",
     "impactTitle": "近 {{days}} 天真實告警回放影響",
-    "replayBreakdown": "真實 {{real}} 條 · 合成 {{synthetic}} 條",
+    "assumedImpactTitle": "近 {{days}} 天全域性靜默假設回放",
+    "scope": {
+      "replay": "回放範圍",
+      "global_assumption": "假設所有路由都在此時段靜默。",
+      "referenced": "按引用策略的匹配條件和時段設定回放。",
+      "references": "當前引用策略",
+      "unreferenced": "暫無策略引用，單獨儲存時段不會靜默告警。",
+      "unknown": "未知，請重新回放。",
+      "channels": "站點通知管道",
+      "delivery": "實際送達",
+      "unverified": "未驗證。回放不會發送通知。"
+    },
+    "target": {
+      "enabled": "目標管道已啟用",
+      "partial": "部分目標管道已啟用",
+      "none": "目標管道已停用或不存在",
+      "unknown": "目標管道狀態未知",
+      "conclusions_only": "僅傳送調查結論"
+    },
+    "replayBreakdown": "歷史回放 {{real}} / {{total}} · 合成 {{synthetic}} · 回放中影響未知 {{unknown}}",
+    "historyUnavailable": "未能讀取歷史告警，歷史數量和 P1 影響未知。請重新回放。",
+    "coverageUnavailable": "這份結果缺少覆蓋資訊，無法判斷全部 P1 影響。請重新回放。",
+    "targetsTruncated": "僅回放了最近的告警。更早的 {{count}} 條未回放，無法排除其中有 P1 受影響。",
+    "sourcesTruncated": "部分抑制源超出回放上限，無法確認所有 P1 告警的抑制情況。",
+    "noHistoricalTargets": "沒有可回放的歷史告警，無法判斷歷史 P1 影響。",
     "risk": {
       "low": "低風險",
       "medium": "中風險",
@@ -482,9 +517,11 @@
     },
     "validationFailed": "候選規則校驗未通過",
     "p1BannerTitle": "高危安全預警：將影響 {{count}} 條 P1 / 嚴重告警",
+    "assumedP1": "全域性靜默假設下，{{count}} 條 P1 / 嚴重告警受影響",
+    "assumedHighRisk": "全域性靜默假設下，受影響的告警過多",
     "highRiskBannerTitle": "高危安全預警：候選規則影響面過大",
     "p1BannerFallback": "請仔細核對下方受影響樣例，確認不會導致核心 P1 告警漏報。",
-    "p1SafeHint": "P1 安全校驗通過：回放期間未發現 P1/critical 告警被誤靜默、誤抑制或丟棄。",
+    "p1SafeHint": "本次回放中未發現受影響的 P1 / 嚴重告警。",
     "metrics": {
       "totalReplayed": "回放總告警數",
       "rerouted": "分流變更數",
@@ -492,17 +529,18 @@
       "newlyInhibited": "新增抑制數",
       "p1Affected": "受影響 P1 告警"
     },
-    "diffTitle": "回放樣例前後對比（變更 {{changed}} / 共 {{total}} 條）",
+    "diffTitle": "回放 {{total}} 條，變更 {{changed}} 條 · 當前顯示 {{shown}} 條樣例",
     "diffFilter": "樣例篩選",
     "filterAll": "全部 ({{count}})",
     "filterChanged": "僅變更 ({{count}})",
-    "noSamples": "近回放視窗內暫無歷史告警樣本，可切換到「模擬當前草稿」檢視校驗狀態。",
+    "noSamples": "暫無可展示的回放樣例。",
     "noChangedSamples": "當前篩選下沒有發生行為變更的告警樣本。",
     "columns": {
       "alert": "告警名稱",
       "severity": "級別",
       "service": "服務",
-      "transition": "生效前 → 生效後",
+      "transition": "當前路由 → 候選結果",
+      "assumedTransition": "當前路由 → 假設結果",
       "rule": "命中 / 抑制 / 靜默"
     },
     "changedBadge": "變更",

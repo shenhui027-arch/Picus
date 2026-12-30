@@ -44,6 +44,19 @@ func ReadBlockLookup(ctx context.Context, db pageQuerier, user auth.User, id, ve
 	if err != nil {
 		return nil, err
 	}
+	if p.SourceType == "inspection_run" {
+		// The chat transaction stores a fixed-version reference, not a copy of the block.
+		// Keep its source and version alive until that reference is visible to retention.
+		var locked int64
+		err := db.QueryRow(ctx, `SELECT p.id FROM pages p JOIN page_versions v ON v.page_id = p.id
+			WHERE p.id = $1 AND v.version = $2 FOR KEY SHARE OF p, v`, id, version).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	return p.lookupBlock, nil
 }
 

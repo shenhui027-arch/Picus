@@ -79,10 +79,14 @@ func (f *versionedProposalEditor) ApplyEntry(ctx context.Context, dir, key strin
 	}
 	var approved bool
 	err := testPool.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2 AND actor=$3)`,
-		AuditConfigProposalApprove, executionID, actor).Scan(&approved)
+		SELECT 1 FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2 AND actor=$3)
+		AND EXISTS (SELECT 1 FROM audit_log a JOIN config_proposals p
+			ON a.detail->>'execution_id'=p.execution_id::text
+			WHERE a.action=$4 AND p.execution_id::text=$2 AND a.actor=$3
+			  AND (a.detail->>'execution_started_at')::timestamptz=p.execution_started_at)`,
+		AuditConfigProposalApprove, executionID, actor, AuditConfigProposalClaim).Scan(&approved)
 	if err != nil || !approved {
-		return 0, fmt.Errorf("approval audit missing before write: %v", err)
+		return 0, fmt.Errorf("approval or claim audit missing before write: %v", err)
 	}
 	version, err := f.fakeCatalogEditor.ApplyEntry(ctx, dir, key, value, base, executionID, actor, note, dependency)
 	if f.afterWrite != nil {
@@ -92,6 +96,59 @@ func (f *versionedProposalEditor) ApplyEntry(ctx context.Context, dir, key strin
 		return 0, errors.New("execution lost its deadline or inherited client cancellation")
 	}
 	return version, err
+}
+
+func rejectProposalAudit(t *testing.T, action string) {
+	t.Helper()
+	if _, err := testPool.Exec(t.Context(), fmt.Sprintf(`ALTER TABLE audit_log ADD CONSTRAINT reject_proposal_audit
+		CHECK (action <> '%s') NOT VALID`, action)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), `ALTER TABLE audit_log DROP CONSTRAINT reject_proposal_audit`); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestProposalClaimRollsBackWithAuditAndNeverReplays(t *testing.T) {
+	svc := proposalService(t)
+	ctx := t.Context()
+	p := testProposal(t, svc, "InterruptedClaim", "up == 0")
+	rec := httptest.NewRecorder()
+	intent, ok := svc.reviewProposal(rec, proposalReviewRequest(ctx, p.ID), proposalAdmin, ProposalStatusApproved)
+	if !ok {
+		t.Fatal(rec.Body.String())
+	}
+	// The process has committed approval. Refuse just the claim audit.
+	t.Run("failed audit", func(t *testing.T) {
+		rejectProposalAudit(t, AuditConfigProposalClaim)
+		if _, err := svc.executeProposal(ctx, intent, proposalAdmin.Username); err == nil {
+			t.Fatal("claim survived injected audit failure")
+		}
+		got, err := svc.readProposal(ctx, p.ID)
+		if err != nil || got.Status != ProposalStatusApproved || got.ExecutionStartedAt != nil || len(svc.catalog.(*fakeCatalogEditor).applied) != 0 {
+			t.Fatalf("uncommitted claim reached publisher: status=%s start=%v err=%v", got.Status, got.ExecutionStartedAt, err)
+		}
+	})
+	// A worker claims and exits before sending. No later worker may publish.
+	claimed, err := svc.claimProposal(ctx, intent, "system")
+	if err != nil || claimed.ExecutionStartedAt == nil {
+		t.Fatalf("durable claim missing: %v", err)
+	}
+	if _, err := svc.executeProposal(ctx, intent, proposalAdmin.Username); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.recoverProposals(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	var claims int
+	err = testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2
+		AND actor='system' AND detail->>'reviewed_by'=$3 AND (detail->>'execution_started_at')::timestamptz=$4`,
+		AuditConfigProposalClaim, intent.ExecutionID, proposalAdmin.Username, claimed.ExecutionStartedAt).Scan(&claims)
+	if err != nil || claims != 1 || len(svc.catalog.(*fakeCatalogEditor).applied) != 0 {
+		t.Fatalf("interrupted claim: count=%d err=%v", claims, err)
+	}
 }
 
 func TestProposalDisconnectAndReverseApproval(t *testing.T) {
@@ -259,8 +316,11 @@ func TestProposalReviewRace(t *testing.T) {
 
 type lostSilenceReply struct {
 	calls   int
+	reads   int
 	saved   alertmanager.Silence
 	visible bool
+	missing bool
+	readErr error
 }
 
 func (f *lostSilenceReply) CreateSilenceOnce(_ context.Context, ns alertmanager.NewSilence) (string, error) {
@@ -270,6 +330,10 @@ func (f *lostSilenceReply) CreateSilenceOnce(_ context.Context, ns alertmanager.
 }
 
 func (f *lostSilenceReply) Silences(context.Context) ([]alertmanager.Silence, error) {
+	f.reads++
+	if f.missing || f.readErr != nil {
+		return nil, f.readErr
+	}
 	item := f.saved
 	if !f.visible {
 		item.Matchers = []alertmanager.Matcher{{Name: "service", Value: "unrelated", IsEqual: true}}
@@ -346,13 +410,182 @@ func TestProposalAmbiguousSilenceReconcilesWithoutAnotherPOST(t *testing.T) {
 	if applied.Status != ProposalStatusUncertain || !strings.Contains(am.saved.Comment, applied.ExecutionID) || am.calls != 1 {
 		t.Fatalf("lost reply matched unrelated silence: %+v posts=%d", applied, am.calls)
 	}
-	am.visible = true
-	if err := svc.recoverProposals(ctx, true); err != nil {
+	if err := svc.recoverProposals(ctx, false); err != nil {
 		t.Fatal(err)
 	}
+	am.visible = true
+	t.Run("interrupted local receipt", func(t *testing.T) {
+		rejectProposalAudit(t, AuditConfigProposalReconcile)
+		if err := svc.recoverProposals(ctx, false); err == nil {
+			t.Fatal("reconciliation survived injected audit failure")
+		}
+		interrupted, err := svc.readProposal(ctx, p.ID)
+		if err != nil || interrupted.Status != ProposalStatusUncertain || interrupted.Receipt != "" || am.calls != 1 {
+			t.Fatalf("partial receipt: status=%s posts=%d err=%v", interrupted.Status, am.calls, err)
+		}
+	})
+	for range 2 {
+		if err := svc.recoverProposals(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := svc.readProposal(ctx, p.ID)
-	if err != nil || got.Status != ProposalStatusApplied || got.Receipt != "am-receipt" || am.calls != 1 {
+	if err != nil || got.Status != ProposalStatusApplied || got.Receipt != "am-receipt" || am.calls != 1 || am.reads != 4 {
 		t.Fatalf("reconciled silence: %+v posts=%d err=%v", got, am.calls, err)
+	}
+	var checks int
+	err = testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2
+		AND actor='system' AND detail->>'status'='applied' AND detail->>'receipt'=$3`,
+		AuditConfigProposalReconcile, got.ExecutionID, got.Receipt).Scan(&checks)
+	if err != nil || checks != 1 {
+		t.Fatalf("automatic reconciliation count=%d err=%v", checks, err)
+	}
+}
+
+func reconcileRequest(t *testing.T, svc *Service, user auth.User, id int64, body string, want int) ConfigProposal {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/reconcile", id), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", fmt.Sprint(id))
+	rec := httptest.NewRecorder()
+	svc.reconcileProposalHandler(rec, req, user)
+	if rec.Code != want {
+		t.Fatalf("reconcile %d: got %d, want %d", id, rec.Code, want)
+	}
+	var p ConfigProposal
+	if want == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+func TestProposalReconcileRequiresIdentityEvidenceAndPermission(t *testing.T) {
+	svc := proposalService(t)
+	ctx := t.Context()
+	am := &lostSilenceReply{missing: true}
+	svc.UseSilences(am)
+	p, err := svc.ProposeConfig(ctx, ProposeConfigRequest{
+		Title: "missing", Domain: ProposalDomainSilence, ProposedBy: "submitter",
+		Payload: json.RawMessage(`{"matchers":[{"name":"service","value":"api"}],"duration":"1h","comment":"missing"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = testApproval(t, ctx, svc, p.ID)
+	if p.Status != ProposalStatusUncertain || p.CanConfirmMissing {
+		t.Fatalf("approval status=%s can_confirm_missing=%t", p.Status, p.CanConfirmMissing)
+	}
+	operator := auth.User{Username: "checker", Role: "operator"}
+	check := fmt.Sprintf(`{"execution_id":%q}`, p.ExecutionID)
+	resolve := fmt.Sprintf(`{"execution_id":%q,"resolution":"failed","note":"  peer logs checked  "}`, p.ExecutionID)
+	for _, body := range []string{
+		`{}`, fmt.Sprintf(`{"execution_id":%q,"resolution":"failed","note":" "}`, p.ExecutionID),
+		fmt.Sprintf(`{"execution_id":%q,"resolution":"applied","note":"guess"}`, p.ExecutionID),
+		fmt.Sprintf(`{"execution_id":%q,"resolution":"failed","note":%q}`, p.ExecutionID, strings.Repeat("字", 501)),
+	} {
+		reconcileRequest(t, svc, operator, p.ID, body, http.StatusBadRequest)
+	}
+	reconcileRequest(t, svc, operator, p.ID, `{"execution_id":"stale"}`, http.StatusConflict)
+	reconcileRequest(t, svc, auth.User{Username: "read", Role: "viewer"}, p.ID, check, http.StatusForbidden)
+	if am.reads != 1 {
+		t.Fatal("invalid request reached Alertmanager")
+	}
+	// Neither repeated misses, failed reads nor a reused marker prove failure.
+	if err := svc.recoverProposals(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := reconcileRequest(t, svc, operator, p.ID, check, http.StatusOK); got.Status != ProposalStatusUncertain || !got.CanConfirmMissing {
+		t.Fatalf("missing receipt status=%s can_confirm_missing=%t", got.Status, got.CanConfirmMissing)
+	}
+	// A new list must not inherit the hint from an earlier read.
+	testProposal(t, svc, "OtherPending", "up == 0")
+	list := httptest.NewRecorder()
+	svc.listProposalsHandler(list, httptest.NewRequest(http.MethodGet, "/api/v1/config-proposals?status=uncertain", nil), operator)
+	var result struct {
+		Items []struct {
+			ID                int64 `json:"id"`
+			CanConfirmMissing *bool `json:"can_confirm_missing"`
+		} `json:"items"`
+	}
+	if list.Code != http.StatusOK || json.Unmarshal(list.Body.Bytes(), &result) != nil || len(result.Items) != 1 ||
+		result.Items[0].ID != p.ID || result.Items[0].CanConfirmMissing != nil {
+		t.Fatal("uncertain filter included another status or retained transient confirmation")
+	}
+	am.readErr = context.DeadlineExceeded
+	if got := reconcileRequest(t, svc, operator, p.ID, resolve, http.StatusOK); got.Status != ProposalStatusUncertain || got.CanConfirmMissing {
+		t.Fatalf("failed read status=%s can_confirm_missing=%t", got.Status, got.CanConfirmMissing)
+	}
+	am.readErr, am.missing = nil, false
+	if got := reconcileRequest(t, svc, operator, p.ID, resolve, http.StatusOK); got.Status != ProposalStatusUncertain || got.CanConfirmMissing {
+		t.Fatalf("conflicting marker status=%s can_confirm_missing=%t", got.Status, got.CanConfirmMissing)
+	}
+	am.missing = true
+	got := reconcileRequest(t, svc, operator, p.ID, resolve, http.StatusOK)
+	if got.Status != ProposalStatusFailed || got.CanConfirmMissing || got.Receipt != "" || got.ReviewedBy == nil || *got.ReviewedBy != proposalAdmin.Username ||
+		got.ExecutionID != p.ExecutionID || got.ReviewNote != p.ReviewNote || got.ApplyError == "" {
+		t.Fatalf("manual disposition changed approval: status=%s receipt=%s", got.Status, got.Receipt)
+	}
+	reconcileRequest(t, svc, operator, p.ID, resolve, http.StatusConflict)
+	if err := svc.recoverProposals(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	var unresolved, failed int
+	err = testPool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE detail->>'status'='uncertain'),
+		count(*) FILTER (WHERE detail->>'status'='failed' AND detail->>'check'='missing' AND detail->>'note'='peer logs checked')
+		FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2 AND actor=$3`,
+		AuditConfigProposalReconcile, p.ExecutionID, operator.Username).Scan(&unresolved, &failed)
+	if err != nil || unresolved != 3 || failed != 1 || am.calls != 1 {
+		t.Fatalf("manual reconciliation: unresolved=%d failed=%d posts=%d err=%v", unresolved, failed, am.calls, err)
+	}
+}
+
+func TestProposalReconcilePrefersReceiptAndProtectsLegacy(t *testing.T) {
+	svc := proposalService(t)
+	ctx := t.Context()
+	am := &lostSilenceReply{missing: true}
+	svc.UseSilences(am)
+	p, err := svc.ProposeConfig(ctx, ProposeConfigRequest{
+		Title: "pending receipt", Domain: ProposalDomainSilence, ProposedBy: "submitter",
+		Payload: json.RawMessage(`{"matchers":[{"name":"service","value":"api"}],"duration":"1h","comment":"receipt"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = testApproval(t, ctx, svc, p.ID)
+	stale, err := svc.readProposal(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	am.missing, am.visible = false, true
+	body := fmt.Sprintf(`{"execution_id":%q,"resolution":"failed","note":"reported missing"}`, p.ExecutionID)
+	got := reconcileRequest(t, svc, proposalAdmin, p.ID, body, http.StatusOK)
+	if got.Status != ProposalStatusApplied || got.CanConfirmMissing || got.Receipt != am.saved.ID || am.calls != 1 {
+		t.Fatalf("positive receipt ignored: status=%s posts=%d", got.Status, am.calls)
+	}
+	// A concurrent reviewer saw a miss before the receipt appeared. Their
+	// delayed result must not replace the committed receipt or add an audit.
+	late, err := svc.finishProposal(ctx, stale, proposalOutcome{status: ProposalStatusFailed, check: "missing",
+		resolution: ProposalStatusFailed, note: "late result"}, "other")
+	if err != nil || late.Status != ProposalStatusApplied || late.Receipt != am.saved.ID {
+		t.Fatalf("stale reconciliation replaced receipt: status=%s err=%v", late.Status, err)
+	}
+	var audits int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action=$1 AND detail->>'execution_id'=$2`,
+		AuditConfigProposalReconcile, p.ExecutionID).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("reconciliations=%d err=%v", audits, err)
+	}
+	var legacy int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO config_proposals(domain,title,payload,status,source,proposed_by,apply_error)
+		VALUES ('silence','legacy','{}','uncertain','mcp','legacy','original') RETURNING id`).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	body = `{"execution_id":"","resolution":"failed","note":"legacy review"}`
+	reconcileRequest(t, svc, auth.User{Username: "op", Role: "operator"}, legacy, body, http.StatusForbidden)
+	got = reconcileRequest(t, svc, proposalAdmin, legacy, body, http.StatusOK)
+	if got.Status != ProposalStatusUncertain || got.CanConfirmMissing || got.ApplyError != "original" || am.calls != 1 || am.reads != 2 {
+		t.Fatalf("legacy status=%s posts=%d reads=%d", got.Status, am.calls, am.reads)
 	}
 }
 

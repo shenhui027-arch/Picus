@@ -8,14 +8,15 @@ import (
 
 func TestQuarantineRestoredLegacySchema(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		ddl  string
+		name        string
+		ddl         string
+		unsupported bool
 	}{
 		{"v0.1.1 status constraint", `ALTER TABLE managed_deliveries DROP CONSTRAINT managed_deliveries_status_check,
 			ADD CONSTRAINT managed_deliveries_status_check CHECK (
-				status IN ('pending', 'approved', 'running', 'applied', 'failed', 'rejected', 'superseded', 'cancelled'));`},
+				status IN ('pending', 'approved', 'running', 'applied', 'failed', 'rejected', 'superseded', 'cancelled'));`, false},
 		{"missing result column", `DROP VIEW approval_requests;
-			ALTER TABLE managed_deliveries DROP COLUMN result_code;`},
+			ALTER TABLE managed_deliveries DROP COLUMN result_code;`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := testDB(t)
@@ -35,19 +36,30 @@ func TestQuarantineRestoredLegacySchema(t *testing.T) {
 				t.Fatal(err)
 			}
 			var count int64
-			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 				var err error
 				count, err = QuarantineRestored(ctx, tx)
 				return err
-			}); err != nil || count != 0 {
+			})
+			wantStatus, wantCount := StatusFailed, int64(1)
+			if tc.unsupported {
+				wantStatus, wantCount = StatusApproved, 0 // Refuse to consume a marker when quarantine is impossible.
+			}
+			if (err != nil) != tc.unsupported || count != wantCount {
 				t.Fatalf("legacy managed quarantine: got %d deliveries, err %v", count, err)
 			}
 			var status string
 			var queued bool
 			if err := pool.QueryRow(ctx, `SELECT d.status, EXISTS (
 				SELECT 1 FROM jobs j WHERE j.kind = 'managed_execute' AND j.args->>'delivery_id' = d.id::text
-			) FROM managed_deliveries d`).Scan(&status, &queued); err != nil || status != StatusApproved || !queued {
+			) FROM managed_deliveries d`).Scan(&status, &queued); err != nil || status != wantStatus || queued != tc.unsupported {
 				t.Fatalf("legacy delivery: status %q, queued %t, err %v", status, queued, err)
+			}
+			if !tc.unsupported {
+				var reason string
+				if err := pool.QueryRow(ctx, "SELECT result_code FROM managed_deliveries").Scan(&reason); err != nil || reason != "no_answer" {
+					t.Fatalf("legacy reason %q, err %v", reason, err)
+				}
 			}
 		})
 	}

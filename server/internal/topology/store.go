@@ -68,231 +68,6 @@ type aliasRow struct {
 	Value  string `json:"value"`
 }
 
-// snapshot is the whole graph as stored at one moment, with the database time it was read at.
-type snapshot struct {
-	nodes     []nodeRow
-	edges     []edgeRow
-	aliases   []aliasRow // aliases of host nodes
-	now       time.Time
-	prevJoins map[int64]traceJoin
-	// What presence is judged from (presence.go): the sources' runs, people's decisions to keep
-	// disconnected objects, the states last recorded, and what people removed.
-	runs      []run
-	acks      map[string]*time.Time // object -> the last sighting it was acknowledged at
-	states    map[string]presenceRow
-	removals  map[string]time.Time // removalKey -> when it was last removed
-	cursor    int64
-	aliasKeys map[int64][]string // node -> alias removal keys for recently created nodes
-}
-
-// load reads the nodes, source sightings, edges, host aliases and presence in one consistent snapshot.
-func (s *store) load(ctx context.Context) (snapshot, error) {
-	var snap snapshot
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var err error
-		snap, err = s.loadIn(ctx, tx)
-		return err
-	})
-	if err != nil {
-		return snap, fmt.Errorf("load topology: %w", err)
-	}
-	return snap, nil
-}
-
-func (s *store) loadIn(ctx context.Context, tx pgx.Tx) (snapshot, error) {
-	var snap snapshot
-	if s.previousTraceJoins != nil {
-		snap.prevJoins = s.previousTraceJoins()
-	}
-	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
-		return snap, err
-	}
-	rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual, created_at FROM topology_nodes ORDER BY id`)
-	if err != nil {
-		return snap, err
-	}
-	snap.nodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
-		var n nodeRow
-		err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual, &n.CreatedAt)
-		return n, err
-	})
-	if err != nil {
-		return snap, err
-	}
-	index := make(map[int64]int, len(snap.nodes))
-	for i, n := range snap.nodes {
-		index[n.ID] = i
-	}
-	rows, err = tx.Query(ctx, `SELECT node_id, source, weak, last_seen_at FROM topology_node_sources ORDER BY node_id, source`)
-	if err != nil {
-		return snap, err
-	}
-	var nodeID int64
-	var seen sourceSeen
-	if _, err := pgx.ForEachRow(rows, []any{&nodeID, &seen.Source, &seen.Weak, &seen.LastSeen}, func() error {
-		if i, ok := index[nodeID]; ok {
-			snap.nodes[i].Sources = append(snap.nodes[i].Sources, seen)
-		}
-		return nil
-	}); err != nil {
-		return snap, err
-	}
-	rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at, first_seen_at, last_traffic_at FROM topology_edges ORDER BY id`)
-	if err != nil {
-		return snap, err
-	}
-	if snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow]); err != nil {
-		return snap, err
-	}
-	rows, err = tx.Query(ctx, `SELECT a.node_id, a.type, a.value FROM topology_aliases a JOIN topology_nodes n ON n.id = a.node_id WHERE n.kind = 'host'`)
-	if err != nil {
-		return snap, err
-	}
-	if snap.aliases, err = pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow]); err != nil {
-		return snap, err
-	}
-	if err := loadPresence(ctx, tx, &snap); err != nil {
-		return snap, err
-	}
-	return snap, nil
-}
-
-type reportPresence struct {
-	ID          int64
-	Object      string
-	From, To    int64
-	Relation    string
-	State       string
-	At          time.Time
-	RemovedNext bool
-}
-
-// reportHistory combines retained sightings with the presence journal. A deleted edge can
-// only be shown if the journal places it in the window and both endpoint identities remain.
-func (s *store) reportHistory(ctx context.Context, tx pgx.Tx, snap snapshot, start, end time.Time) (snapshot, error) {
-	rows, err := tx.Query(ctx, `WITH before_window AS (
-		SELECT DISTINCT ON (object) id, object, from_id, to_id, relation, to_state, at
-		FROM topology_presence_changes WHERE at <= $1 ORDER BY object, at DESC, id DESC
-	), online_in_window AS (
-		SELECT DISTINCT ON (object) id, object, from_id, to_id, relation, to_state, at
-		FROM topology_presence_changes WHERE at > $1 AND at <= $2 AND to_state = 'online' AND from_id IS NOT NULL
-		ORDER BY object, at DESC, id DESC
-	)
-	SELECT b.id, b.object, COALESCE(b.from_id, 0), COALESCE(b.to_id, 0), COALESCE(b.relation, ''), b.to_state, b.at,
-		b.from_id IS NOT NULL AND b.to_state = 'online' AND EXISTS (
-			SELECT 1 FROM topology_presence_changes c WHERE c.object = b.object AND c.at > $1 AND c.to_state = 'removed'
-		)
-	FROM before_window b
-	UNION ALL SELECT id, object, from_id, to_id, relation, to_state, at, false FROM online_in_window
-	ORDER BY 1`, start, end)
-	if err != nil {
-		return snapshot{}, err
-	}
-	changes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reportPresence])
-	if err != nil {
-		return snapshot{}, err
-	}
-	past := topologyInWindow(snap, changes, start, end)
-	rows, err = tx.Query(ctx, `SELECT a.node_id, a.type, a.value FROM topology_aliases a
-		JOIN topology_nodes n ON n.id = a.node_id WHERE n.kind = 'host' AND a.last_seen_at <= $1`, end)
-	if err != nil {
-		return snapshot{}, err
-	}
-	past.aliases, err = pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow])
-	return past, err
-}
-
-func topologyInWindow(snap snapshot, changes []reportPresence, start, end time.Time) snapshot {
-	past := snapshot{now: end}
-	nodes := make(map[int64]time.Time, len(snap.nodes))
-	for _, n := range snap.nodes {
-		if !n.CreatedAt.IsZero() && !n.CreatedAt.After(end) {
-			nodes[n.ID] = n.CreatedAt
-		}
-	}
-	for _, n := range snap.nodes {
-		if _, ok := nodes[n.ID]; !ok {
-			continue
-		}
-		if _, ok := nodes[n.OwnerID]; !ok {
-			n.OwnerID = 0
-		}
-		n.Sources = slices.DeleteFunc(slices.Clone(n.Sources), func(source sourceSeen) bool {
-			return source.LastSeen.After(end)
-		})
-		past.nodes = append(past.nodes, n)
-	}
-	prior := map[string]reportPresence{}
-	for _, change := range changes {
-		if !change.At.After(start) {
-			prior[change.Object] = change
-		}
-	}
-	absent := func(object string) bool {
-		p, known := prior[object]
-		return known && p.State != presenceOnline
-	}
-	inWindow := func(at time.Time) bool { return !at.Before(start) && !at.After(end) }
-	endpointsExist := func(from, to int64, at time.Time) bool {
-		a, aOK := nodes[from]
-		b, bOK := nodes[to]
-		return aOK && bOK && !a.After(at) && !b.After(at)
-	}
-	included := map[string]bool{}
-	for _, e := range snap.edges {
-		if e.FirstSeen.IsZero() || e.LastSeen.Before(e.FirstSeen) || e.FirstSeen.After(end) {
-			continue
-		}
-		object := edgeObject(e.From, e.To, e.Relation)
-		at := e.FirstSeen
-		switch {
-		case inWindow(e.LastSeen):
-			at = e.LastSeen
-		case e.LastTraffic != nil && inWindow(*e.LastTraffic):
-			at = *e.LastTraffic
-		case inWindow(e.FirstSeen):
-		default:
-			p, known := prior[object]
-			known = known && !p.At.Before(e.FirstSeen)
-			// The row may span several presence states. A later sighting cannot bridge a
-			// recorded absence at the start of this window.
-			if (known && p.State != presenceOnline) || absent(nodeObject(e.From)) || absent(nodeObject(e.To)) ||
-				(e.LastSeen.Before(start) && e.Source != string(discover.SourceManual) && !known) {
-				continue
-			}
-			at = start
-		}
-		if !endpointsExist(e.From, e.To, at) {
-			continue
-		}
-		if e.LastSeen.After(end) {
-			e.LastSeen = e.FirstSeen
-		}
-		past.edges = append(past.edges, e)
-		included[object] = true
-	}
-	for _, change := range changes {
-		if change.From == 0 || change.State != presenceOnline || included[change.Object] {
-			continue
-		}
-		at := change.At
-		if at.Before(start) {
-			if !change.RemovedNext || absent(nodeObject(change.From)) || absent(nodeObject(change.To)) {
-				continue
-			}
-			at = start
-		}
-		if endpointsExist(change.From, change.To, at) {
-			past.edges = append(past.edges, edgeRow{
-				ID: -change.ID, From: change.From, To: change.To, Relation: change.Relation,
-				Source: "presence", FirstSeen: change.At, LastSeen: change.At,
-			})
-			included[change.Object] = true
-		}
-	}
-	return past
-}
-
 type serviceActivity struct{ lastSpan, activeSince, created time.Time }
 
 func (s *store) serviceActivity(ctx context.Context) (map[string]serviceActivity, error) {
@@ -715,6 +490,8 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 // An automatic traffic edge is retained for retention after going idle for idleAfter or losing an endpoint.
 // Manual objects and acknowledged offline objects are exempt.
 // Nodes with manual relations and all their ancestors along the owner chain are also exempt.
+// For configured clusters, wait for the presence pass to confirm absence. Pruning runs before
+// that pass, including the first round that can see a list again after a long interruption.
 func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH device_hosts AS MATERIALIZED (
@@ -741,6 +518,12 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			`DELETE FROM topology_edges e WHERE e.source <> 'manual'
 			 AND e.last_seen_at < now() - $1::double precision * interval '1 second'
 			 AND (e.relation <> ALL($2::text[]) OR e.last_traffic_at IS NULL)
+			 AND (e.source <> 'kube' OR NOT EXISTS (
+			     SELECT 1 FROM topology_nodes n JOIN topology_runs r ON r.source = 'kube' AND r.scope = n.attrs->>'kube_cluster_id'
+			     WHERE n.id IN (e.from_id, e.to_id))
+			     OR EXISTS (SELECT 1 FROM topology_presence p
+			         WHERE p.object = 'edge:' || e.from_id || ':' || e.to_id || ':' || e.relation
+			           AND p.state = 'disconnected' AND p.last_seen_at >= e.last_seen_at))
 			 AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.relation = e.relation
 			     AND ((a.from_id = e.from_id AND a.to_id = e.to_id)
 			          OR (e.relation = 'connects' AND a.from_id = e.to_id AND a.to_id = e.from_id)))`, olderThan.Seconds(), trafficRelations)
@@ -774,6 +557,11 @@ func (s *store) prune(ctx context.Context, olderThan, retention, idleAfter time.
 			 WHERE NOT n.manual
 			   AND NOT EXISTS (SELECT 1 FROM topology_offline_acks a WHERE a.node_id = n.id)
 			   AND NOT EXISTS (SELECT 1 FROM related r WHERE r.id = n.id)
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s JOIN topology_runs r ON r.source = 'kube'
+			       AND r.scope = COALESCE(n.attrs->>'kube_cluster_id', substring(n.key FROM '^kube:([0-9]+)/node/'))
+			       WHERE s.node_id = n.id AND s.source = 'kube'
+			         AND NOT EXISTS (SELECT 1 FROM topology_presence p
+			             WHERE p.object = 'node:' || n.id AND p.state = 'disconnected' AND p.last_seen_at >= s.last_seen_at))
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')
@@ -801,18 +589,65 @@ func (s *store) forgetRuns(ctx context.Context, source string, keep []string) er
 	return err
 }
 
+const (
+	readComplete = "complete"
+	readPartial  = "partial"
+	readFailed   = "failed"
+)
+
+type resourceRead struct {
+	State          string     `json:"state"`
+	LastCompleteAt *time.Time `json:"last_complete_at,omitempty"`
+}
+
+type resourceCoverage map[string]resourceRead
+
+func (c resourceCoverage) state() string {
+	complete, failed := 0, 0
+	for _, r := range c {
+		switch r.State {
+		case readComplete:
+			complete++
+		case readFailed:
+			failed++
+		}
+	}
+	if len(c) > 0 && complete == len(c) {
+		return readComplete
+	}
+	if len(c) > 0 && failed == len(c) {
+		return readFailed
+	}
+	return readPartial
+}
+
+const failedResourcesSQL = `(SELECT jsonb_object_agg(key, value || '{"state":"failed"}'::jsonb)
+	FROM jsonb_each(topology_runs.resources))`
+
+// An empty scope list means that even the configured cluster list was unavailable.
+func (s *store) failKubeCoverage(ctx context.Context, scopes []string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE topology_runs SET resources = COALESCE(`+failedResourcesSQL+`, $1::jsonb),
+		unsuccessful_since = COALESCE(unsuccessful_since, now())
+		WHERE source = 'kube' AND ($2 OR scope = ANY($3::text[]))`, failedKubeCoverage(), len(scopes) == 0, scopes)
+	return err
+}
+
 // run is the last run of one source in one scope.
 type run struct {
-	Source     string          `json:"-"`
-	Scope      string          `json:"scope"`
-	Label      string          `json:"label"` // a device or profile name: data, not interface text
-	StartedAt  time.Time       `json:"started_at"`
-	FinishedAt *time.Time      `json:"finished_at"`
-	OK         bool            `json:"ok"`
-	Error      *failure        `json:"error"`
-	Notes      []discover.Note `json:"notes"`
-	Nodes      int             `json:"nodes"`
-	Edges      int             `json:"edges"`
+	Source            string           `json:"-"`
+	Scope             string           `json:"scope"`
+	Label             string           `json:"label"` // a device or profile name: data, not interface text
+	StartedAt         time.Time        `json:"started_at"`
+	FinishedAt        *time.Time       `json:"finished_at"`
+	LastSuccessAt     *time.Time       `json:"last_success_at"`
+	UnsuccessfulSince *time.Time       `json:"unsuccessful_since,omitempty"`
+	CollectionState   string           `json:"collection_state,omitempty"`
+	Resources         resourceCoverage `json:"resources,omitempty"`
+	OK                bool             `json:"ok"`
+	Error             *failure         `json:"error"`
+	Notes             []discover.Note  `json:"notes"`
+	Nodes             int              `json:"nodes"`
+	Edges             int              `json:"edges"`
 }
 
 func (s *store) startRun(ctx context.Context, source, scope, label string) error {
@@ -823,7 +658,7 @@ func (s *store) startRun(ctx context.Context, source, scope, label string) error
 }
 
 // finishRun stores a run's outcome; fail is nil for a run that succeeded.
-func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int) error {
+func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int, resources resourceCoverage, snapshotAt *time.Time) error {
 	var code, detail string
 	params := map[string]any{}
 	if fail != nil {
@@ -835,17 +670,39 @@ func (s *store) finishRun(ctx context.Context, source, scope string, fail *failu
 	if notes == nil {
 		notes = []discover.Note{}
 	}
+	complete := fail == nil
+	if source == string(discover.SourceKube) {
+		if fail != nil {
+			resources = failedKubeCoverage()
+		}
+		complete = resources.state() == readComplete
+		// Reapplying cached lists is not a new sample of the cluster.
+		for _, read := range resources {
+			if at := read.LastCompleteAt; at != nil && (snapshotAt == nil || at.Before(*snapshotAt)) {
+				snapshotAt = at
+			}
+		}
+	}
+	if resources == nil {
+		resources = resourceCoverage{}
+	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE topology_runs SET finished_at = now(), ok = $3, error_code = $4, error_detail = $5, error_params = $6, notes = $7,
-		        nodes = $8, edges = $9
+		        nodes = $8, edges = $9,
+		        last_success_at = CASE WHEN $10 THEN COALESCE($12::timestamptz, now()) ELSE last_success_at END,
+		        unsuccessful_since = CASE WHEN $10 THEN NULL ELSE COALESCE(unsuccessful_since, started_at) END,
+		        resources = CASE WHEN $11::jsonb = '{}'::jsonb THEN resources ELSE
+		            (SELECT jsonb_object_agg(key, jsonb_build_object('last_complete_at', topology_runs.resources->key->'last_complete_at') || value)
+		             FROM jsonb_each($11::jsonb)) END
 		  WHERE source = $1 AND scope = $2`,
-		source, scope, fail == nil, code, detail, params, notes, nodes, edges)
+		source, scope, fail == nil, code, detail, params, notes, nodes, edges, complete, resources, snapshotAt)
 	return err
 }
 
 func (s *store) runs(ctx context.Context) ([]run, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, error_params, notes, nodes, edges
+		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, error_params, notes, nodes, edges,
+		        last_success_at, unsuccessful_since, resources
 		   FROM topology_runs ORDER BY source, label, scope`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
@@ -854,7 +711,11 @@ func (s *store) runs(ctx context.Context) ([]run, error) {
 		var r run
 		var code, detail string
 		var params map[string]any
-		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &params, &r.Notes, &r.Nodes, &r.Edges)
+		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &params, &r.Notes, &r.Nodes, &r.Edges,
+			&r.LastSuccessAt, &r.UnsuccessfulSince, &r.Resources)
+		if r.Source == string(discover.SourceKube) {
+			r.CollectionState = r.Resources.state()
+		}
 		if code != "" {
 			r.Error = &failure{Code: code, Detail: detail}
 			if len(params) > 0 {
@@ -870,11 +731,13 @@ func (s *store) runs(ctx context.Context) ([]run, error) {
 func (s *store) deferRun(ctx context.Context, source, scope, label, reason string) error {
 	note := []discover.Note{{Code: "retry_later", Params: map[string]any{"reason": reason}}}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO topology_runs (source, scope, label, notes) VALUES ($1, $2, $3, $4)
+		`INSERT INTO topology_runs (source, scope, label, notes, resources, unsuccessful_since) VALUES ($1, $2, $3, $4, $5, now())
 		 ON CONFLICT (source, scope) DO UPDATE SET label = EXCLUDED.label,
+		     resources = COALESCE(`+failedResourcesSQL+`, EXCLUDED.resources),
+		     unsuccessful_since = COALESCE(topology_runs.unsuccessful_since, now()),
 		     notes = COALESCE((SELECT jsonb_agg(n) FROM jsonb_array_elements(topology_runs.notes) AS n
 		                        WHERE n->>'code' <> 'retry_later'), '[]'::jsonb) || EXCLUDED.notes`,
-		source, scope, label, note)
+		source, scope, label, note, failedKubeCoverage())
 	return err
 }
 

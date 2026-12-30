@@ -13,12 +13,26 @@ import (
 	"picus/internal/auth"
 )
 
-// DisableEnabledBy runs inside the transaction that revokes an active admin's authority. A
+// lockActor takes the user lock before any workflow lock, as revocation does.
+func lockActor(ctx context.Context, tx pgx.Tx, user auth.User, role string) error {
+	ok, err := user.CanDelegate(ctx, tx, role)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apiError(http.StatusForbidden, "on_behalf_restricted", "账号的委托权限已失效，请刷新后重试")
+	}
+	return nil
+}
+
+// DisableEnabledBy runs inside the transaction revoking the account's authority. A
 // trigger cannot remain enabled on the strength of a confirmation by that account.
 func DisableEnabledBy(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx, `UPDATE workflows SET enabled = false, next_run_at = NULL,
 		updated_by = $2, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
-		WHERE enabled AND enabled_by = $1 RETURNING id, name, version`, username, actor)
+		WHERE id IN (SELECT id FROM workflows WHERE enabled AND
+			(enabled_by_id = (SELECT id FROM users WHERE username=$1) OR (enabled_by_id IS NULL AND enabled_by=$1))
+			ORDER BY id FOR UPDATE) RETURNING id, name, version`, username, actor)
 	if err != nil {
 		return fmt.Errorf("disable workflows of revoked enabler: %w", err)
 	}
@@ -81,7 +95,11 @@ func (m *Module) cancelRequestedRun(ctx context.Context, workflowID, runID int64
 		}
 		var err error
 		result, err = getRun(ctx, tx, workflowID, runID)
-		return err
+		if err != nil {
+			return err
+		}
+		// Cancelling a queued run can free a reservation before its job runs.
+		return m.queueReady(ctx, tx)
 	})
 	if err == nil {
 		m.cancelDriver(runID)
@@ -89,7 +107,7 @@ func (m *Module) cancelRequestedRun(ctx context.Context, workflowID, runID int64
 	return result, err
 }
 
-// cancelRun locks and cancels an unfinished run, its unfinished steps and its pending action
+// cancelRun locks and cancels an unfinished run, its steps, notifications and pending action
 // requests in tx. The caller cancels its in-memory driver only after the transaction commits.
 // The caller must hold proposalMu exclusively before beginning tx.
 func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, reason string) error {
@@ -100,6 +118,9 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 	}
 	if err != nil {
 		return fmt.Errorf("lock workflow run to cancel: %w", err)
+	}
+	if err := m.stopNotifications(ctx, tx, runID, "workflow_cancelled"); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET
 		status = CASE WHEN status = 'pending' THEN 'skipped' ELSE 'failed' END,
@@ -112,64 +133,177 @@ func (m *Module) cancelRun(ctx context.Context, tx pgx.Tx, runID int64, actor, r
 		reason_params = '{}', finished_at = now() WHERE id = $1`, runID); err != nil {
 		return fmt.Errorf("cancel workflow run: %w", err)
 	}
+	if status == RunQueued {
+		if _, err := tx.Exec(ctx, `DELETE FROM jobs WHERE kind = $1 AND args->>'run_id' = $2`,
+			advanceArgs{}.Kind(), fmt.Sprint(runID)); err != nil {
+			return fmt.Errorf("cancel workflow advance: %w", err)
+		}
+	}
 	if err := m.withdraw(ctx, tx, runID, reason); err != nil {
 		return err
 	}
 	return auth.AuditDetailIn(ctx, tx, actor, "workflow.run.cancel", runTarget(runID), map[string]any{"reason": reason})
 }
 
-// requeue repairs runs whose advance job finished while every driver slot was occupied, or whose
-// job was lost. Waiting runs are eligible only when no step is still running or waiting approval.
+// The run lock excludes concurrent enqueue and settlement. Keep each branch's
+// receipt before cancellation or interruption clears the remaining waits.
+func (m *Module) stopNotifications(ctx context.Context, tx pgx.Tx, runID int64, reason string) error {
+	rows, err := tx.Query(ctx, `SELECT step_id, wait FROM workflow_run_steps
+		WHERE run_id = $1 AND type = 'notify' AND status = 'running' AND wait->>'kind' = 'delivery'
+		ORDER BY seq`, runID)
+	if err != nil {
+		return fmt.Errorf("read workflow notification waits: %w", err)
+	}
+	type branch struct {
+		StepID string
+		Wait   waitState
+	}
+	branches, err := pgx.CollectRows(rows, pgx.RowToStructByPos[branch])
+	if err != nil {
+		return fmt.Errorf("read workflow notification waits: %w", err)
+	}
+	if m.deps.Notifier == nil {
+		if len(branches) > 0 {
+			return errors.New("cannot stop workflow deliveries without notifier")
+		}
+		return nil
+	}
+	var ids []int64
+	for _, b := range branches {
+		ids = append(ids, b.Wait.Deliveries...)
+	}
+	// Explicit cancellation also stops manual retries of completed steps.
+	// A lost driver owns only the deliveries it was still waiting for.
+	owner := runID
+	if reason == "workflow_run_interrupted" {
+		if len(ids) == 0 {
+			return nil
+		}
+		owner = 0
+	}
+	deliveries, err := m.deps.Notifier.Abandon(ctx, tx, owner, ids, reason)
+	if err != nil {
+		return fmt.Errorf("stop workflow deliveries: %w", err)
+	}
+	byID := indexDeliveries(deliveries)
+	for _, b := range branches {
+		o := deliveryOutcome(&b.Wait, byID, true)
+		if err := saveLockedStep(ctx, tx, runID, b.StepID, o, nil, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only recovery needs to look for runs left parked without a live wait. Restore
+// their place in the backlog even if every repair tick finds all drivers busy.
 func (m *Module) requeue(ctx context.Context) error {
-	return m.requeueRuns(ctx, false)
-}
-
-// queueOldest passes a released driver slot to the oldest queued run, if any.
-func (m *Module) queueOldest(ctx context.Context) error {
-	return m.requeueRuns(ctx, true)
-}
-
-func (m *Module) requeueRuns(ctx context.Context, oldestOnly bool) error {
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		query := `SELECT id FROM workflow_runs r WHERE status = 'queued'`
-		if !oldestOnly {
-			query += ` OR (status = 'waiting' AND NOT EXISTS (SELECT 1 FROM workflow_run_steps s
-				WHERE s.run_id = r.id AND s.status IN ('running', 'waiting_approval')))`
-		}
-		query += ` ORDER BY id`
-		if oldestOnly {
-			query += ` LIMIT 1`
-		}
-		rows, err := tx.Query(ctx, query+` FOR UPDATE SKIP LOCKED`)
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE id IN (
+			SELECT r.id FROM workflow_runs r WHERE r.status = 'waiting' AND NOT EXISTS (
+				SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id AND s.status IN ('running', 'waiting_approval'))
+			ORDER BY r.id LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING id`, maxDriving)
 		if err != nil {
-			return fmt.Errorf("list workflow runs to requeue: %w", err)
+			return fmt.Errorf("recover parked workflow runs: %w", err)
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		unfinished, err := m.queue.UnfinishedArgs(ctx, tx, advanceArgs{}.Kind())
 		if err != nil {
 			return err
 		}
-		queued := map[int64]bool{}
-		for _, raw := range unfinished {
-			var args advanceArgs
-			if json.Unmarshal(raw, &args) == nil {
-				queued[args.RunID] = true
-			}
-		}
 		for _, id := range ids {
-			if queued[id] {
-				continue
-			}
-			if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
-				return err
-			}
 			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.requeue", runTarget(id), nil); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return m.fillSlots(ctx)
+}
+
+// Admission can hold other workflow locks and still need more in the same
+// trigger transaction. Never wait for the dispatcher while holding those locks.
+// A contended admission remains queued for the next release or repair.
+func (m *Module) queueReady(ctx context.Context, tx pgx.Tx) error {
+	if len(m.slots) == cap(m.slots) {
+		return nil
+	}
+	var locked bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('workflow.dispatch', 0))`).Scan(&locked); err != nil {
+		return fmt.Errorf("try workflow dispatch lock: %w", err)
+	}
+	if !locked {
+		return nil
+	}
+	_, err := m.enqueueReady(ctx, tx)
+	return err
+}
+
+// Concurrent releases serialize their capacity snapshots through commit. No
+// driver mutex is held over SQL and no worker waits for a driver to finish.
+func (m *Module) fillSlots(ctx context.Context) error {
+	if len(m.slots) == cap(m.slots) {
+		return nil
+	}
+	var added bool
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('workflow.dispatch', 0))`); err != nil {
+			return fmt.Errorf("lock workflow dispatch: %w", err)
+		}
+		var err error
+		added, err = m.enqueueReady(ctx, tx)
+		return err
+	})
+	if err == nil && added {
+		m.queue.Wake()
+	}
+	return err
+}
+
+// A queued run with a live job (including a lease or retry) already has a
+// reservation. Count each ID only once across the handoff to a local driver.
+// An old job for a cancelled, parked or finished run owns no capacity.
+func (m *Module) enqueueReady(ctx context.Context, tx pgx.Tx) (bool, error) {
+	m.mu.Lock()
+	free := cap(m.slots) - len(m.slots)
+	active := make([]int64, 0, len(m.drivers))
+	for id := range m.drivers {
+		active = append(active, id)
+	}
+	m.mu.Unlock()
+	if free == 0 || m.ctx.Err() != nil {
+		return false, nil
+	}
+	unfinished, err := m.queue.UnfinishedArgs(ctx, tx, advanceArgs{}.Kind())
+	if err != nil {
+		return false, err
+	}
+	reserved := make([]int64, 0, len(unfinished))
+	for _, raw := range unfinished {
+		var args advanceArgs
+		if json.Unmarshal(raw, &args) == nil {
+			reserved = append(reserved, args.RunID)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'queued'
+		AND id <> ALL($1::bigint[]) AND id <> ALL($2::bigint[]) ORDER BY id
+		LIMIT GREATEST(0, $3::int
+			- (SELECT count(*) FROM workflow_runs WHERE status = 'running' AND id <> ALL($1::bigint[]))
+			- (SELECT count(*) FROM workflow_runs WHERE status = 'queued' AND id = ANY($2::bigint[]) AND id <> ALL($1::bigint[])))
+		FOR UPDATE SKIP LOCKED`, active, reserved, free)
+	if err != nil {
+		return false, fmt.Errorf("select ready workflow runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
+			return false, err
+		}
+	}
+	return len(ids) > 0, nil
 }

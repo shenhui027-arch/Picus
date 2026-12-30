@@ -74,20 +74,32 @@
     "resultCount_one": "{{count, number}} 條結果 · 用時 {{ms, number}} 毫秒",
     "resultCount_other": "{{count, number}} 條結果 · 用時 {{ms, number}} 毫秒",
     "all": "全部",
+    "models": {
+      "label": "檢索模型",
+      "site": "按站點設定",
+      "vector": "僅允許向量",
+      "rerank": "僅允許重排",
+      "local": "僅本地",
+      "tip": {
+        "site": "按管理員設定，向量模型接收查詢，重排模型接收查詢和最多 10 篇候選文件的片段（含標題、章節路徑和正文）。關鍵詞命中也可重排。",
+        "vector": "只允許已配置的向量模型接收查詢，按語義查詢相近內容。本次檢索不重排。",
+        "rerank": "按關鍵詞查詢。已配置的重排模型可接收查詢和最多 10 篇候選文件的片段（含標題、章節路徑和正文）。",
+        "local": "本頁只按關鍵詞查詢，查詢和片段都不會發送給向量或重排模型。後台建索引不受影響。"
+      }
+    },
     "semantic": {
-      "label": "同時按語義找相近內容",
-      "unavailable": "關鍵詞檢索（基礎模式）",
       "on": "語義 {{percent}}",
       "onPlain": "語義",
-      "keywordOnly": "僅關鍵詞",
+      "keywordOnly": "關鍵詞",
       "related": "語義相近",
       "partialTip_one": "還有 {{count, number}} 個片段沒有向量，這些只按關鍵詞查",
       "partialTip_other": "還有 {{count, number}} 個片段沒有向量，這些只按關鍵詞查",
       "coverageTip": "{{percent}} 的片段已有向量",
       "reranked": "已重排",
       "rerank": {
-        "timeout": "重排超時，這次沒有用上",
-        "failed": "重排失敗，這次沒有用上",
+        "disabled_by_request": "本次檢索未允許重排",
+        "timeout": "重排超時，保留原排序。查詢和片段可能已傳送",
+        "failed": "重排失敗，保留原排序。查詢和片段可能已傳送",
         "not_confirmed": "重排的傳送地址還沒有確認",
         "key_lost": "重排模型的金鑰無法使用，請重新填寫"
       }
@@ -311,6 +323,8 @@
     "attr_too_long": "{{field}}不能超過 100 個字",
     "attr_invalid_text": "{{field}}不能含控制字元",
     "invalid_verified": "核實日期無效：請寫成 YYYY-MM-DD，且不能晚於今天",
+    "invalid_semantic": "semantic 必須是單個布林值",
+    "invalid_rerank": "rerank 必須是單個布林值",
     "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性",
     "query_too_long": "查詢太長，最多 1000 字",
     "graph_failed": "建圖失敗",
@@ -654,7 +668,7 @@
     "reuseFlowScope": "已載入 {{shown}} / {{total}} 篇",
     "indexHealth": "RAG 索引與來源健康",
     "keywordBaseMode": "關鍵詞檢索（基礎模式）",
-    "keywordBaseHint": "未配置向量模型，當前僅基於分詞與倒排索引檢索；接入 Embedding 模型後可開啟語義召回與向量覆蓋監控。",
+    "keywordBaseHint": "未配置向量模型，當前按關鍵詞查詢。若管理員啟用了重排，查詢和候選片段仍可能發給重排模型。",
     "openSearch": "前往檢索",
     "indexedTokens": "已嵌入 {{count, number}} tokens",
     "indexCounts": {

@@ -16,12 +16,14 @@ type hostView struct {
 	IPs         []string `json:"ips"`
 	EdgeRuntime string   `json:"edge_runtime,omitempty"`
 	// EdgeRuntimes are all the Edges of the machine ("host", "k8s"); two for a merged device.
-	EdgeRuntimes []string     `json:"edge_runtimes,omitempty"`
-	Online       bool         `json:"online"`
-	LastSeen     *time.Time   `json:"last_seen,omitempty"`
-	Metrics      *hostMetrics `json:"metrics,omitempty"`
-	Health       string       `json:"health"`
-	Stale        bool         `json:"stale"`
+	EdgeRuntimes  []string     `json:"edge_runtimes,omitempty"`
+	Online        bool         `json:"online"`
+	LastSeen      *time.Time   `json:"last_seen,omitempty"`
+	MetricsAt     *time.Time   `json:"metrics_at,omitempty"`
+	MetricsStatus string       `json:"metrics_status,omitempty"`
+	Metrics       *hostMetrics `json:"metrics,omitempty"`
+	Health        string       `json:"health"`
+	Stale         bool         `json:"stale"`
 }
 
 type hostMetrics struct {
@@ -123,6 +125,10 @@ func presentHost(n *gnode, aliases []aliasRow, d devices.Device, managed bool) (
 	h := hostView{IPs: []string{}, Online: d.Status == "online", LastSeen: n.presence.LastSeen, Health: n.status}
 	if managed {
 		h.LastSeen = d.LastSeenAt
+		h.MetricsStatus = d.MetricsStatus
+		if d.Metrics != nil {
+			h.MetricsAt = &d.Metrics.At
+		}
 	}
 	h.EdgeRuntimes = d.EdgeRuntimes
 	switch d.EdgeRuntime {
@@ -136,7 +142,7 @@ func presentHost(n *gnode, aliases []aliasRow, d devices.Device, managed bool) (
 	default:
 		h.Health = statusUnknown
 	}
-	if m := d.Metrics; h.Online && m != nil && (m.CPUPercent != nil || m.MemoryPercent != nil || m.DiskPercent != nil) {
+	if m := d.CurrentMetrics(); m != nil {
 		h.Metrics = &hostMetrics{m.CPUPercent, m.MemoryPercent, m.DiskPercent}
 	}
 

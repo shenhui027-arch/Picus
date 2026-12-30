@@ -10,6 +10,7 @@ import enSilences from '../../locales/en/silences.json';
 import { TooltipProvider } from '../../ui';
 import { SilenceDialog } from '../silences/SilenceDialog';
 import type { SimulatePolicyResponse } from './api';
+import { ChannelChips, ChannelPicker } from './parts';
 import { isPolicyCandidateApplicable, PolicyAiDrawer, resolveSimulateKind } from './PolicyAiDrawer';
 import {
   normalizeInhibitCandidate,
@@ -151,30 +152,94 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(html).toContain('data-changed="false"');
   });
 
-  it('shows safe P1 status and hides P1 safety banner when risk is low and P1 affected is 0', async () => {
+  it('limits the P1 finding to complete replays and keeps replay totals separate from displayed examples', async () => {
+    const coverage = {
+      window_start: '2026-12-15T00:00:00Z', window_end: '2026-12-29T00:00:00Z',
+      real_alert_total: 200, targets_truncated: false, sources_truncated: false, complete: true,
+    };
     const safeSim: SimulatePolicyResponse = {
       valid: true,
       issues: [],
       lookback_days: 14,
-      total_replayed: 18,
-      real_alert_count: 18,
+      coverage,
+      channel_scope: { status: 'enabled', enabled_count: 2, delivery_verified: false },
+      total_replayed: 200,
+      real_alert_count: 200,
       synthetic_count: 0,
+      unknown_count: 0,
       rerouted_count: 4,
       newly_silenced_count: 0,
       newly_inhibited_count: 0,
       p1_affected_count: 0,
       risk_level: 'low',
       risk_warnings: [],
-      samples: [],
+      samples: Array.from({ length: 100 }, (_, i) => ({
+        alertname: `Alert${i}`, severity: 'P3', service: 'api', labels: {},
+        before_action: 'notify:ops', after_action: i < 4 ? 'notify:team' : 'notify:ops', changed: i < 4,
+      })),
     };
 
     const html = await renderMarkup(<SimulationImpactCard simulation={safeSim} />, 'en');
     expect(html).not.toContain('data-testid="p1-safety-banner"');
     expect(html).toContain(enAlertpolicy.ai.p1SafeHint);
     expect(html).toContain('14-Day Real Alert Replay Impact');
+    expect(html).toContain(coverage.window_start);
+    expect(html).toContain(coverage.window_end);
+    expect(html).toContain('200 / 200 historical alerts replayed');
+    expect(html).toContain('200 replayed, 4 changed · Showing 100 examples');
+    expect(html).toContain('All (200)');
+    expect(html).toContain('Changed (4)');
+    expect(html).toContain('2 enabled');
+    expect(html).toContain(enAlertpolicy.ai.scope.unverified);
+
+    const partial = await renderMarkup(<SimulationImpactCard simulation={{
+      ...safeSim, risk_level: 'medium',
+      coverage: { ...coverage, real_alert_total: 201, targets_truncated: true, complete: false },
+    }} />);
+    expect(partial).toContain('历史回放 200 / 201');
+    expect(partial).toContain('更早的 1 条未回放');
+    expect(partial).toContain(zhAlertpolicy.ai.risk.incomplete);
+    expect(partial).not.toContain(zhAlertpolicy.ai.p1SafeHint);
+    expect(partial).not.toContain('bg-ok-soft');
+
+    const limitedSources = await renderMarkup(<SimulationImpactCard simulation={{
+      ...safeSim, coverage: { ...coverage, sources_truncated: true, complete: false },
+    }} />, 'en');
+    expect(limitedSources).toContain(enAlertpolicy.ai.sourcesTruncated);
+    expect(limitedSources).not.toContain(enAlertpolicy.ai.p1SafeHint);
+
+    const legacy = await renderMarkup(<SimulationImpactCard simulation={{ ...safeSim, coverage: undefined }} />, 'en');
+    expect(legacy).toContain(enAlertpolicy.ai.coverageUnavailable);
+    expect(legacy).not.toContain(enAlertpolicy.ai.p1SafeHint);
+
+    const unavailable = await renderMarkup(<SimulationImpactCard simulation={{
+      ...safeSim, real_alert_count: 0, total_replayed: 0, rerouted_count: 0, samples: [],
+      coverage: { ...coverage, history_available: false, real_alert_total: 0, complete: false },
+      channel_scope: { status: 'unknown', delivery_verified: false },
+    }} />, 'en');
+    expect(unavailable).toContain(enAlertpolicy.channels.status.unknown);
+    expect(unavailable).toContain(enAlertpolicy.ai.historyUnavailable);
+    expect(unavailable).not.toContain(enAlertpolicy.channels.status.empty);
+    expect(unavailable).not.toContain(enAlertpolicy.ai.noHistoricalTargets);
+    expect(unavailable).not.toContain('0 / 0 historical alerts');
+    expect(unavailable).not.toContain(enAlertpolicy.ai.metrics.p1Affected);
+    expect(unavailable).not.toContain(enAlertpolicy.ai.p1SafeHint);
+
+    const syntheticOnly = await renderMarkup(<SimulationImpactCard simulation={{
+      ...safeSim, real_alert_count: 0, total_replayed: 1, synthetic_count: 1, rerouted_count: 1, risk_level: 'medium',
+      coverage: { ...coverage, history_available: false, real_alert_total: 0, complete: false },
+      channel_scope: { status: 'conclusions_only', enabled_count: 2, delivery_verified: false },
+      samples: [{ ...safeSim.samples[0], before_action: 'notify:passthrough:ops', before_channel_status: 'unknown', after_channel_status: 'conclusions_only' }],
+    }} />, 'en');
+    expect(syntheticOnly).toContain(enAlertpolicy.ai.historyUnavailable);
+    expect(syntheticOnly).toContain('1 synthetic');
+    expect(syntheticOnly).toContain('Alert0');
+    expect(syntheticOnly).toContain(enAlertpolicy.ai.target.unknown);
+    expect(syntheticOnly).toContain(enAlertpolicy.channels.status.conclusions_only);
+    expect(syntheticOnly).not.toContain(enAlertpolicy.ai.p1SafeHint);
 
     const incomplete = await renderMarkup(<SimulationImpactCard simulation={{
-      ...safeSim, unknown_count: 1, samples: [{
+      ...safeSim, coverage: { ...coverage, complete: false }, unknown_count: 1, samples: [{
         alertname: 'A', severity: 'P1', service: 'test', labels: {}, fired_at: '2026-12-25T11:00:00Z',
         ends_at: '2026-12-25T11:03:00Z', unknown: true, before_action: 'notify', after_action: 'unknown', changed: false,
       }],
@@ -183,6 +248,80 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(incomplete).toContain(enAlertpolicy.ai.risk.incomplete);
     expect(incomplete).toContain(enAlertpolicy.ai.sample.unknown);
     expect(incomplete).toContain('2026-12-25T11:03:00Z');
+  });
+
+  it('distinguishes hypothetical muting, current policy references and target availability in the same replay', async () => {
+    const replay: SimulatePolicyResponse = {
+      valid: true, issues: [], lookback_days: 7, total_replayed: 1, real_alert_count: 1, synthetic_count: 0,
+      rerouted_count: 0, newly_silenced_count: 1, newly_inhibited_count: 0, p1_affected_count: 1,
+      risk_level: 'high', risk_warnings: [], unknown_count: 0,
+      coverage: {
+        window_start: '2026-12-22T00:00:00Z', window_end: '2026-12-29T00:00:00Z', history_available: true,
+        real_alert_total: 1, targets_truncated: false, sources_truncated: false, complete: true,
+      },
+      interval_scope: { mode: 'global_assumption', referenced_policies: [] },
+      channel_scope: { status: 'disabled', enabled_count: 0, delivery_verified: false },
+      samples: [{
+        alertname: 'DatabaseDown', severity: 'critical', service: 'orders', labels: {},
+        before_action: 'notify:pager', before_channel_status: 'none', after_action: 'muted:night', changed: true,
+      }],
+    };
+    const assumed = await renderMarkup(<SimulationImpactCard simulation={replay} />);
+    expect(assumed).toContain(zhAlertpolicy.ai.scope.global_assumption);
+    expect(assumed).toContain(zhAlertpolicy.ai.scope.unreferenced);
+    expect(assumed).toContain(zhAlertpolicy.channels.status.disabled);
+    expect(assumed).toContain(zhAlertpolicy.ai.target.none);
+    expect(assumed).toContain(zhAlertpolicy.ai.scope.unverified);
+    expect(assumed).toContain(zhAlertpolicy.ai.columns.assumedTransition);
+    expect(assumed).toContain('全局静默假设下，1 条 P1');
+    expect(assumed).not.toContain('将影响 1 条 P1');
+
+    const referenced = await renderMarkup(<SimulationImpactCard simulation={{
+      ...replay, newly_silenced_count: 0, rerouted_count: 1, risk_level: 'medium',
+      interval_scope: { mode: 'referenced', referenced_policies: ['db-oncall', 'us-east'] },
+      channel_scope: { status: 'enabled', enabled_count: 2, delivery_verified: false },
+      samples: [{
+        ...replay.samples[0], before_channel_status: 'enabled', after_action: 'notify:pager,chat', after_channel_status: 'partial',
+      }],
+    }} />, 'en');
+    expect(referenced).toContain(enAlertpolicy.ai.scope.referenced);
+    expect(referenced).toContain('db-oncall, us-east');
+    expect(referenced).toContain(enAlertpolicy.ai.target.enabled);
+    expect(referenced).toContain(enAlertpolicy.ai.target.partial);
+    expect(referenced).toContain(enAlertpolicy.ai.scope.unverified);
+    expect(referenced).not.toContain(enAlertpolicy.ai.scope.global_assumption);
+
+    const legacy = await renderMarkup(<PolicyAiDrawer open onClose={vi.fn()} kind="interval" onApply={vi.fn()}
+      initialResult={{ explanation: 'All channels reachable', simulation: {
+        ...replay, interval_scope: undefined, channel_scope: undefined, p1_affected_count: 0, risk_level: 'low',
+        samples: [{ ...replay.samples[0], severity: 'info', before_channel_status: undefined }],
+      } }} />, 'en');
+    expect(legacy).toContain(enAlertpolicy.ai.scope.unknown);
+    expect(legacy).not.toContain(enAlertpolicy.ai.scope.unreferenced);
+    expect(legacy).not.toContain('All channels reachable');
+    expect(legacy).not.toContain(enAlertpolicy.ai.p1SafeHint);
+  });
+
+  it('preserves channel references during a failed lookup and distinguishes empty, missing and disabled channels', async () => {
+    const failed = await renderMarkup(<ChannelPicker mode="pick" onMode={vi.fn()} value={['pager']} onChange={vi.fn()} channels="error" inheritable />);
+    expect(failed).toContain('pager');
+    expect(failed).toContain(zhAlertpolicy.channels.status.unknown);
+    expect(failed).not.toContain(zhAlertpolicy.channels.empty);
+    expect(failed).not.toContain(zhAlertpolicy.channels.notFound);
+    const empty = await renderMarkup(<ChannelChips names={['*']} channels={{ items: [], complete: true }} />);
+    expect(empty).toContain(zhAlertpolicy.channels.status.empty);
+    expect(empty).not.toContain(zhAlertpolicy.channels.none);
+    const channels = { items: [{ id: 1, name: 'pager', kind: 'webhook', enabled: false }], complete: true };
+    const disabled = await renderMarkup(<ChannelChips names={['*']} channels={channels} />);
+    expect(disabled).toContain(zhAlertpolicy.channels.status.disabled);
+    const named = await renderMarkup(<ChannelChips names={['pager', 'missing']} channels={channels} />);
+    expect(named).toContain(`pager · ${zhAlertpolicy.channels.disabled}`);
+    expect(named).toContain(`missing · ${zhAlertpolicy.channels.notFound}`);
+    const truncated = await renderMarkup(<ChannelChips names={['*', 'later']} channels={{ ...channels, complete: false }} />);
+    expect(truncated).toContain(zhAlertpolicy.channels.incomplete);
+    expect(truncated).toContain(`later · ${zhAlertpolicy.ai.sample.unknown}`);
+    expect(truncated).not.toContain(zhAlertpolicy.channels.notFound);
+    expect(truncated).not.toContain(zhAlertpolicy.channels.status.disabled);
   });
 
   it('renders PolicyAiDrawer with SRE presets, lookback selector, candidate preview, and apply-to-form CTA', async () => {
@@ -231,6 +370,8 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(html).toContain('night-p3-digest');
     expect(html).toContain(zhAlertpolicy.ai.applyToForm);
     expect(html).toContain(zhAlertpolicy.ai.safetyNote);
+    expect(html).toContain(zhAlertpolicy.ai.coverageUnavailable);
+    expect(html).not.toContain('不影响 P1。');
   });
 
   it('normalizes structured candidates cleanly for Policy, Inhibit, Interval, and Silence form handoff', async () => {

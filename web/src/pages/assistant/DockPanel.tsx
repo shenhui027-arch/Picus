@@ -51,12 +51,11 @@ export function DockPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const { subject, prompt, conversation } = useAssistantDock();
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Opening puts the reader in the input; with the input off (no model) the panel itself takes focus.
+  // A slow first load must not pull focus back from a menu or the visible page.
   useEffect(() => {
     if (!open) return;
     const input = inputRef.current;
-    if (input && !input.disabled) input.focus({ preventScroll: true });
-    else input?.closest<HTMLElement>('aside')?.focus({ preventScroll: true });
+    if (input && !input.disabled && document.activeElement?.contains(input)) input.focus({ preventScroll: true });
   }, [open]);
 
   return (

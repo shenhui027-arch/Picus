@@ -36,6 +36,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/config-proposals", "operator", s.createProposalHandler)
 	r.Handle("POST /api/v1/config-proposals/{id}/approve", "operator", s.approveProposalHandler)
 	r.Handle("POST /api/v1/config-proposals/{id}/reject", "operator", s.rejectProposalHandler)
+	r.Handle("POST /api/v1/config-proposals/{id}/reconcile", "operator", s.reconcileProposalHandler)
 }
 
 // Rule is one alert rule as the console lists it.

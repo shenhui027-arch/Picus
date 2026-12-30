@@ -1,3 +1,5 @@
+import { formatPercent } from '../../lib/format';
+import type { BubblePoint } from '../../ui';
 import type { Device, MiddlewareInstance, MiddlewareSummary } from './api';
 import { currentMetrics } from './status';
 
@@ -33,7 +35,7 @@ export interface HostResourceDistribution {
   hasAny: boolean;
 }
 
-/** Builds live CPU/Memory/Disk bucket distributions; offline hosts are excluded by `currentMetrics`. */
+/** Each resource counts only its own fresh readings from connected hosts. */
 export function buildHostResourceBuckets(devices: Device[]): HostResourceDistribution {
   const metrics = devices.map(device => currentMetrics(device));
   const cpu = bucketUsagePercent(metrics.map(m => m?.cpu_percent));
@@ -45,6 +47,29 @@ export function buildHostResourceBuckets(devices: Device[]): HostResourceDistrib
     disk,
     hasAny: cpu.measured > 0 || memory.measured > 0 || disk.measured > 0,
   };
+}
+
+/** A missing disk reading has no bubble size and cannot establish a healthy host. */
+export function buildHostQuadrant(devices: Device[], diskLabel: string) {
+  const points: BubblePoint[] = [];
+  for (const device of devices) {
+    const m = currentMetrics(device);
+    if (!m) continue;
+    const { cpu_percent: cpu, memory_percent: memory, disk_percent: disk } = m;
+    if (cpu === null || !Number.isFinite(cpu) || memory === null || !Number.isFinite(memory)) continue;
+    const hasDisk = disk !== null && Number.isFinite(disk);
+    const peak = hasDisk ? Math.max(cpu, memory, disk) : Math.max(cpu, memory);
+    points.push({
+      key: String(device.id),
+      label: device.name,
+      x: cpu,
+      y: memory,
+      size: hasDisk ? Math.max(6, disk) : undefined,
+      tone: peak >= 90 ? 'bad' : peak >= 75 ? 'warn' : hasDisk ? 'ok' : 'neutral',
+      detail: `${diskLabel}: ${formatPercent(disk, 'percent')}`,
+    });
+  }
+  return { points, missingCount: devices.length - points.length };
 }
 
 /**

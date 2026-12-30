@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { api, ApiError, apiError } from '../../lib/api';
+import { api, apiError, sessionFetch } from '../../lib/api';
 import type { InputLimitSource } from '../llm/api';
 
 export type DocType = 'sop' | 'runbook' | 'case' | 'manual';
@@ -38,12 +38,7 @@ export interface KnowledgeImportJob {
 }
 
 async function packFetch(path: string, init: RequestInit): Promise<Response> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1/knowledge/${path}`, { ...init, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
+  const response = await sessionFetch(`/api/v1/knowledge/${path}`, { ...init, credentials: 'same-origin' });
   if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
   return response;
 }
@@ -180,7 +175,7 @@ export interface SearchHit {
 
 export type SearchRoute = 'keyword' | 'vector';
 export type IndexState = 'off' | 'unavailable' | 'building' | 'partial' | 'ready';
-export type RerankReason = 'not_configured' | 'timeout' | 'failed' | 'not_confirmed' | 'key_lost';
+export type RerankReason = 'not_configured' | 'disabled_by_request' | 'timeout' | 'failed' | 'not_confirmed' | 'key_lost';
 
 /** How the vector route took part in one search. */
 export interface SearchSemantic {
@@ -311,17 +306,49 @@ export function useDocument(id: number | null) {
   });
 }
 
+export const searchModelChoices = ['site', 'vector', 'rerank', 'local'] as const;
+export type SearchModels = typeof searchModelChoices[number];
+type SearchParams = AttrFilter & { q: string; type: DocType | ''; neighbors: boolean };
+
+/** Empty values are omitted in API calls and removed from links by withParams. */
+export function searchModelParams(models: SearchModels) {
+  return {
+    semantic: models === 'site' || models === 'vector' ? '' : 'false',
+    rerank: models === 'site' || models === 'rerank' ? '' : 'false',
+  };
+}
+
+/** Opening a link starts a search automatically. It may narrow the browser's choice, never expand it. */
+export function linkedSearchModels(preference: SearchModels, params: URLSearchParams): SearchModels {
+  const limits = searchModelParams(preference);
+  const vector = !limits.semantic && params.getAll('semantic').every(value => value === 'true');
+  const rerank = !limits.rerank && params.getAll('rerank').every(value => value === 'true');
+  return vector ? (rerank ? 'site' : 'vector') : (rerank ? 'rerank' : 'local');
+}
+
+/** A copied query must keep the same restrictions in a browser with no saved preference. */
+export function searchLinkParams(params: URLSearchParams, models: SearchModels) {
+  if (!params.get('q')?.trim() || linkedSearchModels('site', params) === models) return params;
+  const next = new URLSearchParams(params);
+  for (const [key, value] of Object.entries(searchModelParams(models))) {
+    if (value) next.set(key, value);
+  }
+  return next;
+}
+
+export function searchPath(params: SearchParams, models: SearchModels, page: number) {
+  return `/knowledge/search${query({ ...params, ...searchModelParams(models), page, page_size: searchPageSize })}`;
+}
+
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
-export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; semantic: boolean; neighbors: boolean }) {
-  // The server's default is semantic on; only turning it off is sent. Neighbors are off unless sent.
-  const { semantic, neighbors, ...rest } = params;
+export function useSearch(params: SearchParams, models: SearchModels) {
   return useInfiniteQuery({
-    queryKey: ['knowledge', 'search', params],
-    queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...rest, semantic: semantic ? undefined : 'false', neighbors: neighbors ? 'true' : undefined, page: pageParam, page_size: searchPageSize })}`),
+    queryKey: ['knowledge', 'search', models, params],
+    queryFn: ({ pageParam, signal }) => api<SearchResponse>(searchPath(params, models, pageParam), { signal }),
     initialPageParam: 1,
     getNextPageParam: (last, all) => (last.items.length > 0 && all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.length + 1 : undefined),
     enabled: params.q.trim() !== '',
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => previous?.queryKey[2] === models ? data : undefined,
   });
 }
 
@@ -389,12 +416,7 @@ async function uploadDocuments(input: { files: File[]; type: DocType | ''; owner
   }
   if (input.type) form.append('type', input.type);
   if (input.owner.trim()) form.append('owner', input.owner.trim());
-  let response: Response;
-  try {
-    response = await fetch('/api/v1/knowledge/documents', { method: 'POST', body: form, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, '', 'network.unreachable');
-  }
+  const response = await sessionFetch('/api/v1/knowledge/documents', { method: 'POST', body: form, credentials: 'same-origin' });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw apiError(response.status, payload);
   return payload as ImportResponse;

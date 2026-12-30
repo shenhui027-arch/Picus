@@ -47,7 +47,7 @@ function useSeries(query: string, range: TimeRange) {
     }
     return samples(range, data);
   }, [result.data, result.isPlaceholderData, range]);
-  return { points, loading: result.isLoading, failed: result.isError,
+  return { points, query: result, loading: result.isLoading, failed: result.isError,
     refetch: result.refetch, partial: !!result.data?.warnings?.length, enabled: !!query };
 }
 

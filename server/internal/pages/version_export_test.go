@@ -19,6 +19,19 @@ func exportWire(t *testing.T, v any) string {
 	return string(b)
 }
 
+func TestVersionExportRankingKeepsOnlyPublicScope(t *testing.T) {
+	p := newExportProjection(nil)
+	got := p.ranking(map[string]any{
+		"requested_scope":  map[string]any{"namespace": "shop", "environment": "prod", "private": "hidden"},
+		"scoped":           map[string]any{"namespace": "shop", "query": "hidden"},
+		"scope_unverified": true,
+	})
+	if got["scope_unverified"] != true || record(got["requested_scope"])["environment"] != "prod" ||
+		record(got["scoped"])["namespace"] != "shop" || strings.Contains(exportWire(t, got), "hidden") {
+		t.Fatalf("unexpected exported scope: %v", got)
+	}
+}
+
 func TestVersionExportPublicSourceLabels(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "locales", "zh-CN", "reports.json"))
 	if err != nil {
@@ -395,6 +408,40 @@ func TestVersionExportEvidenceNumbersDoNotMergeDisplaySources(t *testing.T) {
 		if source.Meta.Title != expected || source.Ref != snapshot.Sources[i].Ref || out.Snapshot.Blocks[i].Refs[0] != source.Ref {
 			t.Fatalf("incorrect source association at %d: %+v", i, source)
 		}
+	}
+}
+
+func TestVersionExportFrozenProvenance(t *testing.T) {
+	s := Snapshot{}
+	for i, p := range []*FigureProvenance{
+		{Origin: "model", Verification: "unverified", OriginalCount: 10, DisplayedCount: 8},
+		{Origin: "source", Verification: "verified", OriginalCount: 10, DisplayedCount: 10, EvidenceRef: "m42:E4"},
+		{Origin: "source", Verification: "verified", EvidenceRef: "PRIVATE_BAD_REF"},
+		{Origin: "model", Verification: "verified", EvidenceRef: "E4"},
+		{Origin: "PRIVATE_ORIGIN", Verification: "PRIVATE_STATE"},
+		nil,
+	} {
+		ref := fmt.Sprintf("display:ui-%d", i)
+		s.Sources = append(s.Sources, Source{Ref: ref, Kind: "show_ui", Meta: &SourceMeta{
+			Provenance: p, Query: "PRIVATE_QUERY", Title: "PRIVATE_TITLE",
+		}})
+		s.Blocks = append(s.Blocks, ResolvedBlock{Type: "chart", State: "ok", Refs: []string{ref}, Truncated: i == 0, Data: map[string]any{
+			"kind": "bar", "categories": []map[string]any{{"label": "api", "value": 7}},
+			"binding": map[string]any{"ref": "E4", "row_keys": []string{"PRIVATE_HASH"}},
+		}})
+	}
+	view := makeVersionExport(pageDetail{Snapshot: s}, time.Now(), "UTC").Snapshot
+	if wire := exportWire(t, view); strings.Contains(wire, "PRIVATE_") || !view.Blocks[0].Truncated {
+		t.Fatalf("export changed scope or exposed private metadata: %s", wire)
+	}
+	for i, src := range view.Sources {
+		p := src.Meta.Provenance
+		if i < 2 && (p == nil || *p != *s.Sources[i].Meta.Provenance) || i >= 2 && p != nil {
+			t.Fatalf("incorrect verification for source %d: %+v", i, p)
+		}
+	}
+	if view.Sources[0].Meta.Title != "" || view.Sources[1].Meta.Title != "m42:E4" || view.Sources[2].Meta.Title != "" || view.Sources[5].Meta.Title != "E4" {
+		t.Fatal("confused old public references with verified evidence")
 	}
 }
 

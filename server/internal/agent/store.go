@@ -69,7 +69,7 @@ func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) err
 	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
-	parts, err := json.Marshal(storedUsageContext{res.ContextParts, res.cacheReadComplete})
+	parts, err := json.Marshal(storedUsageContext{res.ContextParts, res.cacheReadComplete, &res.UsageCoverage})
 	if err != nil {
 		return fmt.Errorf("finish agent run: %w", err)
 	}
@@ -165,11 +165,18 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 		        (tool_calls, input_tokens, output_tokens, cache_read_tokens, ended_at, context_parts) = (
 		            SELECT count(*) FILTER (WHERE kind = 'tool'), COALESCE(sum(input_tokens), 0),
 		                   COALESCE(sum(output_tokens), 0), sum(cache_read_tokens),
-	                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at),
-	                   agent_runs.context_parts || jsonb_build_object('cache_read_complete',
-	                       COALESCE(bool_and(cache_read_tokens IS NOT NULL AND
-	                           (context_parts->'cache_read_complete') IS NOT DISTINCT FROM 'true'::jsonb)
-	                           FILTER (WHERE input_tokens > 0), false))
+		                   COALESCE(max(started_at + duration_ms * interval '1 millisecond'), agent_runs.started_at),
+		                   agent_runs.context_parts || jsonb_build_object('cache_read_complete',
+		                       COALESCE(bool_and(cache_read_tokens IS NOT NULL AND
+		                           (context_parts->'cache_read_complete') IS NOT DISTINCT FROM 'true'::jsonb)
+		                           FILTER (WHERE input_tokens > 0), false),
+		                       'usage_coverage', jsonb_build_object(
+		                           'reported_calls', COALESCE(sum(COALESCE((context_parts #>> '{usage_coverage,reported_calls}')::bigint,
+		                               CASE WHEN input_tokens > 0 THEN 1 ELSE 0 END)) FILTER (WHERE kind = 'model'), 0),
+		                           'missing_calls', COALESCE(sum(COALESCE((context_parts #>> '{usage_coverage,missing_calls}')::bigint,
+		                               CASE WHEN input_tokens > 0 THEN 0 ELSE 1 END)) FILTER (WHERE kind = 'model'), 0),
+		                           'estimated_input_tokens', COALESCE(sum((context_parts #>> '{usage_coverage,estimated_input_tokens}')::bigint)
+		                               FILTER (WHERE kind = 'model'), 0)))
 		              FROM agent_steps WHERE run_id = agent_runs.id)
 		  WHERE status = 'running'`,
 		StopInterrupted, reason); err != nil {
@@ -371,10 +378,11 @@ func scanStep(row pgx.Row) (Step, error) {
 		return s, err
 	}
 	if contextParts != nil {
-		u.ContextParts = &ContextParts{}
-		if err := json.Unmarshal(contextParts, u.ContextParts); err != nil {
+		var stored storedUsageContext
+		if err := json.Unmarshal(contextParts, &stored); err != nil {
 			return s, err
 		}
+		u.ContextParts, u.cacheReadComplete, u.UsageCoverage = &stored.ContextParts, stored.CacheReadComplete, stored.UsageCoverage
 	}
 	if args != nil {
 		s.Arguments = json.RawMessage(*args)

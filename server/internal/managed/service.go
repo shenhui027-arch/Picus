@@ -80,14 +80,14 @@ func (m *Module) RecordChange(ctx context.Context, tx pgx.Tx, kind, actor string
 	if actor == "" {
 		actor = "system"
 	}
-	rows, err := tx.Query(ctx, `SELECT t.id, t.version, COALESCE(u.id, 0)
+	rows, err := tx.Query(ctx, `SELECT t.id, t.version, COALESCE(u.id, 0), COALESCE(u.delegation_epoch, 0)
 		FROM managed_advance_targets($1) t LEFT JOIN users u ON u.username = NULLIF($2, 'system')`, kind, actor)
 	if err != nil {
 		return err
 	}
 	args, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (reconcileArgs, error) {
 		a := reconcileArgs{Actor: actor}
-		err := row.Scan(&a.TargetID, &a.Version, &a.ActorID)
+		err := row.Scan(&a.TargetID, &a.Version, &a.ActorID, &a.DelegationEpoch)
 		return a, err
 	})
 	if err != nil {
@@ -152,6 +152,25 @@ func (m *Module) proposeVersion(ctx context.Context, targetID int64, requester a
 
 	var delivery Delivery
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		// File reloads have no user grant. Changes bound to a user carry
+		// that user's epoch across the durable reconciliation queue.
+		if manual || requester.ID != 0 {
+			role := "admin"
+			if expected != nil {
+				role = "operator"
+			}
+			allowed, err := requester.CanDelegate(ctx, tx, role)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				if manual {
+					return refusal(http.StatusForbidden, "managed.forbidden", "没有权限发起下发")
+				}
+				return auth.AuditDetailIn(ctx, tx, "system", "managed.delivery.cancel", fmt.Sprintf("managed_target:%d", targetID),
+					map[string]any{"reason": "user_revoked", "requested_by": actor, "kind": kind, "desired_version": version})
+			}
+		}
 		var deviceID, currentVersion int64
 		var autoApprove, enabled bool
 		err := tx.QueryRow(ctx, `SELECT device_id, auto_approve, enabled, desired_version FROM managed_targets WHERE id = $1 FOR UPDATE`,
@@ -274,6 +293,33 @@ func auditSupersededIn(ctx context.Context, tx pgx.Tx, actor, kind string, devic
 	return nil
 }
 
+// WithdrawDeliveriesOf cancels queued approvals under the same row lock as
+// execute. The decision remains visible, but the sealed payload is discarded.
+func WithdrawDeliveriesOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx, `UPDATE managed_deliveries d
+		SET status = 'cancelled', result_code = 'user_revoked', sealed = NULL, finished_at = now()
+		FROM managed_targets t WHERE d.target_id = t.id AND d.status IN ('pending', 'approved')
+		AND (d.requested_by_id = (SELECT id FROM users WHERE username=$1)
+			OR (d.requested_by_id IS NULL AND d.requested_by <> 'system' AND d.requested_by = $1)
+			OR (d.status = 'approved' AND NOT d.auto_approved AND d.decided_by = $1))
+		RETURNING d.id, d.target_id, t.kind, t.device_id, d.requested_by, d.decided_by`, username)
+	if err != nil {
+		return err
+	}
+	deliveries, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[Delivery])
+	if err != nil {
+		return err
+	}
+	for _, d := range deliveries {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "managed.delivery.cancel", fmt.Sprintf("managed_delivery:%d", d.ID),
+			map[string]any{"kind": d.Kind, "device_id": d.DeviceID, "target_id": d.TargetID, "reason": "user_revoked",
+				"revoked_user": username, "requested_by": d.RequestedBy, "approved_by": d.DecidedBy}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DecideApproval translates the approval center's ID and refusals. Both entry points use decide.
 func (m *Module) DecideApproval(ctx context.Context, approvalID int64, user auth.User, approve bool, note string) error {
 	if !user.Can("admin") {
@@ -318,9 +364,16 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	var delivery Delivery
 	var stale bool
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		allowed, err := user.CanDelegate(ctx, tx, "admin")
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return refusal(http.StatusForbidden, "managed.forbidden", "没有权限审批下发")
+		}
 		var enabled bool
 		var version int64
-		err := tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled, &version)
+		err = tx.QueryRow(ctx, `SELECT enabled, desired_version FROM managed_targets WHERE id = $1 FOR SHARE`, targetID).Scan(&enabled, &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refusal(http.StatusNotFound, "managed.not_found", "下发记录不存在")
 		}
@@ -392,7 +445,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 }
 
 func (m *Module) MayDecide(d Delivery, user auth.User) bool {
-	return d.Status == StatusPending && user.Can("admin") && (!d.requestedBy(user) || m.selfApproval())
+	return d.Status == StatusPending && !user.MustChangePassword && user.Can("admin") && (!d.requestedBy(user) || m.selfApproval())
 }
 
 func (d Delivery) requestedBy(user auth.User) bool {

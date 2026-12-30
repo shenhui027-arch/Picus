@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, apiError } from '../../../lib/api';
+import { api, ApiError, apiError, sessionFetch, sessionForWrite, sessionGenerationHeader } from '../../../lib/api';
 import { fromWire, toQuery } from './rawpath';
 
 /**
@@ -210,12 +210,15 @@ export function reasonOf(error: ApiError): string {
  * Sends a file to `path` (the full remote path of the new file). The body is the File itself, so the
  * browser sends its Content-Length and streams it from disk. Resolves to the recorded transfer.
  */
-export function uploadFile(id: number, path: string, file: File, overwrite: boolean, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<Transfer> {
+export async function uploadFile(id: number, path: string, file: File, overwrite: boolean, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<Transfer> {
+  const generation = await sessionForWrite();
+  if (signal.aborted) throw new TransferError('cancelled');
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/v1${base(id)}/upload?path=${toQuery(path)}${overwrite ? '&overwrite=true' : ''}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (generation) xhr.setRequestHeader(sessionGenerationHeader, generation);
     xhr.upload.onprogress = event => onProgress({ loaded: event.loaded, total: event.lengthComputable ? event.total : file.size });
     xhr.onload = () => {
       let payload: unknown = null;
@@ -240,7 +243,7 @@ export function uploadFile(id: number, path: string, file: File, overwrite: bool
 export async function downloadFile(id: number, path: string, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<{ blob: Blob; transferId: number | null }> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${base(id)}/download?path=${toQuery(path)}`, { credentials: 'same-origin', signal });
+    response = await sessionFetch(`/api/v1${base(id)}/download?path=${toQuery(path)}`, { credentials: 'same-origin', signal });
   } catch {
     throw new TransferError(signal.aborted ? 'cancelled' : 'network');
   }

@@ -52,6 +52,29 @@ async function renderLogs(client: QueryClient, search = '') {
   );
 }
 
+it('keeps partial scope distinct from a shard error and never claims an exact total or a verified empty result', async () => {
+  const client = new QueryClient();
+  const source = 'elasticsearch';
+  client.setQueryData(['telemetry', 'config'], {
+    default_log_source: source, log_sources: [{ kind: source, name: 'Elasticsearch' }], explore: {},
+  });
+  const query = { source, service: '', environment: 'prod', level: '', trace_id: '', host: '', indices: [], keyword: '', order: 'desc' };
+  const key = ['telemetry', 'logs', 'structured', source, query, 100, 400, 0, 200, ''];
+  const coverage = { complete: false, status: 'partial', shards_successful: 3, shards_total: 3, shards_failed: 0 } as const;
+  const url = '&source=elasticsearch&environment=prod';
+  for (const items of [[], [{ time: 130000, line: 'verified row', service: 'shop', level: 'error', labels: {} }]]) {
+    const page = { items, total: items.length, hits_total: 962, limit: 200, coverage };
+    client.setQueryData(key, page);
+    const html = await renderLogs(client, url);
+    expect(html).toContain(items.length ? telemetryZh.logs.coverage.partialTitle : telemetryZh.logs.coverage.unverifiedEmpty);
+    expect(html).not.toContain(telemetryZh.logs.coverage.partialShardsTitle);
+    expect(html).not.toContain(telemetryZh.logs.coverage.verifiedZeroTitle);
+    expect(html).not.toContain('962');
+    if (items.length) expect(html).toContain('verified row');
+    expect(classifyLogState({ ...page, coverage: { ...coverage, timed_out: true } }, null)).toBe('timeout');
+  }
+});
+
 it('offers one configuration action for missing Loki, keeping a local aggregation failure away from successful rows', async () => {
   const client = new QueryClient();
   client.setQueryData(['telemetry', 'config'], { log_sources: [], explore: {} });

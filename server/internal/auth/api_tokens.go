@@ -31,6 +31,7 @@ var (
 	ErrInvalidAPITokenName   = errors.New("invalid API token name")
 	ErrInvalidAPITokenScope  = errors.New("invalid API token scope")
 	ErrInvalidAPITokenExpiry = errors.New("invalid API token expiry")
+	ErrAPITokenIssuer        = errors.New("administrator can no longer issue API tokens")
 	ErrInvalidAPIToken       = errors.New("no valid API token")
 	ErrAPITokenScope         = errors.New("API token scope does not allow this route")
 	ErrAPITokenNotFound      = errors.New("API token does not exist or was already revoked")
@@ -90,7 +91,15 @@ func (s *Service) CreateAPIToken(ctx context.Context, actor User, name string, s
 	token := APITokenPrefix + salt + "." + secret
 	var row APIToken
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO readonly_api_tokens (name, salt, token_hash, created_by, scopes, expires_at)
+		// Serialize issuance with the account changes that revoke the creator's tokens.
+		allowed, err := actor.CanDelegate(ctx, tx, "admin")
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrAPITokenIssuer
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO readonly_api_tokens (name, salt, token_hash, created_by, scopes, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+apiTokenColumns,
 			name, salt, hashToken(token), actor.Username, scopes, expiresAt,
 		).Scan(&row.ID, &row.Name, &row.CreatedBy, &row.Scopes, &row.CreatedAt, &row.ExpiresAt, &row.LastUsedAt, &row.RevokedAt)

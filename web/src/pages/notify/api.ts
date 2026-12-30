@@ -8,6 +8,25 @@ export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test' | 'work
 
 export type EmailSecurity = 'none' | 'starttls' | 'tls';
 
+/** Shared by channel history, individual deliveries and workflow receipts. */
+export interface DeliveryResult {
+  status: DeliveryStatus;
+  error: string;
+  error_code?: string;
+  error_params?: Record<string, unknown> | null;
+}
+
+/** The wire status is shared with true skips, which never started sending. */
+export function isUnconfirmedDelivery(delivery: DeliveryResult) {
+  return delivery.status === 'skipped' && delivery.error_code === 'notify.delivery_unknown';
+}
+
+export interface DeliveryState extends DeliveryResult {
+  id: number;
+  channel: string;
+  recipient: string;
+}
+
 /** An email channel's settings; the password travels as the channel's `secret` and is never sent back. */
 export interface EmailSettings {
   host: string;
@@ -33,12 +52,12 @@ export interface Channel {
   credentials_ok: boolean;
   created_at: string;
   updated_at: string;
-  last_delivery: { status: DeliveryStatus; event: DeliveryEvent; at: string; error: string } | null;
+  last_delivery: (DeliveryResult & { event: DeliveryEvent; at: string }) | null;
   /** An email channel's settings, without the password; absent for other kinds or undecryptable credentials. */
   email?: EmailSettings;
 }
 
-export interface Delivery {
+export interface Delivery extends DeliveryResult {
   id: number;
   channel_id: number;
   channel_name: string;
@@ -47,9 +66,19 @@ export interface Delivery {
   event: DeliveryEvent;
   incident_id: number | null;
   title: string;
-  status: DeliveryStatus;
   attempts: number;
-  error: string;
+  delivery_key?: string;
+  duplicate_risk?: boolean;
+  attempt_history?: {
+    number: number;
+    started_at: string;
+    finished_at?: string;
+    outcome: 'sending' | 'sent' | 'failed' | 'unknown';
+    error_code?: string;
+    http_status?: number;
+  }[];
+  retry_blocked?: boolean;
+  retry_blocked_reason?: string;
   created_at: string;
   sent_at: string | null;
 }
@@ -105,6 +134,8 @@ export interface DeliveryDailyPoint {
   digested: number;
   muted: number;
   skipped: number;
+  /** Older summaries include unconfirmed deliveries in skipped. */
+  unknown?: number;
   avg_latency_ms: number | null;
 }
 
@@ -115,6 +146,7 @@ export interface ChannelDeliverySummary {
   total: number;
   sent: number;
   failed: number;
+  unknown?: number;
   success_rate: number | null;
 }
 
@@ -147,6 +179,12 @@ function useNotifyMutation<Input, Output>(request: (input: Input) => Promise<Out
   return useMutation({
     mutationFn: request,
     onSuccess: () => client.invalidateQueries({ queryKey: ['notify'] }),
+    onError: error => {
+      // A stale retry can discover a revoked target, a late receipt or another attempt.
+      if (error instanceof ApiError && (error.code === 'notify.retry_forbidden' || error.code === 'notify.not_failed' || error.code === 'notify.retry_confirmation_required')) {
+        return client.invalidateQueries({ queryKey: ['notify'] });
+      }
+    },
   });
 }
 
@@ -163,4 +201,4 @@ export const useTestChannel = (id: number) =>
   useNotifyMutation(() => api<Delivery>(`/notify/channels/${id}/test`, { method: 'POST', body: {} }));
 
 export const useRetryDelivery = (id: number) =>
-  useNotifyMutation(() => api<Delivery>(`/notify/deliveries/${id}/retry`, { method: 'POST', body: {} }));
+  useNotifyMutation((body: { confirmed_attempts?: number }) => api<Delivery>(`/notify/deliveries/${id}/retry`, { method: 'POST', body }));

@@ -8,8 +8,6 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"picus/internal/auth"
 	"picus/internal/jobs"
 )
@@ -50,10 +48,14 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 	if !locked {
 		return result, nil
 	}
-	defer m.unlockIndex(conn)
+	defer func() {
+		if conn != nil {
+			m.unlockIndex(conn)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	spaces, err := m.loadSpaces(ctx)
+	spaces, err := loadSpaces(ctx, conn)
 	if err != nil {
 		return result, err
 	}
@@ -74,7 +76,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 		needsRebuild := false
 		step := "collect_unused_vectors"
 		err = func() error {
-			check.Collected, err = collectIndexBatches(workCtx, conn, `
+			check.Collected, err = conn.collectIndexBatches(workCtx, `
 			DELETE FROM knowledge_embeddings WHERE space_id = $1 AND embed_key IN (
 			 SELECT e.embed_key FROM knowledge_embeddings e WHERE e.space_id = $1
 			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.embed_key = e.embed_key)
@@ -83,7 +85,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 				return fmt.Errorf("collect unused vectors: %w", err)
 			}
 			step = "collect_unused_embedding_failures"
-			if _, err := collectIndexBatches(workCtx, conn, `
+			if _, err := conn.collectIndexBatches(workCtx, `
 			DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND embed_key IN (
 			 SELECT f.embed_key FROM knowledge_embedding_failures f WHERE f.space_id = $1
 			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.embed_key = f.embed_key)
@@ -91,7 +93,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 				return fmt.Errorf("collect unused embedding failures: %w", err)
 			}
 			step = "remove_wrong_dimensions"
-			check.BadDimensions, err = collectIndexBatches(workCtx, conn, `DELETE FROM knowledge_embeddings
+			check.BadDimensions, err = conn.collectIndexBatches(workCtx, `DELETE FROM knowledge_embeddings
 			WHERE space_id = $1 AND embed_key IN (SELECT embed_key FROM knowledge_embeddings
 			 WHERE space_id = $1 AND cardinality(embedding) <> $2 LIMIT 5000)`, sp.ID, sp.Dimensions)
 			if err != nil {
@@ -110,7 +112,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 				}
 			}
 			step = "sample_embedding_keys"
-			check.KeyMismatches, err = m.sampleEmbeddingKeys(workCtx, conn, sp.ID)
+			check.KeyMismatches, err = conn.sampleEmbeddingKeys(workCtx, sp.ID)
 			return err
 		}()
 		if err != nil {
@@ -119,16 +121,25 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 			}
 			check.Incomplete = true
 			m.log.Warn("knowledge index maintenance incomplete", "space_id", sp.ID, "step", step, "error", err)
+			// An interrupted statement can close the session and drop its lock. Give it
+			// back before reacquiring the lock within the remaining reporting budget.
+			if ctx.Err() == nil && conn.Conn.Conn().IsClosed() {
+				m.unlockIndex(conn)
+				conn, _, err = m.lockIndex(ctx, true)
+				if err != nil {
+					return result, err
+				}
+			}
 		}
 		raw, err := json.Marshal(check)
 		if err != nil {
 			return result, fmt.Errorf("encode index maintenance: %w", err)
 		}
-		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2 WHERE id = $1`, sp.ID, raw); err != nil {
+		if _, err := conn.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2 WHERE id = $1`, sp.ID, raw); err != nil {
 			return result, fmt.Errorf("record index maintenance: %w", err)
 		}
 		if needsRebuild {
-			if err := m.queueVectorIndex(ctx, sp.ID); err != nil {
+			if err := m.queueVectorIndex(ctx, conn, sp.ID); err != nil {
 				return result, fmt.Errorf("queue vector index repair: %w", err)
 			}
 		}
@@ -141,7 +152,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 	return result, nil
 }
 
-func collectIndexBatches(ctx context.Context, conn *pgxpool.Conn, query string, args ...any) (int64, error) {
+func (conn *indexSession) collectIndexBatches(ctx context.Context, query string, args ...any) (int64, error) {
 	var collected int64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -161,7 +172,7 @@ func collectIndexBatches(ctx context.Context, conn *pgxpool.Conn, query string, 
 
 // Bounding each random seek to its own segment prevents sparse spaces from rescanning the
 // remaining table. Small libraries are inspected fully, including gaps left by deleted chunks.
-func (m *Module) sampleEmbeddingKeys(ctx context.Context, conn *pgxpool.Conn, spaceID int64) (int64, error) {
+func (conn *indexSession) sampleEmbeddingKeys(ctx context.Context, spaceID int64) (int64, error) {
 	var lo, hi, count int64
 	if err := conn.QueryRow(ctx, `SELECT coalesce(min(id), 0), coalesce(max(id), 0),
 		(SELECT count(*) FROM (SELECT 1 FROM knowledge_chunks LIMIT 101) limited)

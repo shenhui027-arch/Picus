@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"reflect"
 	"slices"
@@ -32,12 +33,46 @@ type headerDiff struct {
 }
 
 type blockChange struct {
-	Key         string         `json:"key"`
-	Changes     []string       `json:"changes"`
-	Before      *ResolvedBlock `json:"before,omitempty"`
-	After       *ResolvedBlock `json:"after,omitempty"`
-	BeforeIndex *int           `json:"before_index,omitempty"`
-	AfterIndex  *int           `json:"after_index,omitempty"`
+	Key         string     `json:"key"`
+	Changes     []string   `json:"changes"`
+	Before      *diffBlock `json:"before,omitempty"`
+	After       *diffBlock `json:"after,omitempty"`
+	BeforeIndex *int       `json:"before_index,omitempty"`
+	AfterIndex  *int       `json:"after_index,omitempty"`
+}
+
+type diffBlock struct {
+	ResolvedBlock
+	Provenance *FigureProvenance `json:"provenance,omitempty"`
+}
+
+// Attach only the public description of a visible figure, never the source
+// record or the binding used to link rows in the interactive report.
+func visibleDiffBlocks(s Snapshot, hide func(ResolvedBlock) bool) []diffBlock {
+	blocks := slices.DeleteFunc(slices.Clone(s.Blocks), hide)
+	projectVisibleTables(blocks, nil)
+	figures := make(map[string]*FigureProvenance)
+	for _, source := range s.Sources {
+		if source.Kind == "show_ui" && source.Meta != nil && source.Meta.Provenance != nil {
+			figures[source.Ref] = exportFigureProvenance(*source.Meta.Provenance)
+		}
+	}
+	out := make([]diffBlock, len(blocks))
+	for i, b := range blocks {
+		if data := record(b.Data); b.Type == "chart" && data["binding"] != nil {
+			view := maps.Clone(data)
+			delete(view, "binding")
+			b.Data = view
+		}
+		out[i].ResolvedBlock = b
+		for _, ref := range b.Refs {
+			if !b.Hidden && strings.HasPrefix(ref, "display:") {
+				out[i].Provenance = figures[ref]
+				break
+			}
+		}
+	}
+	return out
 }
 
 func compareVersions(before, after pageDetail) versionDiff {
@@ -63,11 +98,9 @@ func compareVersions(before, after pageDetail) versionDiff {
 	// Drop a key on both sides if access to either version hides that block. Compare the
 	// order of shared blocks so inserting or deleting a block doesn't report unrelated moves.
 	hideBlock := func(b ResolvedBlock) bool { return before.hiddenBlocks[b.Key] || after.hiddenBlocks[b.Key] }
-	left := slices.DeleteFunc(slices.Clone(before.Snapshot.Blocks), hideBlock)
-	right := slices.DeleteFunc(slices.Clone(after.Snapshot.Blocks), hideBlock)
-	projectVisibleTables(left, nil)
-	projectVisibleTables(right, nil)
-	positions := func(blocks []ResolvedBlock) map[string]int {
+	left := visibleDiffBlocks(before.Snapshot, hideBlock)
+	right := visibleDiffBlocks(after.Snapshot, hideBlock)
+	positions := func(blocks []diffBlock) map[string]int {
 		out := make(map[string]int, len(blocks))
 		for i, b := range blocks {
 			out[b.Key] = i
@@ -187,10 +220,20 @@ func replaceDiffText(node any, path []string, entry Interpolation) any {
 
 type diffMeasurement struct{ dimension, value string }
 
+func diffReading(value any, unit string, raw any, original string) any {
+	if n, ok := numberValue(raw); ok && original != "" && value != nil {
+		return diffNumber(n, original)
+	}
+	return diffNumber(value, unit)
+}
+
 func diffNumber(v any, unit string) any {
 	n, ok := v.(float64)
 	if !ok || unit == "" {
 		return v
+	}
+	if unit == "pct" || unit == "percent" {
+		unit = "%" // Legacy report labels for percentages, not fractions.
 	}
 	scale, ok := unitScales[unit]
 	if !ok {
@@ -221,30 +264,37 @@ func normalizeDiff(node any, inheritedUnit string) any {
 			delete(node, field)
 		}
 		unit := cmp.Or(str(node["unit"]), inheritedUnit)
-		original := cmp.Or(str(node["original_unit"]), unit)
-		if raw, ok := node["original_value"]; ok {
-			node["value"] = diffNumber(raw, original)
-		} else if value, ok := node["value"]; ok {
-			node["value"] = diffNumber(value, unit)
+		original := str(node["original_unit"])
+		if value, ok := node["value"]; ok {
+			node["value"] = diffReading(value, unit, node["original_value"], original)
 		}
-		points, pointsOK := node["original_points"]
-		pointUnit := original
-		if !pointsOK {
-			points, pointUnit = node["points"], unit
-		}
-		if pointUnit != "" {
-			for _, point := range list(points) {
-				if pair := list(point); len(pair) == 2 {
-					pair[1] = diffNumber(pair[1], pointUnit)
+		// The visible series determines sample membership and gaps. Only a
+		// matching frozen sample can supply a more precise original value.
+		originals := list(node["original_points"])
+		for i, point := range list(node["points"]) {
+			pair := list(point)
+			if len(pair) != 2 || pair[1] == nil {
+				continue
+			}
+			var raw any
+			if i < len(originals) {
+				sample := list(originals[i])
+				if at, ok := numberValue(pair[0]); ok && len(sample) == 2 && sample[0] == at {
+					raw = sample[1]
 				}
 			}
+			pair[1] = diffReading(pair[1], unit, raw, original)
 		}
-		if pointsOK {
-			node["points"] = points
-		}
-		if node["axis_units"] != nil {
+		if axes := list(node["axis_units"]); len(axes) == 2 {
 			for _, value := range list(node["series"]) {
 				series := record(value)
+				if series != nil && str(series["unit"]) == "" {
+					axis := 0
+					if count(series["axis"]) == 1 {
+						axis = 1
+					}
+					series["unit"] = str(axes[axis])
+				}
 				if label, ok := strings.CutSuffix(str(series["label"]), " ("+str(series["unit"])+")"); ok {
 					series["label"] = label
 				}

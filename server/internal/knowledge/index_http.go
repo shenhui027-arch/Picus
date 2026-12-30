@@ -130,14 +130,10 @@ type indexPending struct {
 	LastAt      *time.Time     `json:"last_at,omitempty"`
 }
 
-func (m *Module) spaceCounts(ctx context.Context, id int64) (indexCounts, error) {
-	return m.sourceCounts(ctx, id, "")
-}
-
 // The totals and each source use the same retry rules.
-func (m *Module) sourceCounts(ctx context.Context, id int64, source string) (indexCounts, error) {
+func indexSourceCounts(ctx context.Context, db knowledgeDB, id int64, source string) (indexCounts, error) {
 	var counts indexCounts
-	err := m.store.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		WITH scoped AS (
 		 SELECT c.embed_key
 		   FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
@@ -168,7 +164,7 @@ func (m *Module) indexSources(ctx context.Context, activeID int64, countPending 
 		var counts indexCounts
 		var err error
 		if countPending {
-			counts, err = m.sourceCounts(ctx, activeID, sources[i].Source)
+			counts, err = indexSourceCounts(ctx, m.store.pool, activeID, sources[i].Source)
 		} else if activeID != 0 {
 			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings e WHERE e.space_id = $1
 				AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
@@ -192,7 +188,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	} else {
 		status.Extension = vectorSupport{Reason: "extension_missing", Command: "CREATE EXTENSION vector;"}
 	}
-	spaces, err := m.loadSpaces(ctx)
+	spaces, err := loadSpaces(ctx, m.store.pool)
 	if err != nil {
 		return status, err
 	}
@@ -212,7 +208,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	for _, sp := range spaces {
 		fillable := false
 		if m.models != nil && configErr == nil {
-			_, fillable = m.embedderFor(ctx, sp, cfg)
+			_, fillable = m.embedderFor(ctx, nil, sp, cfg)
 			if sameSnapshot(sp, cfg) && sameProvider(sp, cfg) {
 				configuredSpace = true
 			}
@@ -220,7 +216,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		var counts indexCounts
 		// A fingerprint pause must leave the backlog visible until an administrator accepts it.
 		if fillable || sp.FingerprintMismatchAt != nil && (sp.State == "active" || sp.State == "building") {
-			counts, err = m.spaceCounts(ctx, sp.ID)
+			counts, err = indexSourceCounts(ctx, m.store.pool, sp.ID, "")
 		} else {
 			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings WHERE space_id = $1`, sp.ID).Scan(&counts.Indexed)
 		}
@@ -343,7 +339,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	}
 	activeModelChanged := false
 	if configErr == nil && active != nil && (!sameSnapshot(active.embeddingSpace, cfg) || !sameProvider(active.embeddingSpace, cfg)) {
-		_, ownErr := m.configForSpace(ctx, active.embeddingSpace, cfg)
+		_, ownErr := m.configForSpace(ctx, nil, active.embeddingSpace, cfg)
 		activeModelChanged = ownErr != nil
 	}
 	switch {
@@ -487,7 +483,7 @@ func (m *Module) retryIndex(ctx context.Context, actor string, id *int64) error 
 		return err
 	}
 	defer m.unlockIndex(conn)
-	tx, err := m.store.pool.Begin(ctx)
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin embedding retry: %w", err)
 	}

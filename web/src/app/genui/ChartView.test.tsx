@@ -72,15 +72,20 @@ it('keeps close readings distinct in the ranking without printing the source bes
 it('preserves sample times and gaps in snapshot sparklines', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
-  const html = renderToStaticMarkup(
+  const draw = (sampling?: 'irregular') => renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <Sparkline query="up" unit="pct" evidence={{
         query: 'up', source: 'test', start: 0, end: 900,
-        items: [{ labels: {}, points: [[90000, 2], [180000, 3], [270000, null], [630000, 1], [900000, 0.001]] }],
+        items: [{ sampling, labels: {}, points: [[90000, 2], [180000, 3], [270000, null], [630000, 1], [900000, 0.001]] }],
       }} />
     </I18nextProvider>,
   );
-  expect(html).toMatch(/d="M12\.0,[\d.]+L24\.0,[\d.]+M84\.0,[\d.]+L120\.0,[\d.]+"/);
+  const html = draw();
+  // A gap in a legacy snapshot isn't evidence of a steady series. The isolated
+  // readings still render at the original timestamps as individual dots.
+  expect(html).toMatch(/d="M12\.0,[\d.]+L24\.0,[\d.]+M84\.0,[\d.]+l0,0M120\.0,[\d.]+l0,0"/);
+  // Irregular observations break only at the explicitly absent sample.
+  expect(draw('irregular')).toMatch(/d="M12\.0,[\d.]+L24\.0,[\d.]+M84\.0,[\d.]+L120\.0,[\d.]+"/);
   expect(html.replace(/<[^>]+>/g, '')).toContain('0.00%');
 });
 

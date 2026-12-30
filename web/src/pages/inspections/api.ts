@@ -27,6 +27,15 @@ export interface Counts {
   nodata: number;
 }
 
+/** Device outcomes are distinct from per-check threshold results. */
+export interface RunProgress {
+  requested: number;
+  completed: number;
+  covered: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface Run {
   id: number;
   task_id: number;
@@ -37,7 +46,8 @@ export interface Run {
   started_at: string | null;
   finished_at: string | null;
   counts: Counts;
-  /** Why a failed run failed, as a code; empty when unknown. */
+  /** Unavailable before planning and for older runs. */
+  progress?: RunProgress | null;
 }
 
 export interface Task {
@@ -48,6 +58,7 @@ export interface Task {
   device_ids: number[];
   interval_minutes: number;
   enabled: boolean;
+  archived_at?: string | null;
   next_run_at: string | null;
   created_by: string;
   created_at: string;
@@ -104,6 +115,24 @@ const tasksKey = ['inspections', 'tasks'];
 
 export function useChecks() {
   return useQuery({ queryKey: ['inspections', 'checks'], queryFn: () => api<{ items: Check[] }>('/inspections/checks'), staleTime: Infinity });
+}
+
+interface InspectionTargets {
+  items: { id: number; name: string; status: 'online' | 'offline' }[];
+  next_after: number | null;
+}
+
+export function useInspectionTargets(after: number, search: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['devices', 'inspection-targets', after, search],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ after: String(after), limit: '100' });
+      if (search) params.set('q', search);
+      return api<InspectionTargets>(`/devices/inspection-targets?${params}`, { signal });
+    },
+    enabled,
+    staleTime: 15_000,
+  });
 }
 
 export interface InspectionDailyStat {
@@ -164,6 +193,17 @@ export function useTasks() {
   });
 }
 
+/** Archived tasks are absent from the list but still own their reports. */
+export function useTask(taskID: number | null) {
+  return useQuery({
+    queryKey: [...tasksKey, taskID],
+    queryFn: ({ signal }) => api<Task>(`/inspections/tasks/${taskID}`, { signal }),
+    enabled: taskID !== null,
+    retry: false,
+    refetchInterval: query => active(query.state.data?.last_run) ? 2000 : false,
+  });
+}
+
 export const runsPageSize = 20;
 
 export function useRuns(taskID: number | null, page: number, poll: boolean) {
@@ -203,7 +243,7 @@ function useInspectionMutation<Input, Output>(request: (input: Input) => Promise
 
 export const useCreateTask = () => useInspectionMutation((input: TaskInput) => api<Task>('/inspections/tasks', { method: 'POST', body: input }));
 export const useUpdateTask = (id: number) => useInspectionMutation((input: TaskInput) => api<Task>(`/inspections/tasks/${id}`, { method: 'PUT', body: input }));
-export const useDeleteTask = (id: number) => useInspectionMutation(() => api<void>(`/inspections/tasks/${id}`, { method: 'DELETE' }));
+export const useArchiveTask = (id: number) => useInspectionMutation(() => api<void>(`/inspections/tasks/${id}`, { method: 'DELETE' }));
 export const useRunTask = () => useInspectionMutation((id: number) => api<Run>(`/inspections/tasks/${id}/run`, { method: 'POST', body: {} }));
 export const useConvert = (resultID: number) => useInspectionMutation(() => api<{ incident_id: number }>(`/inspections/results/${resultID}/incident`, { method: 'POST', body: {} }));
 
@@ -212,23 +252,9 @@ export function useToggleTask() {
   const client = useQueryClient();
   type List = { items: Task[]; total: number };
   return useMutation({
-    mutationFn: async ({ task, enabled }: { task: Task; enabled: boolean }) => {
-      let deviceIDs = task.device_ids;
-      if (deviceIDs.length > 0) {
-        const devices = await client.fetchQuery({
-          queryKey: ['devices'],
-          queryFn: () => api<{ items: { id: number }[] }>('/devices'),
-          staleTime: 10_000,
-        }).catch(() => null);
-        if (devices) {
-          const live = new Set(devices.items.map(device => device.id));
-          const valid = deviceIDs.filter(id => live.has(id));
-          // Empty device_ids means "all devices" on the server, so never widen a scoped task to everything when all of its devices were removed.
-          if (valid.length > 0) deviceIDs = valid;
-        }
-      }
-      return api<Task>(`/inspections/tasks/${task.id}`, { method: 'PUT', body: { ...toInput(task), device_ids: deviceIDs, enabled } });
-    },
+    // A device page cannot prove a target was removed. Only an explicit edit changes scope.
+    mutationFn: ({ task, enabled }: { task: Task; enabled: boolean }) =>
+      api<Task>(`/inspections/tasks/${task.id}`, { method: 'PUT', body: { ...toInput(task), enabled } }),
     onMutate: async ({ task, enabled }) => {
       await client.cancelQueries({ queryKey: tasksKey });
       const before = client.getQueryData<List>(tasksKey);

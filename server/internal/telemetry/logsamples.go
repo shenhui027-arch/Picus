@@ -114,12 +114,9 @@ func logSampleContinuations(ctx context.Context, m *Module, query, hostStage str
 		}
 		reads.Go(func() error {
 			head := heads[i]
-			streamSelector := selector
-			if service := head.labels[serviceLabel]; service != "" {
-				streamSelector = overviewServiceSelector(selector, serviceLabel, service)
-			}
+			streamQuery := overviewServiceQuery(selector, serviceLabel, head.labels[serviceLabel])
 			start := time.Unix(0, head.ns)
-			lines, err := readLokiLines(ctx, m, streamSelector+hostStage, timeRange{start, start.Add(2 * time.Second)}, 80, true)
+			lines, err := readLokiLines(ctx, m, streamQuery+hostStage, timeRange{start, start.Add(2 * time.Second)}, 80, true)
 			if err != nil {
 				return nil
 			}
@@ -224,7 +221,7 @@ func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	upstream, hostStage := lokiHostQuery(query)
+	upstream, hostStage := lokiHostQuery(r, query)
 	if order == "peak" {
 		tr, err = m.logPeakSpan(ctx, upstream, tr)
 		if err != nil {

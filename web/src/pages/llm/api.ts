@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { useRef } from 'react';
 import { api, ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
+import type { UsageCoverage } from '../usage/api';
 
 export type Kind = 'anthropic' | 'openai';
 export type Purpose = 'chat' | 'investigation';
@@ -193,6 +194,7 @@ export function useChatModels() {
 export type LlmUsageDays = 7 | 14 | 30;
 
 export interface LlmUsageTotals {
+  usage_coverage?: UsageCoverage;
   runs: number;
   calls: number;
   errors: number;

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -33,6 +34,57 @@ func alertMember(t *testing.T, status int, body string) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+type switchingSources struct{ first, next string }
+
+func (s *switchingSources) Source(string) config.Component {
+	url := s.first
+	s.first = s.next
+	return config.Component{URL: url}
+}
+
+func TestActiveSnapshotEvidence(t *testing.T) {
+	primary := alertMember(t, http.StatusOK, `[{"fingerprint":"fp","startsAt":"2026-11-12T10:00:00Z","status":{"state":"active"}}]`)
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, body       string
+		failed, confirms bool
+	}{
+		{"null is not an empty snapshot", "null", true, false},
+		{"trailing error page", "[]<html>failed</html>", true, false},
+		{"missing identity", `[{"status":{"state":"active"}}]`, true, false},
+		{"missing round", `[{"fingerprint":"fp","status":{"state":"active"}}]`, false, false},
+		{"missing member vote", "[]", false, false},
+		{"pending on one member", `[{"fingerprint":"fp","startsAt":"2026-11-12T10:00:00Z","status":{"state":"unprocessed"}}]`, false, false},
+		{"expired on one member", `[{"fingerprint":"fp","startsAt":"2026-11-12T10:00:00Z","endsAt":"2026-11-12T10:05:00Z","status":{"state":"active"}}]`, false, false},
+		{"suppressed is still firing", `[{"fingerprint":"fp","startsAt":"2026-11-12T10:00:00Z","endsAt":"2026-11-12T10:06:00Z","status":{"state":"suppressed"}}]`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := alertMember(t, http.StatusOK, tc.body)
+			rounds, err := New(sources{url: primary}, []string{peer}).ActiveFingerprints(t.Context())
+			round, ok := rounds.Lookup("fp", at)
+			if (err != nil) != tc.failed || ok == tc.failed || round.ConfirmsActive(at.Add(5*time.Minute)) != tc.confirms {
+				t.Fatalf("round=%+v found=%v err=%v", round, ok, err)
+			}
+		})
+	}
+	t.Run("partial HTTP response is not a successful snapshot", func(t *testing.T) {
+		partial := alertMember(t, http.StatusPartialContent, "[]")
+		if rounds, err := New(sources{url: primary}, []string{partial}).ActiveFingerprints(t.Context()); err == nil || rounds != nil {
+			t.Fatalf("partial response accepted: rounds=%v err=%v", rounds, err)
+		}
+	})
+	t.Run("a snapshot from a replaced source is discarded", func(t *testing.T) {
+		next := alertMember(t, http.StatusOK, "[]")
+		client := New(&switchingSources{first: primary, next: next}, nil)
+		if rounds, err := client.ActiveFingerprints(t.Context()); !errors.Is(err, ErrSourceChanged) || rounds != nil {
+			t.Fatalf("old source accepted: rounds=%v err=%v", rounds, err)
+		}
+		if rounds, err := client.ActiveFingerprints(t.Context()); err != nil || len(rounds) != 0 {
+			t.Fatalf("stable replacement failed: rounds=%v err=%v", rounds, err)
+		}
+	})
 }
 
 func TestActiveFingerprints(t *testing.T) {

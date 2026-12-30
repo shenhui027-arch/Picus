@@ -3,7 +3,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { api } from '../../lib/api';
+import { api, sessionDraft } from '../../lib/api';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Ago,
@@ -561,7 +561,7 @@ export function ListPage() {
         <CopilotDialog
           open={copilotOpen}
           catalog={catalog.data}
-          onApply={draft => void navigate('/workflows/new', { state: { copilotDraft: draft } })}
+          onApply={draft => void navigate('/workflows/new', { state: { copilotDraft: sessionDraft(draft) } })}
           onClose={() => setCopilotOpen(false)}
         />
       )}

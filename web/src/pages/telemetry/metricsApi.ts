@@ -22,6 +22,7 @@ export interface RangeSeries {
 }
 
 interface RangeResult {
+  source: string;
   items: RangeSeries[];
   total: number;
   step: number;
@@ -132,7 +133,16 @@ export const rangeQuery = (query: string, range: TimeRange, refreshSeq = 0) => (
 export const fetchHosts = (range: TimeRange, set: PanelSet) =>
   api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: set.host_label, match: set.host_metric })}`);
 
-const fetchRange = (query: string, range: TimeRange) => api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
+// Keep the actual request and returned source with the samples, including on cache hits.
+// The local version distinguishes responses, even for two completions in the same millisecond.
+let responseSeq = 0;
+const fetchRange = async (query: string, { start, end }: TimeRange) => {
+  const range = { start, end };
+  const result = await api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
+  return { ...result, query, range, version: `${Date.now()}-${++responseSeq}` };
+};
+
+export type RangeReading = Awaited<ReturnType<typeof fetchRange>>;
 
 interface InstantSample {
   labels: Record<string, string>;

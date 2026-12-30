@@ -131,13 +131,70 @@ type ServiceErrorRanking struct {
 
 // RankedService preserves the source precision and the full service identity.
 type RankedService struct {
-	ServiceLabel string  `json:"service_label"`
-	Name         string  `json:"name"`
-	Namespace    string  `json:"namespace"`
-	Environment  string  `json:"environment"`
-	Status       string  `json:"status"`
-	RPS          float64 `json:"rps"`
-	ErrorRate    float64 `json:"error_rate"`
+	TraceMetrics map[string]string `json:"trace_metrics,omitempty"`
+	ServiceLabel string            `json:"service_label"`
+	Name         string            `json:"name"`
+	Namespace    string            `json:"namespace"`
+	Environment  string            `json:"environment"`
+	Status       string            `json:"status"`
+	RPS          float64           `json:"rps"`
+	ErrorRate    float64           `json:"error_rate"`
+}
+
+type serviceOverviewResponse struct {
+	Total int `json:"total"`
+	Items []struct {
+		Name         string               `json:"name"`
+		TraceMetrics map[string]string    `json:"trace_metrics"`
+		Namespace    string               `json:"namespace"`
+		Environment  string               `json:"environment"`
+		Status       string               `json:"status"`
+		ReasonCode   string               `json:"reason_code"`
+		ReasonParams map[string]any       `json:"reason_params"`
+		RPS          *float64             `json:"rps"`
+		ErrorRate    *float64             `json:"error_rate"`
+		P99Seconds   *float64             `json:"p99_seconds"`
+		Instances    *int                 `json:"instances"`
+		Dependencies []overviewDependency `json:"dependencies"`
+	} `json:"items"`
+	Components    []overviewComponent `json:"components"`
+	WindowSeconds int                 `json:"window_seconds"`
+	TraceMetrics  map[string]string   `json:"trace_metrics"`
+	Warnings      []struct {
+		Code   string         `json:"code"`
+		Params map[string]any `json:"params"`
+	} `json:"warnings"`
+}
+
+type overviewDependency struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+type overviewService struct {
+	Name         string               `json:"name"`
+	TraceMetrics map[string]string    `json:"trace_metrics,omitempty"`
+	Status       string               `json:"status"`
+	Reason       string               `json:"reason,omitempty"`
+	RPS          any                  `json:"rps"`
+	ErrorRate    any                  `json:"error_rate"`
+	P99Seconds   any                  `json:"p99_seconds"`
+	Instances    *int                 `json:"instances"`
+	Namespace    string               `json:"namespace,omitempty"`
+	Environment  string               `json:"environment,omitempty"`
+	Dependencies []overviewDependency `json:"dependencies,omitempty"`
+}
+
+type serviceOverviewOutput struct {
+	Window        windowOut         `json:"window"`
+	RateWindowSec int               `json:"rate_window_seconds"`
+	TraceMetrics  map[string]string `json:"trace_metrics,omitempty"`
+	Total         int               `json:"total"`
+	StatusCounts  map[string]int    `json:"status_counts"`
+	Services      []overviewService `json:"services"`
+	Components    componentsOut     `json:"components"`
+	Warnings      []string          `json:"warnings,omitempty"`
+	Note          string            `json:"note,omitempty"`
 }
 
 func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -166,105 +223,108 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		q.Set("sort", "error_rate")
 		q.Set("order", "desc")
 	}
-	var resp struct {
-		Total int `json:"total"`
-		Items []struct {
-			Name         string         `json:"name"`
-			Namespace    string         `json:"namespace"`
-			Environment  string         `json:"environment"`
-			Status       string         `json:"status"`
-			ReasonCode   string         `json:"reason_code"`
-			ReasonParams map[string]any `json:"reason_params"`
-			RPS          *float64       `json:"rps"`
-			ErrorRate    *float64       `json:"error_rate"`
-			P99Seconds   *float64       `json:"p99_seconds"`
-			Instances    *int           `json:"instances"`
-			Dependencies []struct {
-				Name   string `json:"name"`
-				Status string `json:"status"`
-			} `json:"dependencies"`
-		} `json:"items"`
-		Components    []overviewComponent `json:"components"`
-		WindowSeconds int                 `json:"window_seconds"`
-		TraceMetrics  map[string]string   `json:"trace_metrics"`
-		Warnings      []struct {
-			Code   string         `json:"code"`
-			Params map[string]any `json:"params"`
-		} `json:"warnings"`
-	}
+	var resp serviceOverviewResponse
 	if err := t.get(ctx, user, "/api/v1/telemetry/services", q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
+	var warnings []string
+	var probeWarning string
+	for _, warning := range resp.Warnings {
+		message := telemetry.ReasonText(warning.Code, warning.Params)
+		warnings = append(warnings, message)
+		if warning.Code == "trace_probe_unavailable" {
+			probeWarning = message
+		}
+	}
+	// The requested lookback discovers services. Health observations only cover the rate window.
+	observed := window{start: win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second), end: win.end}
+	if n := a.TopErrorRate; n != nil {
+		return resp.errorRanking(observed, *n, warnings, probeWarning)
+	}
 
-	type dependency struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
+	out, names, targets := resp.overview(win, want)
+	out.Warnings = warnings
+	if probeWarning != "" {
+		return partialServiceOverview(observed, targets, out, probeWarning)
 	}
-	type service struct {
-		Name         string       `json:"name"`
-		Status       string       `json:"status"`
-		Reason       string       `json:"reason,omitempty"`
-		RPS          any          `json:"rps"`
-		ErrorRate    any          `json:"error_rate"`
-		P99Seconds   any          `json:"p99_seconds"`
-		Instances    *int         `json:"instances"`
-		Namespace    string       `json:"namespace,omitempty"`
-		Environment  string       `json:"environment,omitempty"`
-		Dependencies []dependency `json:"dependencies,omitempty"`
+	if want != "" && out.Total == 0 && out.Components.Total == 0 {
+		if len(names) == 0 {
+			return agent.ToolResult{}, userError("没有找到服务「%s」：当前没有发现任何服务", want)
+		}
+		const listed = 30
+		shown := names
+		if len(shown) > listed {
+			shown = shown[:listed]
+		}
+		return agent.ToolResult{}, userError("没有找到服务「%s」，当前发现的服务和组件有：%s%s", want, strings.Join(shown, "、"), moreSuffix(len(names), listed))
 	}
-	out := struct {
-		Window        windowOut         `json:"window"`
-		RateWindowSec int               `json:"rate_window_seconds"`
-		TraceMetrics  map[string]string `json:"trace_metrics,omitempty"`
-		Total         int               `json:"total"`
-		StatusCounts  map[string]int    `json:"status_counts"`
-		Services      []service         `json:"services"`
-		Components    componentsOut     `json:"components"`
-		Warnings      []string          `json:"warnings,omitempty"`
-		Note          string            `json:"note,omitempty"`
-	}{
-		Window: win.out(), RateWindowSec: resp.WindowSeconds, TraceMetrics: resp.TraceMetrics, StatusCounts: map[string]int{}, Services: []service{},
+	if out.Total == 0 && out.Components.Total == 0 {
+		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
+		if t.verdicts.Off {
+			return win.withSpan(result(out, summaryNoServices))
+		}
+		return win.withSpan(concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
+			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", out.Warnings...)))
+	}
+
+	summary := out.summary(want)
+	finish := observed.withTargets(targets)
+	if verdict := t.serviceOverviewVerdict(&out, want, observed); verdict != "" {
+		return finish(concluded(out, summary, verdict))
+	}
+	return finish(result(out, summary))
+}
+
+func partialServiceOverview(win window, targets []agent.Target, value any, warning string) (agent.ToolResult, error) {
+	res, err := result(value, warning)
+	res.Observation = agent.ObservationPartialScan
+	return win.withTargets(targets)(res, err)
+}
+
+func (resp *serviceOverviewResponse) errorRanking(win window, n int, warnings []string, probeWarning string) (agent.ToolResult, error) {
+	ranking := ServiceErrorRanking{
+		Window: win.out(), RateWindowSec: resp.WindowSeconds, TraceMetrics: resp.TraceMetrics,
+		Total: resp.Total, TopErrorRate: n, Services: []RankedService{}, Warnings: warnings,
+	}
+	var targets []agent.Target
+	// Escape only delimiters, keeping non-ASCII labels readable.
+	escape := strings.NewReplacer("%", "%25", "/", "%2F")
+	for _, item := range resp.Items {
+		if item.RPS == nil || *item.RPS <= 0 || item.ErrorRate == nil {
+			continue
+		}
+		label := escape.Replace(item.Name)
+		if item.Namespace != "" || item.Environment != "" {
+			label = escape.Replace(item.Namespace) + "/" + escape.Replace(item.Environment) + "/" + label
+		}
+		ranking.Services = append(ranking.Services, RankedService{
+			TraceMetrics: item.TraceMetrics,
+			ServiceLabel: label, Name: item.Name, Namespace: item.Namespace, Environment: item.Environment,
+			Status: item.Status, RPS: *item.RPS, ErrorRate: *item.ErrorRate,
+		})
+		targets = appendTarget(targets, map[string]string{
+			"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
+		})
+	}
+	if probeWarning != "" {
+		return partialServiceOverview(win, targets, ranking, probeWarning)
+	}
+	if len(ranking.Services) == 0 {
+		ranking.Note = "没有同时具备入站请求和可用错误率的服务。"
+		return win.withSpan(result(ranking, summaryNoData))
+	}
+	return win.withTargets(targets)(result(ranking, fmt.Sprintf("近 %d 秒服务入站错误率前 %d 名", resp.WindowSeconds, len(ranking.Services))))
+}
+
+func (resp *serviceOverviewResponse) overview(win window, want string) (serviceOverviewOutput, []string, []agent.Target) {
+	out := serviceOverviewOutput{
+		Window: win.out(), RateWindowSec: resp.WindowSeconds, TraceMetrics: resp.TraceMetrics, StatusCounts: map[string]int{}, Services: []overviewService{},
 		Components: componentsOut{
 			LivenessCounts: map[string]int{}, Listed: []componentOut{},
 			RoleCounts: map[string]int{"application": 0, "middleware": 0, "observability": 0, "system": 0},
 		},
 	}
-	for _, warning := range resp.Warnings {
-		out.Warnings = append(out.Warnings, telemetry.ReasonText(warning.Code, warning.Params))
-	}
-
 	var targets []agent.Target
-	if n := a.TopErrorRate; n != nil {
-		// The requested lookback is for discovery. The ranking only covers the rate window.
-		win.start = win.end.Add(-time.Duration(resp.WindowSeconds) * time.Second)
-		ranking := ServiceErrorRanking{
-			Window: win.out(), RateWindowSec: out.RateWindowSec, TraceMetrics: out.TraceMetrics,
-			Total: resp.Total, TopErrorRate: *n, Services: []RankedService{}, Warnings: out.Warnings,
-		}
-		// Escape only delimiters, keeping non-ASCII labels readable.
-		escape := strings.NewReplacer("%", "%25", "/", "%2F")
-		for _, item := range resp.Items {
-			if item.RPS == nil || *item.RPS <= 0 || item.ErrorRate == nil {
-				continue
-			}
-			label := escape.Replace(item.Name)
-			if item.Namespace != "" || item.Environment != "" {
-				label = escape.Replace(item.Namespace) + "/" + escape.Replace(item.Environment) + "/" + label
-			}
-			ranking.Services = append(ranking.Services, RankedService{
-				ServiceLabel: label, Name: item.Name, Namespace: item.Namespace, Environment: item.Environment,
-				Status: item.Status, RPS: *item.RPS, ErrorRate: *item.ErrorRate,
-			})
-			targets = appendTarget(targets, map[string]string{
-				"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
-			})
-		}
-		if len(ranking.Services) == 0 {
-			ranking.Note = "没有同时具备入站请求和可用错误率的服务。"
-			return win.withSpan(result(ranking, summaryNoData))
-		}
-		return win.withTargets(targets)(result(ranking, fmt.Sprintf("近 %d 秒服务入站错误率前 %d 名", resp.WindowSeconds, len(ranking.Services))))
-	}
 	var names []string
 	for _, item := range resp.Items {
 		names = append(names, item.Name)
@@ -274,13 +334,12 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		targets = appendTarget(targets, map[string]string{
 			"service_name": item.Name, "service_namespace": item.Namespace, "deployment_environment": item.Environment,
 		})
-		s := service{
-			Name: item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
+		s := overviewService{
+			TraceMetrics: item.TraceMetrics,
+			Name:         item.Name, Status: item.Status, Reason: telemetry.ReasonText(item.ReasonCode, item.ReasonParams),
 			RPS: numberPtr(item.RPS), ErrorRate: numberPtr(item.ErrorRate),
 			P99Seconds: numberPtr(item.P99Seconds), Instances: item.Instances, Namespace: item.Namespace, Environment: item.Environment,
-		}
-		for _, d := range item.Dependencies {
-			s.Dependencies = append(s.Dependencies, dependency{d.Name, d.Status})
+			Dependencies: item.Dependencies,
 		}
 		out.Services = append(out.Services, s)
 		status := item.Status
@@ -290,6 +349,10 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		out.StatusCounts[status]++
 	}
 	out.Total = len(out.Services)
+	if out.Total == 1 && out.Services[0].TraceMetrics != nil {
+		out.TraceMetrics = out.Services[0].TraceMetrics
+		out.Services[0].TraceMetrics = nil
+	}
 
 	comps := &out.Components
 	for _, c := range resp.Components {
@@ -308,29 +371,12 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 	if rest := comps.Total - len(comps.Listed); rest > 0 {
 		comps.Note = fmt.Sprintf("其余 %d 个组件的存活检查通过或结果未知，详情可按名称用 service 参数查询。", rest)
 	}
+	return out, names, targets
+}
 
-	if want != "" && out.Total == 0 && comps.Total == 0 {
-		if len(names) == 0 {
-			return agent.ToolResult{}, userError("没有找到服务「%s」：当前没有发现任何服务", want)
-		}
-		const listed = 30
-		shown := names
-		if len(shown) > listed {
-			shown = shown[:listed]
-		}
-		return agent.ToolResult{}, userError("没有找到服务「%s」，当前发现的服务和组件有：%s%s", want, strings.Join(shown, "、"), moreSuffix(len(names), listed))
-	}
-	if out.Total == 0 && comps.Total == 0 {
-		out.Note = "没有发现任何服务：还没有服务上报调用链或日志，或数据源没有数据。"
-		if t.verdicts.Off {
-			return win.withSpan(result(out, summaryNoServices))
-		}
-		return win.withSpan(concluded(out, summaryNoServices, noDataConclusion("get_service_overview", "全部服务", t.span(win), "服务监控",
-			"没有发现任何服务", "可能是还没有服务上报调用链或日志，或数据源没有数据。", out.Warnings...)))
-	}
-
+func (out *serviceOverviewOutput) summary(want string) string {
+	comps := &out.Components
 	var summary string
-	finish := win.withTargets(targets)
 	if out.Total > 0 || want == "" {
 		summary = fmt.Sprintf("%d 个服务", out.Total)
 		var parts []string
@@ -371,63 +417,69 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 			summary += "；另有 " + part
 		}
 	}
+	return summary
+}
+
+func (t *toolset) serviceOverviewVerdict(out *serviceOverviewOutput, want string, win window) string {
+	comps := &out.Components
 	// Nothing wrong: every traced service and each of its dependencies ok (idle is not: a service that
 	// stops being called may be the fault), no component failing its liveness, no warning of missing data.
 	// A component is listed when its liveness failed, or when it is the one asked for.
 	askedComponent := want != "" && out.Total == 0 && len(comps.Listed) == 1
 	componentsFine := len(comps.Listed) == 0 || askedComponent && comps.Listed[0].Liveness == "up"
-	if !t.verdicts.Off && len(out.Warnings) == 0 && componentsFine {
-		healthy, deps := true, 0
-		names := make([]string, 0, len(out.Services))
-		for _, s := range out.Services {
-			healthy = healthy && s.Status == "ok"
-			for _, d := range s.Dependencies {
-				healthy = healthy && d.Status == "ok"
-				deps++
-			}
-			names = append(names, s.Name)
+	if t.verdicts.Off || len(out.Warnings) > 0 || !componentsFine {
+		return ""
+	}
+	healthy, deps := true, 0
+	names := make([]string, 0, len(out.Services))
+	for _, s := range out.Services {
+		healthy = healthy && s.Status == "ok"
+		for _, d := range s.Dependencies {
+			healthy = healthy && d.Status == "ok"
+			deps++
 		}
-		if healthy {
-			const listed = 30
-			var found string
-			subject := "全部服务"
-			switch {
-			case askedComponent:
-				subject, found = "组件 "+comps.Listed[0].Name, "存活检查为 up"
-				if comps.Listed[0].Role == "application" {
-					found += "，待接入调用链"
-				}
-			case want != "":
-				subject, found = "服务 "+names[0], "状态为 ok"
-			case len(names) == 0:
-				found = "没有接入调用链的服务"
-			default:
-				found = fmt.Sprintf("%d 个服务（%s%s）状态均为 ok", len(names), strings.Join(names[:min(len(names), listed)], "、"), moreSuffix(len(names), listed))
-			}
-			if deps > 0 {
-				found += fmt.Sprintf("，它们的 %d 个下游依赖也都是 ok", deps)
-			}
-			var blind []string
-			if want == "" && comps.Total > 0 {
-				found += fmt.Sprintf("；%d 个组件的存活检查通过或结果未知", comps.Total)
-				if pending := comps.RoleCounts["application"]; pending > 0 {
-					blind = append(blind, fmt.Sprintf("%d 个业务应用待接入调用链", pending))
-				}
-				if n := comps.LivenessCounts["unknown"]; n > 0 {
-					blind = append(blind, fmt.Sprintf("%d 个组件的存活判断不了", n))
-				}
-			}
-			// Status reflects the rate window. Discovery scans at least the minimum lookback.
-			now := "当前状态（最近的统计窗口"
-			if resp.WindowSeconds > 0 {
-				now = fmt.Sprintf("当前状态（最近 %d 秒统计", resp.WindowSeconds)
-			}
-			now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
-			blind = append(blind, "只反映当前状态，服务发现至少回看 24 小时")
-			return finish(concluded(out, summary, normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)))
+		names = append(names, s.Name)
+	}
+	if !healthy {
+		return ""
+	}
+	const listed = 30
+	var found string
+	subject := "全部服务"
+	switch {
+	case askedComponent:
+		subject, found = "组件 "+comps.Listed[0].Name, "存活检查为 up"
+		if comps.Listed[0].Role == "application" {
+			found += "，待接入调用链"
+		}
+	case want != "":
+		subject, found = "服务 "+names[0], "状态为 ok"
+	case len(names) == 0:
+		found = "没有接入调用链的服务"
+	default:
+		found = fmt.Sprintf("%d 个服务（%s%s）状态均为 ok", len(names), strings.Join(names[:min(len(names), listed)], "、"), moreSuffix(len(names), listed))
+	}
+	if deps > 0 {
+		found += fmt.Sprintf("，它们的 %d 个下游依赖也都是 ok", deps)
+	}
+	var blind []string
+	if want == "" && comps.Total > 0 {
+		found += fmt.Sprintf("；%d 个组件的存活检查通过或结果未知", comps.Total)
+		if pending := comps.RoleCounts["application"]; pending > 0 {
+			blind = append(blind, fmt.Sprintf("%d 个业务应用待接入调用链", pending))
+		}
+		if n := comps.LivenessCounts["unknown"]; n > 0 {
+			blind = append(blind, fmt.Sprintf("%d 个组件的存活判断不了", n))
 		}
 	}
-	return finish(result(out, summary))
+	// Status reflects the rate window. Discovery scans at least the minimum lookback.
+	now := "当前状态（最近的统计窗口"
+	if out.RateWindowSec > 0 {
+		now = fmt.Sprintf("当前状态（最近 %d 秒统计", out.RateWindowSec)
+	}
+	now += "，截至 " + win.end.In(t.location()).Format("2006-01-02 15:04:05 -07:00") + "）"
+	blind = append(blind, "只反映当前状态，服务发现至少回看 24 小时")
+	return normalConclusion("get_service_overview", subject, now, "服务监控", found, blind...)
 }
 
 func moreSuffix(total, shown int) string {

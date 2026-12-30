@@ -26,7 +26,7 @@ import (
 // This fixture supplies the two status reads used while loading the real topology.
 type assetSources struct{ topology.Telemetry }
 
-func (assetSources) Devices(context.Context) ([]devices.Device, error)          { return nil, nil }
+func (assetSources) TopologyDevices(context.Context) ([]devices.Device, error)  { return nil, nil }
 func (assetSources) Services(context.Context) ([]telemetry.ServiceState, error) { return nil, nil }
 func (assetSources) Call(context.Context, int64, string, any) (json.RawMessage, error) {
 	panic("unexpected remote call")

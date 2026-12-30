@@ -203,9 +203,12 @@ func TestRefutationTargets(t *testing.T) {
 			reused := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: source.Name, Ref: "E2", Origin: source.Ref}
 			page := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3",
 				Arguments: json.RawMessage(`{"ref":"E2"}`), Result: `{"note":"db"}`}
-			steps := []agent.Step{source, reused, page, ranked}
+			root := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E5",
+				Result: `{"series":[{"latest":1}]}`, Targets: serviceTargetsForTest("api"), Span: source.Span}
+			steps := []agent.Step{source, reused, page, ranked, root}
 			for _, ref := range []string{source.Ref, reused.Ref, page.Ref} {
-				raw := args(map[string]any{"candidate": "C2", "refutation": "查了指标",
+				raw := args(map[string]any{"candidate": "C2", "refutation": "查了指标", "evidence": evidence(1, "E5", "api 的错误率升高"),
+					"window_start": start.Format(time.RFC3339), "window_end": root.Span.End.Format(time.RFC3339),
 					"ruled_out": []map[string]string{{"candidate": "C1", "reason": "未见异常 [" + ref + "]"}}})
 				problems := draftProblems(raw, steps)
 				if tc.want && len(problems) != 0 || !tc.want && (len(problems) != 1 || problems[0].Code != "ruled_out_uncited") {

@@ -121,10 +121,20 @@ verify_platform() {
     platform_conflict "发布记录缺少平台包摘要"
   manifest_digest=$(jq -er '.manifest_digest | strings' "$PLATFORM_RECORD") ||
     platform_conflict "发布记录缺少平台目录摘要"
+  image_lock_digest=$(jq -er '.image_lock_digest | strings' "$PLATFORM_RECORD") ||
+    platform_conflict "发布记录缺少镜像清单摘要"
   assert_digest "$PLATFORM_ARCHIVE" "$archive_digest" ||
     platform_conflict "平台包缺失或摘要与发布记录不符"
+  # Older local builds predate this companion file. Never replace a conflicting one on reuse.
+  if [ -e "$PLATFORM_ARCHIVE.sha256" ] || [ -L "$PLATFORM_ARCHIVE.sha256" ]; then
+    [ -f "$PLATFORM_ARCHIVE.sha256" ] && [ ! -L "$PLATFORM_ARCHIVE.sha256" ] &&
+      awk -v sha="${archive_digest#sha256:}" -v name="$NAME.tar.gz" \
+        'NR != 1 || NF != 2 || $1 != sha || $2 != name {exit 1} END {if (NR != 1) exit 1}' "$PLATFORM_ARCHIVE.sha256" ||
+      platform_conflict "平台包独立校验文件与发布记录不符"
+  fi
   [ -d "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ] &&
     [ -z "$(find "$PLATFORM_DIR" -type l -print -quit)" ] &&
+    assert_digest "$PLATFORM_DIR/images/LOCK" "$image_lock_digest" &&
     assert_digest "$PLATFORM_DIR/SHA256SUMS" "$manifest_digest" &&
     (cd "$PLATFORM_DIR" && sha256sum -c SHA256SUMS > /dev/null &&
       [ "$(find . -type f ! -path './SHA256SUMS' | wc -l)" -eq "$(wc -l < SHA256SUMS)" ]) ||
@@ -170,14 +180,14 @@ if [ -z "$FORCE_REBUILD" ]; then
     echo "复用已验证的平台发布包：$PLATFORM_ARCHIVE"
     exit 0
   fi
-  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_DIR" "$DIST/$bundle"; do
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_ARCHIVE.sha256" "$PLATFORM_DIR" "$DIST/$bundle"; do
     [ ! -e "$path" ] && [ ! -L "$path" ] || platform_conflict "旧产物缺少平台发布记录"
   done
 else
   if [ -L "$PLATFORM_DIR" ] || { [ -e "$PLATFORM_DIR" ] && [ ! -d "$PLATFORM_DIR" ]; }; then
     platform_conflict "平台发布目录类型不正确"
   fi
-  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$DIST/$bundle"; do
+  for path in "$PLATFORM_RECORD" "$PLATFORM_ARCHIVE" "$PLATFORM_ARCHIVE.sha256" "$DIST/$bundle"; do
     if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
       platform_conflict "平台产物类型不正确：$path"
     fi
@@ -409,7 +419,7 @@ if [ -z "${PICUS_VERIFY_RUN:-}" ]; then
 fi
 printf '%s\n' "$EV" > "$EDGE_BINARIES/EDGE_VERSION"
 set -- --build-arg VERSION="$V" --build-arg BUILD_COMMIT="$BUILD_COMMIT" --build-arg COMMIT_TIME="$COMMIT_TIME" \
-  --build-context "edge-binaries=$EDGE_FILES"
+  --build-context "edge-binaries=$EDGE_FILES" --build-arg EDGE_BASE_IMAGE="$EDGE_BASE_IMAGE"
 [ -z "${GOPROXY:-}" ] || set -- "$@" --build-arg GOPROXY="$GOPROXY"
 if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
   docker buildx build --builder "$PICUS_VERIFY_RUN" --load --provenance=false \
@@ -418,8 +428,8 @@ if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
 else
   docker build -f "$EDGE_DOCKERFILE" --platform "linux/$ARCH" "$@" -t "picus/picus:$V" .
 fi
-image_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
-printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
+local_id=$(docker image inspect --format '{{.Id}}' "picus/picus:$V")
+printf '%s\n' "$local_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 # The platform hands these binaries to hosts; refuse a package whose image carries other ones.
 set --
 if [ -n "${PICUS_VERIFY_RUN:-}" ]; then
@@ -449,8 +459,21 @@ echo "$V" > "$OUT/VERSION"
 printf '%s\n' "$BUILD_COMMIT" > "$OUT/BUILD_COMMIT"
 cp "$EDGE_BINARIES/EDGE_VERSION" "$OUT/EDGE_VERSION"
 cp -R "$EDGE_SOURCE" "$OUT/edge"
+cp deploy/verify-images.sh "$OUT/images/verify.sh"
 { docker save "picus/picus:$V" || : > "$WORK/save.failed"; } | gzip -n > "$OUT/images/picus-$V.tar.gz"
 [ ! -e "$WORK/save.failed" ] || { echo '保存平台镜像失败。' >&2; exit 1; }
+# Bind the record to the same platform config that a classic daemon will
+# load. A containerd-backed builder may identify its local image by the index.
+image_id=$(tar -xzOf - manifest.json < "$OUT/images/picus-$V.tar.gz" |
+  jq -er --arg image "picus/picus:$V" '
+    if length == 1 and .[0].RepoTags == [$image] then
+      .[0].Config | capture("^(?:blobs/sha256/(?<blob>[0-9a-f]{64})|(?<legacy>[0-9a-f]{64})[.]json)$")
+      | "sha256:" + (.blob // .legacy)
+    else error("expected one platform image") end')
+sh tools/image-inputs.sh "$OUT" "$ARCH" "$V" "$local_id" "$image_id" > "$OUT/images/LOCK"
+MSYS_NO_PATHCONV=1 docker cp "$image_box:/usr/local/share/picus/distribution" "$WORK/distribution"
+if python3 -c 'import sys' >/dev/null 2>&1; then python_bin=python3; else python_bin=python; fi
+"$python_bin" -B tools/distribution.py collect "$WORK/distribution" "$ARCH" "$OUT" "$EDGE_BASE_IMAGE"
 checksums "$OUT"
 tar -C "$WORK" -czf - "$NAME" > "$WORK/$NAME.tar.gz"
 
@@ -464,17 +487,20 @@ assert_release_versions
 docker rm -v "$image_box" > /dev/null
 image_box=""
 
+archive_digest=$(file_digest "$WORK/$NAME.tar.gz")
+printf '%s  %s\n' "${archive_digest#sha256:}" "$NAME.tar.gz" > "$WORK/$NAME.tar.gz.sha256"
 jq -n --arg version "$V" --arg arch "$ARCH" --arg commit "$BUILD_COMMIT" --arg image_id "$image_id" \
-  --arg archive_digest "$(file_digest "$WORK/$NAME.tar.gz")" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
-  --arg bundle_digest "$bundle_digest" \
+  --arg archive_digest "$archive_digest" --arg manifest_digest "$(file_digest "$OUT/SHA256SUMS")" \
+  --arg image_lock_digest "$(file_digest "$OUT/images/LOCK")" --arg bundle_digest "$bundle_digest" \
   '{version: $version, arch: $arch, commit: $commit, image_id: $image_id, archive_digest: $archive_digest,
-    manifest_digest: $manifest_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
+    manifest_digest: $manifest_digest, image_lock_digest: $image_lock_digest, bundle_digest: $bundle_digest}' > "$WORK/platform.json"
 
 if [ -n "$BUNDLE" ]; then publish_bundle; fi
 if [ -n "$PUBLISH_EDGE" ]; then mv "$EDGE_SOURCE" "$EDGE_OUT"; fi
 if [ -n "$FORCE_REBUILD" ]; then rm -rf "$PLATFORM_DIR"; fi
 mv "$OUT" "$PLATFORM_DIR"
 mv -f "$WORK/$NAME.tar.gz" "$PLATFORM_ARCHIVE"
+mv -f "$WORK/$NAME.tar.gz.sha256" "$PLATFORM_ARCHIVE.sha256"
 mv -f "$WORK/platform.json" "$PLATFORM_RECORD"
 echo "发布包：$PLATFORM_ARCHIVE"
 echo "Edge 发布目录：$EDGE_OUT"

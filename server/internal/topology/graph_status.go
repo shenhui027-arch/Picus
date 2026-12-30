@@ -251,8 +251,10 @@ func deviceStatus(list map[int64]devices.Device, id int64) (string, *reason) {
 		return statusOK, nil
 	case "warn":
 		return statusWarn, because("high_usage", map[string]any{"metrics": highUsage(d)})
+	case "offline":
+		return statusOffline, because("offline", nil)
 	}
-	return statusOffline, because("offline", nil)
+	return statusUnknown, nil
 }
 
 // highUsage lists the figures at or over the threshold.

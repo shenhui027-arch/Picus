@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/agent"
@@ -94,9 +93,32 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		"edge_enrollment_tokens": 0, "action_requests": 0, "local_alerts": 0, "managed_deliveries": 0,
 	}
 	var errs []error
+	orphans := map[string]int64{}
 	if w.cfg.IncidentsDays > 0 {
-		if err := w.purgeIncidents(ctx, now.AddDate(0, 0, -w.cfg.IncidentsDays), removed); err != nil {
+		cutoff := now.AddDate(0, 0, -w.cfg.IncidentsDays)
+		if err := w.purgeIncidents(ctx, cutoff, removed); err != nil {
 			errs = append(errs, fmt.Errorf("purge incidents: %w", err))
+		} else {
+			n, err := w.purgeOrphanReports(ctx, cutoff, w.rowCap()-removed["investigation_reports"])
+			orphans["investigation_reports"] = n
+			removed["investigation_reports"] += n
+			if err != nil {
+				errs = append(errs, fmt.Errorf("purge orphan reports: %w", err))
+			}
+		}
+	}
+	if days := w.cfg.NotifyDeliveriesDays; days > 0 {
+		// A previous version could lose the cycle IDs between commits. A missing
+		// cycle alone is not enough to retire a delivery with a surviving owner.
+		n, err := w.purgeRows(ctx, now.AddDate(0, 0, -days), "notify_deliveries", "created_at",
+			`AND d.cycle_id IS NOT NULL AND `+terminalDelivery+` AND `+detachedDelivery+` AND `+idleDelivery+`
+			AND NOT EXISTS (SELECT 1 FROM incident_retention_pending b
+				WHERE d.incident_id = ANY(b.incident_ids) OR d.cycle_id = ANY(b.cycle_ids))`,
+			w.rowCap()-removed["notify_deliveries"])
+		orphans["notify_deliveries"] = n
+		removed["notify_deliveries"] += n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("purge orphan deliveries: %w", err))
 		}
 	}
 	count, err := w.changes.Purge(ctx, now, w.cfg.AuditDays > 0)
@@ -116,7 +138,7 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		table, age, filter string
 		days               int
 	}{
-		{"notify_deliveries", "created_at", `AND d.status IN ('sent', 'failed', 'digested')
+		{"notify_deliveries", "created_at", `AND ` + terminalDelivery + ` AND ` + idleDelivery + `
 			AND (EXISTS (
 				SELECT 1 FROM incident_alert_cycles c WHERE c.id = d.cycle_id AND c.status = 'resolved'
 			) OR (d.cycle_id IS NULL AND NOT EXISTS (
@@ -126,17 +148,26 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		{"topology_presence_changes", "at", "", w.cfg.TopologyChangesDays},
 		{"topology_removals", "removed_at", "", topologyRemovalsDays},
 		{"edge_enrollment_tokens", "expires_at", "", enrollmentTokensDays},
+		// Report results and postmortem dispositions are read live. Check owners
+		// and all frozen page versions before LIMIT so they never consume a batch.
 		{"action_requests", "finished_at", `AND d.finished_at IS NOT NULL
 			AND d.source <> 'change_run'
 			AND d.status IN ('succeeded', 'failed', 'unknown', 'rejected', 'expired', 'cancelled')
 			AND NOT EXISTS (SELECT 1 FROM change_runs r WHERE r.group_request_id = d.id)
 			AND NOT EXISTS (SELECT 1 FROM change_run_steps s WHERE s.request_id = d.id)
+			AND NOT EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = d.incident_id)
+			AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.id = d.incident_id AND i.status IN ('firing', 'acknowledged'))
+			AND (d.origin_kind <> 'investigation' OR NOT EXISTS (
+				SELECT 1 FROM investigation_reports r WHERE r.id = d.origin_id
+			))
+			AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE page_approval_ids(v.resolved) @> jsonb_build_array(d.id))
 			AND (d.origin_kind <> 'workflow' OR NOT EXISTS (
 				SELECT 1 FROM workflow_runs r WHERE r.id = d.origin_id AND r.status IN ('queued', 'running', 'waiting')
 			))`, w.cfg.AuditDays},
 		{"local_alerts", "ends_at", "AND d.done", w.cfg.LocalAlertsDays},
 		// The last applied delivery is also the target's current version for display and deduplication.
 		{"managed_deliveries", "finished_at", `AND d.status IN ('applied', 'failed', 'unknown', 'rejected', 'superseded', 'cancelled')
+			AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE page_approval_ids(v.resolved) @> jsonb_build_array(d.approval_id))
 			AND (d.status <> 'applied' OR EXISTS (
 				SELECT 1 FROM managed_deliveries newer WHERE newer.target_id = d.target_id AND newer.id > d.id AND newer.status = 'applied'
 			))`, w.cfg.ManagedDeliveriesDays},
@@ -144,18 +175,21 @@ func (w worker) purge(ctx context.Context, now time.Time) error {
 		if rule.days == 0 {
 			continue
 		}
-		count, err := w.purgeRows(ctx, now.AddDate(0, 0, -rule.days), rule.table, rule.age, rule.filter)
+		remaining := w.rowCap()
+		if rule.table == "notify_deliveries" {
+			remaining -= removed[rule.table]
+		}
+		count, err := w.purgeRows(ctx, now.AddDate(0, 0, -rule.days), rule.table, rule.age, rule.filter, remaining)
 		removed[rule.table] += count
 		if err != nil {
 			errs = append(errs, fmt.Errorf("purge %s: %w", rule.table, err))
 		}
 	}
-	w.log.Info("data retention", "deleted", removed)
+	w.log.Info("data retention", "deleted", removed, "orphans_deleted", orphans)
 	return errors.Join(errs...)
 }
 
-func (w worker) purgeRows(ctx context.Context, cutoff time.Time, table, age, filter string) (int64, error) {
-	capRows := w.rowCap()
+func (w worker) purgeRows(ctx context.Context, cutoff time.Time, table, age, filter string, capRows int64) (int64, error) {
 	// The table, age column and filter are fixed by the rule list, never read from configuration.
 	query := fmt.Sprintf(`DELETE FROM %[1]s WHERE id IN (
 		SELECT d.id FROM %[1]s d WHERE d.%[2]s < $1 %[3]s
@@ -176,55 +210,4 @@ func (w worker) purgeRows(ctx context.Context, cutoff time.Time, table, age, fil
 		}
 	}
 	return count, nil
-}
-
-func (w worker) purgeIncidents(ctx context.Context, cutoff time.Time, removed map[string]int64) error {
-	capIncidents := w.incidentCap()
-	var total int64
-	for total < capIncidents {
-		var reports, deliveries int64
-		count, logs, err := w.incidents.PurgeExpiredBatch(ctx, cutoff, func(tx pgx.Tx, ids, cycleIDs []int64) error {
-			// Reports and notification deliveries have soft links to incidents. Delete them
-			// in a follow-up transaction after fusionLock is released; recheck pages so a
-			// report published concurrently is never cascade-deleted.
-			rows, err := tx.Query(ctx, `DELETE FROM investigation_reports r
-				WHERE r.incident_id = ANY($1)
-				  AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.report_id = r.id)
-				RETURNING array_remove(array_append(earlier_runs, run_id), NULL)`, ids)
-			if err != nil {
-				return err
-			}
-			var runs []int64
-			var reportRuns []int64
-			reportTag, err := pgx.ForEachRow(rows, []any{&reportRuns}, func() error {
-				runs = append(runs, reportRuns...)
-				return nil
-			})
-			if err != nil {
-				return err
-			}
-			reports = reportTag.RowsAffected()
-			if err := w.agent.DeleteRuns(ctx, tx, runs); err != nil {
-				return err
-			}
-			tag, err := tx.Exec(ctx, `DELETE FROM notify_deliveries
-				WHERE incident_id = ANY($1) OR cycle_id = ANY($2)`, ids, cycleIDs)
-			deliveries = tag.RowsAffected()
-			return err
-		})
-		if err != nil || count == 0 {
-			return err
-		}
-		total += count
-		removed["incidents"] += count
-		removed["fault_group_log"] += logs
-		removed["investigation_reports"] += reports
-		removed["notify_deliveries"] += deliveries
-		if total < capIncidents {
-			if err := w.pause(ctx); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

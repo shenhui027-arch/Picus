@@ -40,7 +40,11 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O - http://127.0.0.1:8080/readyz |
+          grep -Fxq -e '{"status":"ready"}' -e '{"status":"degraded"}'
       interval: 10s
       timeout: 3s
       start_period: 15s
@@ -50,7 +54,8 @@ services:
   postgres:
     logging: *logging
     container_name: postgres
-    image: ${IMAGE_REGISTRY:-}pgvector/pgvector:pg17
+    # A PostgreSQL major alone does not pin the OS collation provider or vector extension.
+    image: ${IMAGE_REGISTRY:-}pgvector/pgvector:0.8.7-pg17-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-picus}

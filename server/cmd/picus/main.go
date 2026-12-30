@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/accounts"
@@ -109,11 +108,22 @@ func main() {
 	flags := flag.NewFlagSet("picus", flag.ExitOnError)
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
 	reconcile := flags.Bool("reconcile-restore", false, "只处理恢复标记，不迁移数据库或启动服务")
+	prepare := flags.String("prepare-restore", "", "外库回档后锁定指定库名，等待人工确认")
+	confirm := flags.String("confirm-restore", "", "按恢复编号隔离旧任务并解除启动锁，不启动服务")
 	_ = flags.Parse(os.Args[1:])
+	offline := 0
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name != "config" {
+			offline++
+		}
+	})
 	var err error
-	if *reconcile {
-		err = reconcileBeforeRollback(*path)
-	} else {
+	switch {
+	case flags.NArg() != 0 || offline > 1 || offline == 1 && !*reconcile && *prepare == "" && *confirm == "":
+		err = errors.New("请只指定一种恢复操作，并提供非空的库名或恢复编号")
+	case offline == 1:
+		err = offlineRestore(*path, *prepare, *confirm)
+	default:
 		err = run(*path)
 	}
 	if err != nil {
@@ -122,52 +132,11 @@ func main() {
 	}
 }
 
-// A rollback may start an older image, so reconcile its schema without applying new migrations.
-func reconcileBeforeRollback(path string) error {
-	cfg, err := config.Load(path)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, cfg.Database.URL())
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	return reconcileRestoredDB(ctx, pool)
-}
-
-func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
-	// install.sh writes a marker that travels with the restored database and is never due for a worker.
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		marker, err := tx.Exec(ctx, `DELETE FROM public.jobs WHERE kind = 'database_restore_pending' AND run_at = 'infinity'`)
-		if err != nil || marker.RowsAffected() == 0 {
-			return err
-		}
-		actionCount, err := actions.QuarantineRestored(ctx, tx)
-		if err != nil {
-			return err
-		}
-		runCount, err := changerun.QuarantineRestored(ctx, tx)
-		if err != nil {
-			return err
-		}
-		deliveryCount, err := managed.QuarantineRestored(ctx, tx)
-		if err != nil {
-			return err
-		}
-		proposalCount, err := alertrules.QuarantineRestored(ctx, tx)
-		if err != nil {
-			return err
-		}
-		return auth.AuditDetailIn(ctx, tx, "system", "database.restore_reconciled", "database",
-			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount, "config_proposals": proposalCount})
-	})
-	if err != nil {
-		return fmt.Errorf("处理数据库恢复标记: %w", err)
-	}
-	return nil
+// A lost session means a new owner may already be recovering this database.
+// Workers and tunnels normally outlive signal cancellation, so do not drain.
+func siteLost(err error) {
+	jsonLogger(os.Stderr, slog.LevelInfo).Error("Picus 失去数据库单活所有权，立即退出", "error", err)
+	os.Exit(1)
 }
 
 func startAlertSettlement(ctx context.Context, log *slog.Logger, settle func(context.Context) error) {
@@ -243,6 +212,33 @@ type platform struct {
 	hostsec            *hostsec.Module
 }
 
+// openPlatform establishes site ownership before migrations and startup recovery.
+// Only after it returns may the caller initialize modules or listen on any port.
+func openPlatform(ctx context.Context, cfg config.Config, log *slog.Logger) (*platform, func(), error) {
+	dsn := cfg.Database.URL()
+	release, err := store.HoldSite(ctx, dsn, siteLost)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool, err := store.Open(ctx, dsn)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	p := &platform{cfg: cfg, log: log, pool: pool}
+	closeSite := func() {
+		if !p.serving {
+			pool.Close()
+		}
+		release()
+	}
+	if err := reconcileRestoredDB(ctx, pool, cfg.Server.Timezone, ""); err != nil {
+		closeSite()
+		return nil, nil, err
+	}
+	return p, closeSite, nil
+}
+
 func run(path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -268,19 +264,12 @@ func run(path string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := store.Open(ctx, cfg.Database.URL())
+	p, release, err := openPlatform(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
-	p := &platform{cfg: cfg, log: log, pool: pool}
-	defer func() {
-		if !p.serving {
-			pool.Close()
-		}
-	}()
-	if err := reconcileRestoredDB(ctx, pool); err != nil {
-		return err
-	}
+	defer release()
+	pool := p.pool
 
 	p.catalog = catalogedit.New(pool, cfg.Catalog.Dir, log)
 	loadCatalog := func(d catalog.Domain) {
@@ -316,6 +305,10 @@ func run(path string) error {
 	log.Info("redaction rules", "rules", redact.Default().Rules())
 
 	p.auth = auth.NewService(pool)
+	registerDelegationHooks(p.auth)
+	if err := p.auth.ReconcileDelegations(ctx); err != nil {
+		return fmt.Errorf("reconcile revoked delegations: %w", err)
+	}
 	if err := p.auth.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
 		return err
 	}
@@ -496,8 +489,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	mcpModule.SetStatsLocation(siteZone)
 	mcpModule.UseApprovals(p.actions)
 	p.actions.UseMCP(mcpModule)
-	p.auth.OnUserDisabled(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, actions.WithdrawRequestsOf, imbot.DisableBindingsOf)
-	p.auth.OnAdminRevoked(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, workflows.DisableEnabledBy)
+	p.auth.OnUserDisabled(imbot.DisableBindingsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own
@@ -532,7 +524,6 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), agent.Static(copilotReadTools), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
 	siteNotesModule := sitenotes.New(pool, log)
-	p.auth.OnPasswordReset(p.terminal.VoidWindowsOf)
 	p.wireAssistant(assistantModule, siteNotesModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
@@ -597,8 +588,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 		return err
 	}
 
-	// The shutdown path pauses dispatch without cancelling attempts in flight.
-	if err := p.queue.Start(context.WithoutCancel(ctx)); err != nil {
+	if err := startJobQueue(ctx, workflowsModule.MarkInterrupted, p.queue.Start); err != nil {
 		return err
 	}
 	defer func() {
@@ -613,9 +603,6 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	}()
 	// After the queue has started: investigations still waiting are queued again.
 	if err := investigateModule.MarkInterrupted(ctx); err != nil {
-		return err
-	}
-	if err := workflowsModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
 
@@ -673,6 +660,16 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	return p.serve(ctx, stop, skillsModule, modules)
 }
 
+// The first dispatch can claim a notification left by a lost workflow driver.
+// Finish withdrawing those deliveries before any worker can take a job.
+func startJobQueue(ctx context.Context, recoverWorkflows, start func(context.Context) error) error {
+	if err := recoverWorkflows(ctx); err != nil {
+		return err
+	}
+	// Shutdown pauses dispatch without cancelling attempts in flight.
+	return start(context.WithoutCancel(ctx))
+}
+
 func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsModule *skills.Module, modules []httpapi.Module) error {
 	cfg, log, pool := p.cfg, p.log, p.pool
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal and is cancelled
@@ -681,7 +678,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 	defer cancelServe()
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.New(p.auth, cfg, version, web.Console(), log, pool.Ping, modules...),
+		Handler:           httpapi.New(p.auth, cfg, version, web.Console(), log, store.DatabaseReadiness(pool), modules...),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
@@ -715,7 +712,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 	bgGo(func() { p.alertPusher.Run(ctx) })
 	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
 	bgGo(func() { sourcewatch.New(pool, p.sources, p.incidents, log).Run(ctx) })
-	bgGo(func() { p.incidents.Reconcile(ctx, p.amClient.ActiveFingerprints) })
+	bgGo(func() { p.incidents.Reconcile(ctx, p.amClient) })
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)

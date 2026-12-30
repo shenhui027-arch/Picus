@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, apiError } from '../../lib/api';
+import { api, ApiError, apiError, sessionFetch } from '../../lib/api';
 import type { ActionRequest } from '../actions/api';
 
 export type WindowFilter = 'all' | 'active' | 'ended';
@@ -281,12 +281,7 @@ export function useRecording(id: number) {
   return useQuery({
     queryKey: ['terminal', 'recording', id],
     queryFn: async () => {
-      let response: Response;
-      try {
-        response = await fetch(`/api/v1/terminal/sessions/${id}/recording`, { credentials: 'same-origin' });
-      } catch {
-        throw new ApiError(0, '', 'network.unreachable');
-      }
+      const response = await sessionFetch(`/api/v1/terminal/sessions/${id}/recording`, { credentials: 'same-origin' });
       if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
       return parseRecording(await response.text());
     },

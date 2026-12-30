@@ -19,7 +19,7 @@ type Device struct {
 	ID       int64    `json:"id"`
 	Name     string   `json:"name"`
 	Status   string   `json:"status"` // "online" or "offline"
-	Health   string   `json:"health"` // "ok", "warn" or "offline"
+	Health   string   `json:"health"` // "ok", "warn", "unknown" or "offline"
 	Warnings []string `json:"warnings"`
 	// WarningCodes names the same readings as Warnings ("cpu", "memory", "disk"), for the console to word.
 	WarningCodes []string `json:"warning_codes"`
@@ -42,8 +42,17 @@ type Device struct {
 	EnrolledAt time.Time           `json:"enrolled_at"`
 	LastSeenAt *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
 	Facts      edgeproto.HostFacts `json:"facts"`
-	// Metrics is the last snapshot; it is kept for an offline device, so check Status before trusting it as current.
-	Metrics *edgeproto.Metrics `json:"metrics"`
+	// Metrics retains the last sample for reference even after it expires.
+	Metrics       *edgeproto.Metrics `json:"metrics"`
+	MetricsStatus string             `json:"metrics_status"` // "missing", "stale" or "fresh"
+}
+
+// CurrentMetrics excludes history without hiding readable parts of a fresh sample.
+func (d Device) CurrentMetrics() *edgeproto.Metrics {
+	if d.Status == "online" && d.MetricsStatus == "fresh" {
+		return d.Metrics
+	}
+	return nil
 }
 
 // MachineConflictPeer identifies another device whose shared machine identity needs review.
@@ -61,25 +70,29 @@ func present(r row) Device {
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeRuntime: reportedRuntime(r.Facts), EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
-		Status: r.status(), Health: "offline",
+		Status: r.status(), Health: "offline", MetricsStatus: r.MetricsStatus,
 	}
-	if r.Online {
+	if !r.Online {
+		return d
+	}
+	d.Health = "unknown"
+	m := d.CurrentMetrics()
+	if m == nil {
+		return d
+	}
+	for _, check := range []struct {
+		label, code string
+		value       *float64
+	}{{"CPU", "cpu", m.CPUPercent}, {"内存", "memory", m.MemoryPercent}, {"磁盘", "disk", m.DiskPercent}} {
+		if check.value != nil && *check.value >= WarnPercent {
+			d.Warnings = append(d.Warnings, check.label)
+			d.WarningCodes = append(d.WarningCodes, check.code)
+		}
+	}
+	if len(d.Warnings) > 0 {
+		d.Health = "warn"
+	} else if m.CPUPercent != nil && m.MemoryPercent != nil && m.DiskPercent != nil {
 		d.Health = "ok"
-		if m := r.Metrics; m != nil {
-			for _, check := range []struct {
-				label, code string
-				value       *float64
-			}{{"CPU", "cpu", m.CPUPercent}, {"内存", "memory", m.MemoryPercent}, {"磁盘", "disk", m.DiskPercent}} {
-				// A figure the Edge could not read is neither healthy nor unhealthy.
-				if check.value != nil && *check.value >= WarnPercent {
-					d.Warnings = append(d.Warnings, check.label)
-					d.WarningCodes = append(d.WarningCodes, check.code)
-				}
-			}
-		}
-		if len(d.Warnings) > 0 {
-			d.Health = "warn"
-		}
 	}
 	return d
 }

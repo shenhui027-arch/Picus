@@ -16,6 +16,138 @@ func f64(v float64) *float64 { return &v }
 func str(v string) *string   { return &v }
 func i64(v int64) *int64     { return &v }
 
+func TestUsageCoverageKeepsEstimatesOutOfCosts(t *testing.T) {
+	setup(t)
+	ctx := t.Context()
+	_, err := testPool.Exec(ctx, `
+		WITH provider AS (
+		  INSERT INTO llm_providers(kind, name) VALUES ('openai', 'coverage') RETURNING id
+		)
+		INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+		SELECT id, model, model, 'USD', 2 FROM provider
+		CROSS JOIN (VALUES ('mixed'), ('missing')) AS prices(model);
+		WITH runs AS (
+		  INSERT INTO agent_runs(kind, status, model_name, started_at)
+		  VALUES ('chat', 'completed', 'mixed', '2096-04-15 12:00:00+00'),
+		         ('chat', 'completed', 'missing', '2096-04-15 12:00:00+00')
+		  RETURNING id, model_name, started_at
+		)
+		INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, output_tokens, retries, context_parts, started_at)
+		SELECT id, 1, 'model', 'ok', CASE WHEN model_name = 'mixed' THEN 1000000 END,
+		       CASE WHEN model_name = 'mixed' THEN 0 END, (model_name = 'mixed')::int,
+		       jsonb_build_object('usage_coverage', jsonb_build_object(
+		         'reported_calls', (model_name = 'mixed')::int, 'missing_calls', 1, 'estimated_input_tokens', 300)),
+		       started_at FROM runs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2096, 4, 15, 18, 0, 0, 0, time.UTC)
+	f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "chat"}
+	d, err := testService.usageDashboard(ctx, now, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Totals.TotalTokens != 1_000_000 || d.PricingCoverage.TotalTokens != 1_000_000 ||
+		len(d.CostsByCurrency) != 1 || d.CostsByCurrency[0].TotalCost != 2 || d.PrevTotals.UsageCoverage.ReportedRatio != nil ||
+		len(d.ByModel) != 2 || d.ByModel[0].PricingStatus != "partial" || d.ByModel[1].Cost != nil || len(d.ByModel[1].CostsByCurrency) != 0 {
+		t.Fatalf("reported tokens and cost: %+v %+v %+v", d.Totals, d.CostsByCurrency, d.ByModel)
+	}
+	page, err := testService.usageRuns(ctx, now, f, 0, "cost", 10, 0)
+	if err != nil || len(page.Items) != 2 || page.Items[0].PricingStatus != "partial" ||
+		page.Items[0].Cost == nil || *page.Items[0].Cost != 2 || page.Items[1].Cost != nil || page.Items[1].Currency != nil ||
+		page.Items[1].UsageCoverage.MissingCalls != 1 || page.Items[1].UsageCoverage.ReportedRatio == nil || *page.Items[1].UsageCoverage.ReportedRatio != 0 {
+		t.Fatalf("per-run subtotals: %+v %v", page, err)
+	}
+	old, err := testService.usage(ctx, now, time.UTC, 7, auth.User{Role: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	heat, err := testService.usageHeatmap(ctx, now, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slot usageCoverage
+	for _, cell := range heat.Cells {
+		if cell.Calls > 0 {
+			slot = cell.UsageCoverage
+		} else if cell.UsageCoverage.ReportedRatio != nil {
+			t.Fatalf("empty slot has coverage: %+v", cell)
+		}
+	}
+	want := UsageCounts{ReportedCalls: 1, MissingCalls: 2, EstimatedInputTokens: 600}
+	for _, got := range []usageCoverage{d.Totals.UsageCoverage, d.Daily[6].UsageCoverage, d.ByKind[0].UsageCoverage,
+		d.ByUser[0].UsageCoverage, old.Totals.UsageCoverage, slot} {
+		if got.UsageCounts != want || got.ReportedRatio == nil || *got.ReportedRatio != 1.0/3 {
+			t.Fatalf("coverage %+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestCompactionUsageCoverage(t *testing.T) {
+	setup(t)
+	ctx := t.Context()
+	_, err := testPool.Exec(ctx, `
+		WITH provider AS (
+		  INSERT INTO llm_providers(kind, name) VALUES ('openai', 'compact') RETURNING id
+		)
+		INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m, output_price_per_m)
+		SELECT id, 'summary', 'summary', 'USD', 2, 0 FROM provider;
+		WITH conv AS (
+		  INSERT INTO assistant_conversations(user_id) SELECT id FROM users WHERE username = 'admin' RETURNING id
+		)
+		INSERT INTO assistant_compactions(conversation_id, upto_message_id, summary, language, model_name,
+		    input_tokens, output_tokens, usage_complete, created_at)
+		SELECT id, h, 'summary', 'en', 'summary', 1000000, out_tokens, complete,
+		       '2095-04-15 00:00:00+00'::timestamptz + h * interval '1 hour'
+		FROM conv CROSS JOIN (VALUES (12, 0, false), (13, 0, true), (14, 0, NULL), (15, 7, NULL)) v(h, out_tokens, complete)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2095, 4, 15, 18, 0, 0, 0, time.UTC)
+	f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "compaction"}
+	d, err := testService.usageDashboard(ctx, now, f)
+	if err != nil || len(d.ByModel) != 1 || d.ByModel[0].PricingStatus != "partial" || d.Totals.TotalTokens != 4_000_007 ||
+		len(d.CostsByCurrency) != 1 || d.CostsByCurrency[0].TotalCost != 8 {
+		t.Fatalf("compaction totals %+v, model %+v, error %v", d.Totals, d.ByModel, err)
+	}
+	old, err := testService.usage(ctx, now, time.UTC, 7, auth.User{Role: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []usageCoverage{old.Totals.UsageCoverage, d.Totals.UsageCoverage, d.ByModel[0].UsageCoverage, d.Daily[6].UsageCoverage} {
+		if c.ReportedCalls != 2 || c.MissingCalls != 2 || c.ReportedRatio == nil || *c.ReportedRatio != 0.5 {
+			t.Fatalf("wrong compaction coverage %+v", c)
+		}
+	}
+	page, err := testService.usageRuns(ctx, now, f, 0, "cost", 10, 0)
+	if err != nil || len(page.Items) != 4 {
+		t.Fatalf("compaction runs %+v, %v", page, err)
+	}
+	for _, item := range page.Items {
+		complete := item.StartedAt.UTC().Hour()%2 == 1
+		if item.Cost == nil || *item.Cost != 2 || (item.PricingStatus == "priced") != complete ||
+			(item.UsageCoverage.ReportedCalls == 1) != complete || (item.UsageCoverage.MissingCalls == 1) == complete {
+			t.Fatalf("compaction detail %+v", item)
+		}
+	}
+	heat, err := testService.usageHeatmap(ctx, now, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slots int
+	for _, cell := range heat.Cells {
+		if cell.Tokens > 0 {
+			slots++
+			if cell.Calls != 0 || cell.UsageCoverage.ReportedRatio == nil || *cell.UsageCoverage.ReportedRatio != float64(cell.Hour%2) {
+				t.Fatalf("compaction slot %+v", cell)
+			}
+		}
+	}
+	if slots != 4 {
+		t.Fatalf("got %d compaction slots", slots)
+	}
+}
+
 func TestUsageReferencePrice(t *testing.T) {
 	const base, name = "https://api.deepseek.com/v1", "deepseek-v4-flash"
 	ref, ok := catalog.LookupPrice(KindOpenAI, base, name)

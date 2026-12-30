@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/jobs"
@@ -79,7 +78,7 @@ func TestExecuteDoesNotBlockOnBusyTarget(t *testing.T) {
 		VALUES ($1, $2, true, 'alice', 'alice') RETURNING id`, KindPrometheusRules, deviceID).Scan(&targetID); err != nil {
 		t.Fatal(err)
 	}
-	alice := auth.User{ID: 1, Username: "alice", Role: "admin"}
+	alice := managedAdmin(t, pool, "alice")
 	d1, err := m.propose(ctx, targetID, alice, true)
 	if err != nil {
 		t.Fatal(err)

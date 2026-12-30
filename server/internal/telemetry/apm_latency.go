@@ -138,8 +138,10 @@ func (m *Module) apmLatency(w http.ResponseWriter, r *http.Request, _ auth.User)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
-	selector.bindTrace(dialects.traceMetrics)
+	if err := m.bindAPMTrace(ctx, prom, base, tr, r.URL.Query(), &selector); err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
 	calls, errors, hist := selector.red("increase", step, 0)
 	names := []string{"requests", "error_rate", "p50_ms", "p95_ms", "p99_ms", "buckets"}
 	queries := []string{calls, errors, selector.quantile("0.50", hist), selector.quantile("0.95", hist), selector.quantile("0.99", hist), hist}
@@ -222,7 +224,11 @@ func (m *Module) apmAlertTemplates(w http.ResponseWriter, r *http.Request, _ aut
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	prom, base, _ := m.promAPI()
-	s.bindTrace(m.traceMetricProbe(ctx, prom, base))
+	now := m.now()
+	if err := m.bindAPMTrace(ctx, prom, base, timeRange{now.Add(-traceDialectWindow), now}, q, &s); err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
 	rate, errors, hist := s.red("rate", 300, 0)
 	previous := s.aggregate(s.trace.span.requests, "", "rate", 300, 7, false)
 	items := []apmAlertTemplate{
@@ -267,8 +273,10 @@ func (m *Module) apmBaseline(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	dialects, _ := m.traceMetricProbeAt(ctx, prom, base, tr)
-	s.bindTrace(dialects.traceMetrics)
+	if err := m.bindAPMTrace(ctx, prom, base, tr, r.URL.Query(), &s); err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
 	items, warnings, err := m.queryApmBaseline(ctx, prom, s, tr)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)

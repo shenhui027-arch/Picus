@@ -43,6 +43,14 @@
     "running": "巡检中",
     "failed": "运行失败"
   },
+  "progress": {
+    "requested": "请求设备",
+    "completed": "已完成",
+    "covered": "已覆盖",
+    "skipped": "已跳过",
+    "failed": "执行失败",
+    "coverageHint": "设备至少返回一项有效读数就算已覆盖，读数超出阈值也计入。"
+  },
   "counts": {
     "fail": "{{count}} 项失败",
     "warn": "{{count}} 项警告",
@@ -127,7 +135,7 @@
   "summary": {
     "running": "正在巡检…",
     "failed": "这次巡检没有完成",
-    "empty": "没有可巡检的设备",
+    "empty": "没有返回检查结果",
     "allOk": "全部 {{count}} 项正常",
     "join": "，",
     "manual": "{{name}} 手动运行",
@@ -153,6 +161,7 @@
     "schedule": "定时"
   },
   "drawer": {
+    "archived": "已归档",
     "views": "视图",
     "report": "报告",
     "history": "历史",
@@ -180,10 +189,13 @@
     },
     "devices": "设备范围",
     "someDevices": "指定设备",
+    "findDevice": "按设备名称或 ID 搜索",
+    "selected": "已选 {{total}} 台",
+    "offPage": "本页以外已选设备（{{total}}）",
+    "noMatches": "没有匹配的设备",
     "noDevices": "还没有接入设备",
     "pickDevice": "至少选一台设备",
     "offline": "离线",
-    "removed": "已移除",
     "tooManyTargets": "最多填写 {{max}} 个",
     "invalidUnit": "服务名格式不对，例如 nginx.service",
     "invalidEndpoint": "请按 域名:端口 填写，例如 example.com:443",
@@ -192,12 +204,12 @@
     "create": "创建",
     "save": "保存",
     "cancel": "取消",
-    "delete": "删除",
-    "deleteTitle": "删除「{{name}}」？",
-    "deleteText": "任务和它的全部历史报告会一并删除，无法恢复。已转成的事件不受影响。",
+    "archive": "归档",
+    "archiveTitle": "归档「{{name}}」？",
+    "archiveText": "归档后不再自动巡检，也无法编辑、启用或手动运行。已排队和运行中的巡检会继续。原链接仍可查看历史报告。报告通常在运行完成 90 天后清理，受引用保护的报告会保留。",
     "created": "已创建「{{name}}」",
     "saved": "已保存「{{name}}」",
-    "deleted": "已删除「{{name}}」",
+    "archived": "已归档「{{name}}」",
     "certScope": "每台机器只会连接它自己允许的地址（Edge 的 --inspect-cert-targets，本机地址总是允许），其余显示为不允许。"
   },
   "errors": {

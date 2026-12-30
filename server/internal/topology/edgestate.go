@@ -46,6 +46,7 @@ type lives struct {
 	health     *sourceHealth
 	byID       map[int64]*nodeRow
 	runsOn     map[int64][]edgeRow
+	kubeHosts  map[int64][]string         // a merged machine can belong to more than one cluster
 	containers map[int64]map[string]int64 // host id -> container key -> node id
 	memo       map[int64]life
 }
@@ -53,7 +54,7 @@ type lives struct {
 func newLives(snap snapshot, h *sourceHealth) *lives {
 	l := &lives{
 		snap: snap, health: h, byID: make(map[int64]*nodeRow, len(snap.nodes)),
-		runsOn: map[int64][]edgeRow{}, containers: map[int64]map[string]int64{}, memo: map[int64]life{},
+		runsOn: map[int64][]edgeRow{}, kubeHosts: map[int64][]string{}, containers: map[int64]map[string]int64{}, memo: map[int64]life{},
 	}
 	for i := range snap.nodes {
 		row := &snap.nodes[i]
@@ -68,6 +69,14 @@ func newLives(snap snapshot, h *sourceHealth) *lives {
 	for _, row := range snap.edges {
 		if row.Relation == relationRunsOn {
 			l.runsOn[row.From] = append(l.runsOn[row.From], row)
+		}
+		if row.Relation == relationBelongsTo && row.Source == string(discover.SourceKube) {
+			host, cluster := l.byID[row.From], l.byID[row.To]
+			if host != nil && host.Kind == string(discover.KindHost) && cluster != nil {
+				if id := attrInt(cluster.Attrs, discover.AttrKubeClusterID); id > 0 {
+					l.kubeHosts[host.ID] = append(l.kubeHosts[host.ID], strconv.FormatInt(id, 10))
+				}
+			}
 		}
 	}
 	return l
@@ -200,9 +209,8 @@ func (l *lives) servicePlacement(service *nodeRow) life {
 		}
 		explicitHosts[host.ID] = true
 		observed := l.freshOnlineEdge(host)
-		containers, _ := host.Attrs[discover.AttrContainers].(map[string]any)
 		end := life{state: lifeUnknown, basis: basisContainer, reason: unknownSourcePartial}
-		if observed.After(edge.LastSeen) && containers["state"] == discover.ContainersCollected && attrInt(containers, "dropped") == 0 {
+		if observed.After(edge.LastSeen) && completeContainers(host.Attrs) {
 			end = life{state: lifeDown, basis: basisContainer}
 		}
 		record(end)
@@ -247,8 +255,7 @@ func placementStrings(value any) []string {
 func (l *lives) hostProcessLife(service, host *nodeRow, edge edgeRow) life {
 	unknown := life{state: lifeUnknown, basis: basisEdge, reason: unknownSourcePartial}
 	observed := l.freshOnlineEdge(host)
-	if observed.IsZero() || host.Attrs[discover.AttrListenersMissing] != false ||
-		host.Attrs[discover.AttrListenersTruncated] == true || host.Attrs[discover.AttrListenersIncomplete] == true {
+	if observed.IsZero() || host.Attrs[discover.AttrListenersMissing] != false {
 		return unknown
 	}
 	listeners, ok := host.Attrs["listeners"].([]any)
@@ -279,7 +286,7 @@ func (l *lives) hostProcessLife(service, host *nodeRow, edge edgeRow) life {
 		// With legacy process-only evidence, an unreadable listener owner leaves the instance unknown.
 		ownerUnknown = ownerUnknown || identity == "" && process == "" && len(ports) == 0
 	}
-	if ownerUnknown || observed.Before(edge.LastSeen) {
+	if ownerUnknown || observed.Before(edge.LastSeen) || !completeListeners(host.Attrs) {
 		return unknown
 	}
 	return life{state: lifeDown, basis: basisEdge}
@@ -345,13 +352,20 @@ func (l *lives) of(id int64) life {
 			value.state, value.reason = lifeUnknown, why
 		}
 	case string(discover.KindWorkload):
-		scope := ""
-		if clusterID := attrInt(row.Attrs, discover.AttrKubeClusterID); clusterID > 0 {
-			scope = strconv.FormatInt(clusterID, 10)
-		}
 		value = life{state: lifeDown, basis: basisKube}
-		if why := h.unavailable(string(discover.SourceKube), scope, ""); why != "" {
+		if why := l.kubeUnavailable(row, nil); why != "" {
 			value.state, value.reason = lifeUnknown, why
+			break
+		}
+		var expired bool
+		for _, sighting := range row.Sources {
+			if sighting.Source == string(discover.SourceKube) && now.Sub(sighting.LastSeen) > h.window(sighting.Source) {
+				expired = true
+				break
+			}
+		}
+		if expired {
+			value.since = l.downSince(row, string(discover.SourceKube))
 			break
 		}
 		switch row.Attrs[discover.AttrWorkloadStatus] {
@@ -384,13 +398,7 @@ func (l *lives) of(id int64) life {
 				}
 			}
 		}
-		scope := ""
-		for n, hops := l.byID[row.OwnerID], 0; n != nil && hops < 8; n, hops = l.byID[n.OwnerID], hops+1 {
-			if deviceID := attrInt(n.Attrs, discover.AttrDeviceID); deviceID > 0 {
-				scope = strconv.FormatInt(deviceID, 10)
-				break
-			}
-		}
+		scope, partial := l.edgeRead(row)
 		fresh := hasEdge && now.Sub(lastSeen) <= h.window(source)
 		value = life{state: lifeDown, basis: basisEdge}
 		if container {
@@ -412,6 +420,9 @@ func (l *lives) of(id int64) life {
 		} else if why := h.unavailable(source, scope, ""); why != "" {
 			value.state, value.reason = lifeUnknown, why
 		}
+		if value.state == lifeDown && !fresh && partial {
+			value.state, value.reason = lifeUnknown, unknownSourcePartial
+		}
 		if value.state == lifeDown {
 			value.since = l.downSince(row, source)
 		}
@@ -422,18 +433,25 @@ func (l *lives) of(id int64) life {
 		}
 	case string(discover.KindHost):
 		value = life{state: lifeDown, basis: basisEdge}
+		deviceID := attrInt(row.Attrs, discover.AttrDeviceID)
 		for _, s := range row.Sources {
+			if s.Source == string(discover.SourceEdge) && deviceID > 0 && h.devices != nil && h.devices[deviceID].Status != "online" {
+				continue
+			}
 			if s.Source != string(discover.SourceDevices) && now.Sub(s.LastSeen) <= h.window(s.Source) {
-				value.state, value.since = lifeUp, l.upSince(row)
+				value = life{state: lifeUp, basis: basisEdge, since: l.upSince(row)}
 				break
 			}
-		}
-		if value.state == lifeDown {
-			if deviceID := attrInt(row.Attrs, discover.AttrDeviceID); deviceID > 0 && h.devices != nil && h.devices[deviceID].Status != "online" {
-				value.state, value.reason = lifeUnknown, unknownEdgeOffline
-			} else {
-				value.since = l.downSince(row, string(discover.SourceEdge))
+			if s.Source == string(discover.SourceKube) {
+				if why := l.kubeUnavailable(row, nil); why != "" {
+					value = life{state: lifeUnknown, basis: basisKube, reason: why}
+				}
 			}
+		}
+		if deviceID > 0 && value.state != lifeUp {
+			value = life{state: lifeUnknown, basis: basisEdge, reason: h.unobservedHost(deviceID)}
+		} else if value.state == lifeDown {
+			value.since = l.downSince(row, string(discover.SourceEdge))
 		}
 	}
 	l.memo[id] = value

@@ -257,8 +257,8 @@
   "retrieval": {
     "embedding": "Vector",
     "rerank": "Rerank",
-    "embeddingTip": "Turns knowledge text into vectors so search can find similar meaning",
-    "rerankTip": "Orders the top 10 search results once more. Off by default: on the development set it put fewer right answers first and adds time to every query, so it is not recommended for now",
+    "embeddingTip": "Indexing sends document passages. Semantic search sends queries. Reranking is configured separately.",
+    "rerankTip": "Off by default. Even keyword searches can send the query and up to 10 candidate passages for reranking. We recommend leaving it off because it slowed searches and reduced first-place accuracy on the development set.",
     "none": "Not set",
     "embeddingMissing": "Add a vector model first",
     "rerankMissing": "Add a rerank model first",
@@ -266,13 +266,13 @@
     "stop_embedding": "Turn off vectors",
     "stop_rerank": "Turn off rerank",
     "stopTitle": "Turn off vector search?",
-    "stopBody": "Searches will use keywords only.",
+    "stopBody": "Searches will use keywords. If reranking is enabled, queries and candidate passages may still go to the reranker. Turn off reranking too to stop both kinds of requests.",
     "stop": "Turn off",
     "modelDisabled": "The chosen model is disabled; nothing is sent",
     "moved": "The address changed to {{host}}; nothing is sent until you confirm",
     "confirm": "Confirm",
-    "sendsTo_embedding": "Knowledge content is sent to {{host}}",
-    "sendsTo_rerank": "Search queries and candidate passages are sent to {{host}}",
+    "sendsTo_embedding": "Indexing passages and semantic queries go to {{host}}",
+    "sendsTo_rerank": "Queries and candidate passages go to {{host}}, even for keyword searches",
     "batchHost": "Batch: {{host}}",
     "dialog": {
       "title_embedding": "Confirm where the vector model gets your text",
@@ -283,11 +283,11 @@
       "embedding": {
         "text": "The document title, section path and text of every knowledge passage: imported documents, incident write-ups and repositories’ release notes; code itself is never sent",
         "future": "New content from every later import and sync",
-        "query": "The queries typed when searching"
+        "query": "Semantic search queries, including any configured query prefix"
       },
       "rerank": {
-        "query": "The queries typed when searching",
-        "passages": "The title, section path and text of the candidate passages"
+        "query": "Search queries, even when vector search is off or unconfigured",
+        "passages": "One passage from each of the top 10 candidates, including the document title, section path and text. Long passages are truncated."
       },
       "confirm": "Confirm and send",
       "previous": "Until the new model is built and switched to, searches and newly imported content still go to {{host}}. Disable the old model to stop that now."
@@ -336,8 +336,10 @@
     "failed": "Couldn't load usage statistics",
     "kpi": {
       "tokens": "Total tokens",
+      "reportedTokens": "Reported tokens",
+      "complete": "Attempts with full usage data",
       "cacheHit": "Cache hit rate",
-      "calls": "Model calls",
+      "calls": "Model steps",
       "errorsRetries": "Errors / Retries"
     }
   }

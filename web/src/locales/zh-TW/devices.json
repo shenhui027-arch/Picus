@@ -141,7 +141,7 @@
   "overview": {
     "label": "主機概覽",
     "hostsOnline": "線上 {{online}} / {{total}}",
-    "abnormal": "異常 {{count}}",
+    "abnormal": "需關注 {{count}}",
     "avgCpu": "平均 CPU",
     "avgMemory": "平均記憶體",
     "avgDisk": "平均磁碟",
@@ -169,7 +169,7 @@
   "filters": {
     "searchLabel": "搜尋主機",
     "searchPlaceholder": "搜尋名稱、#ID、IP、作業系統",
-    "onlyAbnormal": "只看異常 · {{count}}",
+    "onlyAbnormal": "只看需關注 · {{count}}",
     "clear": "清除篩選",
     "matches": "匹配 {{total}} 條"
   },
@@ -198,6 +198,11 @@
   },
   "status": {
     "online": "Edge 線上",
+    "healthy": "資源正常",
+    "healthUnknown": "健康未知",
+    "metricsMissing": "暫無取樣",
+    "metricsStale": "取樣已過期",
+    "metricsPartial": "取樣不完整",
     "warning": "警告",
     "warningWith": "警告 · {{items}}",
     "separator": "、",

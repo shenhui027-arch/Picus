@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Box, Boxes, CheckCircle2, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, RotateCcw, Server, ShieldAlert, ShipWheel, Sparkles, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Box, Boxes, CheckCircle2, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, RefreshCw, RotateCcw, Server, ShieldAlert, ShipWheel, Sparkles, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatClock, formatDuration, formatNumber, formatPercent } from '../../lib/format';
@@ -19,6 +19,7 @@ import { identityKey, serviceFilters, servicePageQuery, serviceStatusKey, type S
 import { TrafficChart, useTraffic, type MetricMarkArea, type MetricMarkPoint } from '../telemetry/Traffic';
 import { assetKinds, idleSplit, useHomeAssets, useHomeChanges, useHomeChangesSummary, useHomeIncidents, useHomeTodo, type ActiveIncident, type Asset, type AssetKind } from './api';
 import { HomePanel, SkeletonRows } from './parts';
+import { overviewRefresh, reading, readingDetail, type Reading } from './readings';
 import { byPriority, situation, type Situation } from './situation';
 import './dashboard.css';
 
@@ -27,8 +28,12 @@ const filters = { ...serviceFilters(new URLSearchParams()), page_size: 5 };
 const severityClass = { P1: 'text-bad', P2: 'text-bad', P3: 'text-warn', P4: 'text-muted' };
 const statusColor = { down: 'text-bad', degraded: 'text-warn', ok: 'text-ok', idle: 'text-dim', unknown: 'text-dim', trafficUnknown: 'text-dim' };
 
-function More({ to, label }: { to: string; label: string }) {
-  return <Link to={to} className="home-more">{label}<ArrowUpRight size={14} aria-hidden /></Link>;
+function More({ to, label, source }: { to: string; label: string; source?: Reading }) {
+  const { t } = useTranslation('home');
+  const timezone = useTimezone();
+  return <Link to={to} className="home-more" aria-busy={source?.busy} title={source && readingDetail(source, t, timezone)}>
+    {label}<ArrowUpRight size={14} aria-hidden />
+  </Link>;
 }
 
 /** Honest delta comparing the first half vs second half of valid samples; undefined when sparse. */
@@ -116,28 +121,63 @@ function nearestIndex(points: [number, number | null][], targetMs: number): numb
   return best;
 }
 
-function Metrics({
-  status,
-  traffic,
-  reviewCount,
-  reviewHref,
-  approvalsCount,
-  restartsCount,
-  restartsHref,
-  securityHigh,
-  securityHref,
-  viewer,
-}: {
+function MetricLabel({ source, children }: { source: Reading; children: ReactNode }) {
+  const { t } = useTranslation('home');
+  const detail = readingDetail(source, t, useTimezone());
+  return (
+    <span className="flex min-w-0 items-center gap-1.5" title={detail} aria-busy={source.busy}>
+      <span className="truncate">{children}</span>
+      {source.failed && <span className="shrink-0 text-warn">{t(source.state === 'stale' ? 'refresh.stale' : 'loadFailed')}</span>}
+      {source.state === 'refreshing' && <RefreshCw size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden />}
+      <span className="sr-only">{detail}</span>
+    </span>
+  );
+}
+
+type Capsule = { to: string; icon: LucideIcon; label: string; value: number | null; tone: string; source: Reading };
+
+function ActionCount({ to, icon: Icon, label, value, tone, source }: Capsule) {
+  const { t } = useTranslation('home');
+  const detail = readingDetail(source, t, useTimezone());
+  const count = source.state === 'denied' || source.state === 'missing' ? null : value;
+  const retry = t('refresh.retrySource', { source: label });
+  const warning = source.state === 'stale' ? t('refresh.stale')
+    : source.state === 'denied' ? t('refresh.denied') : t('refresh.missing');
+  return (
+    <div className="flex min-w-0 items-center" aria-busy={source.busy}>
+      <Tooltip content={detail}>
+        <Link to={to} className="dashboard-capsule min-w-0 flex-1">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-muted">
+            <Icon size={13} aria-hidden className="shrink-0" />
+            <span className="truncate">{label}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
+            {source.failed && <span className="text-warn">{warning}</span>}
+            {source.state === 'loading' ? <span aria-hidden className="ui-skeleton h-3 w-5 rounded-sm" />
+              : <span className={cx('font-semibold', count == null || source.failed ? 'text-muted' : tone)}>
+                {count == null ? '—' : formatNumber(count)}
+              </span>}
+          </span>
+          <span className="sr-only">{detail}</span>
+        </Link>
+      </Tooltip>
+      {source.failed && source.state !== 'denied' && (
+        <Tooltip content={retry}>
+          <button type="button" aria-label={retry} disabled={source.busy} onClick={source.refresh}
+            className="motion-fast grid size-6 shrink-0 place-items-center rounded text-warn transition-colors hover:bg-panel-2 hover:text-fg pointer-coarse:size-8">
+            <RefreshCw size={13} aria-hidden className={source.busy ? 'motion-safe:animate-spin' : undefined} />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+function Metrics({ status, traffic, sources, capsules }: {
   status: Situation;
   traffic: ReturnType<typeof useTraffic>;
-  reviewCount: number | null;
-  reviewHref: string;
-  approvalsCount: number | null;
-  restartsCount: number | null;
-  restartsHref: string;
-  securityHigh: number | null;
-  securityHref: string;
-  viewer: boolean;
+  sources: Record<'incidents' | 'rps' | 'errorRate' | 'p99', Reading>;
+  capsules: Capsule[];
 }) {
   const { t } = useTranslation('home');
   const navigate = useNavigate();
@@ -146,7 +186,7 @@ function Metrics({
   const p1 = counts?.P1 ?? 0;
   const p2 = counts?.P2 ?? 0;
   const total = (state === 'disconnected' || state === 'loading') && !active?.total ? null : (active?.total ?? null);
-  const incidentTone: Tone = p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : total === 0 ? 'ok' : 'neutral';
+  const incidentTone: Tone = stale ? 'warn' : p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : total === 0 && state === 'empty' ? 'ok' : 'neutral';
 
   const rpsPoints = traffic.series?.rps;
   const errorPoints = traffic.series?.errorRate;
@@ -157,9 +197,7 @@ function Metrics({
   const p99Delta = computeHalfDelta(p99Points, 'up-bad');
 
   const hasSeverityBadges = Boolean(counts && (['P1', 'P2', 'P3', 'P4'] as Severity[]).some(key => counts[key]));
-  const severityFootnote = stale ? (
-    <span className="text-warn">{t('notes.previous')}</span>
-  ) : hasSeverityBadges ? (
+  const severityFootnote = !stale && hasSeverityBadges ? (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {(['P1', 'P2', 'P3', 'P4'] as Severity[]).map(key => counts?.[key]
         ? <span className={cx('dashboard-severity', severityClass[key])} key={key}>{key} · {formatNumber(counts[key]!)}</span>
@@ -167,18 +205,11 @@ function Metrics({
     </span>
   ) : null;
 
-  const capsules = [
-    { key: 'review', to: reviewHref, icon: Sparkles, label: t('dashboard.review'), value: reviewCount, tone: reviewCount && reviewCount > 0 ? 'text-warn' : 'text-fg' },
-    ...(!viewer ? [{ key: 'approvals', to: '/approvals', icon: CheckCircle2, label: t('dashboard.approvals'), value: approvalsCount, tone: approvalsCount && approvalsCount > 0 ? 'text-accent-fg' : 'text-fg' }] : []),
-    { key: 'restarts', to: restartsHref, icon: RotateCcw, label: t('dashboard.restarts'), value: restartsCount, tone: restartsCount && restartsCount > 0 ? 'text-warn' : 'text-fg' },
-    { key: 'security', to: securityHref, icon: ShieldAlert, label: t('dashboard.securityHigh'), value: securityHigh, tone: securityHigh && securityHigh > 0 ? 'text-bad' : 'text-fg' },
-  ];
-
   const cards = (
     <>
       <KpiSparkCard
         className="dashboard-kpi dashboard-kpi-incidents"
-        label={<span className="inline-flex items-center gap-1.5"><StatusDot tone={incidentTone} size="xs" /><span>{t('incidents.title')}</span></span>}
+        label={<MetricLabel source={sources.incidents}><span className="inline-flex items-center gap-1.5"><StatusDot tone={incidentTone} size="xs" />{t('incidents.title')}</span></MetricLabel>}
         value={total}
         loading={state === 'loading' && total === null}
         footnote={severityFootnote}
@@ -186,48 +217,35 @@ function Metrics({
       />
       <KpiSparkCard
         className="dashboard-kpi"
-        label={t('dashboard.rps')}
+        label={<MetricLabel source={sources.rps}>{t('dashboard.rps')}</MetricLabel>}
         value={traffic.rps}
         unit="/s"
-        loading={Boolean(traffic.loading && traffic.rps == null)}
+        loading={sources.rps.state === 'loading'}
         formatValue={v => formatNumber(v, { maximumFractionDigits: v < 0.1 ? 2 : 1 })}
         delta={rpsDelta}
         visual={rpsPoints?.some(([, v]) => v != null) ? { kind: 'spark', data: rpsPoints.map(([, v]) => v), tone: 'accent', height: 28 } : undefined}
       />
       <KpiSparkCard
         className="dashboard-kpi"
-        label={t('dashboard.errorRate')}
+        label={<MetricLabel source={sources.errorRate}>{t('dashboard.errorRate')}</MetricLabel>}
         value={traffic.errorRate == null ? null : traffic.errorRate * 100}
         unit="%"
-        loading={Boolean(traffic.loading && traffic.errorRate == null)}
+        loading={sources.errorRate.state === 'loading'}
         formatValue={v => formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         delta={errorDelta}
         visual={errorPoints?.some(([, v]) => v != null) ? { kind: 'spark', data: errorPoints.map(([, v]) => v), tone: 'bad', height: 28 } : undefined}
       />
       <KpiSparkCard
         className="dashboard-kpi"
-        label={t('dashboard.p99')}
+        label={<MetricLabel source={sources.p99}>{t('dashboard.p99')}</MetricLabel>}
         value={traffic.p99}
-        loading={Boolean(traffic.loading && traffic.p99 == null)}
+        loading={sources.p99.state === 'loading'}
         formatValue={latency}
         delta={p99Delta}
         visual={p99Points?.some(([, v]) => v != null) ? { kind: 'spark', data: p99Points.map(([, v]) => v), tone: 'warn', height: 28 } : undefined}
       />
       <nav aria-label={t('dashboard.loopTitle')} className="dashboard-capsules">
-        {capsules.map(item => {
-          const Icon = item.icon;
-          return (
-            <Link key={item.key} to={item.to} className="dashboard-capsule">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-muted">
-                <Icon size={13} aria-hidden className="shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </span>
-              <span className={cx('shrink-0 font-semibold tabular-nums', item.value == null ? 'text-dim' : item.tone)}>
-                {item.value == null ? '—' : formatNumber(item.value)}
-              </span>
-            </Link>
-          );
-        })}
+        {capsules.map(item => <ActionCount key={item.label} {...item} />)}
       </nav>
     </>
   );
@@ -356,10 +374,11 @@ function Incident({ item, primary }: { item: ActiveIncident; primary: boolean })
   );
 }
 
-function IncidentList({ status, retry, daily }: {
-  status: Situation; retry: () => void; daily?: IncidentDailyPoint[];
+function IncidentList({ status, source, daily }: {
+  status: Situation; source: Reading; daily?: IncidentDailyPoint[];
 }) {
   const { t } = useTranslation('home');
+  const timezone = useTimezone();
   const { active, state, alerts } = status;
   const items = [...(active?.items ?? [])].sort(byPriority);
   const history = useMemo(() => {
@@ -375,11 +394,11 @@ function IncidentList({ status, retry, daily }: {
       series: series.filter(line => line.data.some(v => v != null && v > 0)),
     };
   }, [state, daily]);
-  const warning = status.stale ? t('coverage.stale') : active?.findings_state === 'error' ? t('incidents.findingsFailed')
+  const warning = status.stale ? readingDetail(source, t, timezone) : active?.findings_state === 'error' ? t('incidents.findingsFailed')
     : items.length && status.limited ? t('notes.partial') : undefined;
   return (
     <HomePanel title={t('incidents.title')} count={active?.total} className="dashboard-panel"
-      warning={warning} action={state !== 'denied' && <More to="/incidents" label={t('incidents.all')} />}>
+      warning={warning} action={state !== 'denied' && <More to="/incidents" label={t('incidents.all')} source={source} />}>
       <div className="dashboard-list ui-scroll">
         {items.length ? items.map((item, index) => (
           <Incident key={item.id} item={item} primary={index === 0 && !status.stale} />
@@ -402,7 +421,7 @@ function IncidentList({ status, retry, daily }: {
           <div role="status" className="dashboard-empty">
             {alerts ? <More to="/incidents?view=alerts" label={t('current.firingTotal', { count: alerts })} />
               : state === 'active' ? t('incidents.none') : t(`coverage.${state}`)}
-            {state === 'failed' && <button type="button" className="home-more" onClick={retry}>{t('retry')}</button>}
+            {state === 'failed' && <button type="button" className="home-more" onClick={source.refresh}>{t('retry')}</button>}
             {(state === 'partial' || state === 'disconnected') && <More to="/?view=watch" label={t('title')} />}
           </div>
         )}
@@ -526,7 +545,6 @@ export function Dashboard() {
   const role = useMe().data?.role;
   const viewer = role !== 'admin' && role !== 'operator';
   const todo = useHomeTodo(!viewer);
-  const pending = !viewer && !todo.isError && todo.data?.actionable_total;
   const assets = useHomeAssets();
   const incidents = useHomeIncidents();
   const incidentSummary = useIncidentSummary(7);
@@ -542,34 +560,55 @@ export function Dashboard() {
   const page = services.data;
   const config = useTelemetryConfig();
   const traceMetrics = page?.trace_metrics ?? config.data?.trace_metrics;
-  const changesSummary = useHomeChangesSummary(7, timezone, Boolean(timezone) && !traceMetrics && !config.isPending);
+  const changeTrendEnabled = Boolean(timezone) && !traceMetrics && !config.isPending;
+  const changesSummary = useHomeChangesSummary(7, timezone, changeTrendEnabled);
   const traffic = useTraffic(range, traceMetrics);
   const ok = components.data?.filter(item => item.status === 'ok').length;
   const total = components.data?.length;
-  const failed = traffic.failed || traffic.partial || services.isError || assets.isError || status.stale || incidents.isError || incidentSummary.isError
-    || components.isError || status.assetGap || status.state === 'failed';
-  const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
-  const reload = () => {
-    refresh();
-    for (const query of [assets, incidents, incidentSummary, changes, restarts, securityOverview, components, ingest]) {
-      void query.refetch();
-    }
-    if (Boolean(timezone) && !traceMetrics && !config.isPending) void changesSummary.refetch();
-    if (config.isError) void config.refetch();
+  const approvals = todo.data?.sources?.find(s => s.name === 'approvals');
+  const previous = todo.data?.previousApprovals;
+  const byInvestigation = incidentSummary.data?.by_investigation_status;
+  const secOpen = securityOverview.data?.open;
+  const fixed = {
+    incidents: reading(incidents, {
+      stale: status.stale, lastSuccessAt: status.active?.lastSuccessAt, missing: status.state === 'failed',
+      partial: status.active?.findings_state === 'error',
+    }),
+    review: reading(incidentSummary, { missing: !!incidentSummary.data && !byInvestigation }),
+    todo: reading(todo, {
+      enabled: !viewer, missing: !!todo.data && approvals?.state !== 'ok' && !previous,
+      stale: !!previous, lastSuccessAt: previous?.at, partial: todo.data?.sources?.some(s => s.state === 'error'),
+    }),
+    restarts: reading(restarts, { missing: !!restarts.data && restarts.data.objects === undefined }),
+    security: reading(securityOverview, { missing: !!securityOverview.data && (!secOpen || !Number.isFinite(secOpen.critical + secOpen.high)) }),
+    changes: reading(changes, { partial: changes.data?.sources?.some(s => s.state === 'error') }),
+    changesSummary: reading(changesSummary, { enabled: changeTrendEnabled }),
+    assets: reading(assets, { partial: status.assetGap }),
+    components: reading(components),
+    ingest: reading(ingest),
+    config: reading(config),
   };
+  const metricSource = (metric: keyof typeof traffic.byMetric) => {
+    const { query, enabled, partial } = traffic.byMetric[metric];
+    return reading(query, { enabled, partial });
+  };
+  const rolling = {
+    services: reading(services, { partial: Boolean(page?.warnings?.length) }),
+    rps: metricSource('rps'), errorRate: metricSource('errorRate'), p99: metricSource('p99'),
+  };
+  const overview = overviewRefresh(Object.values(fixed), Object.values(rolling), range.end, refresh);
+  const pending = !viewer && !fixed.todo.failed && todo.data?.actionable_total;
 
   const activeItems = status.active?.items ?? [];
   const awaitingItems = activeItems.filter(item => item.finding?.status === 'awaiting_review');
-  const byInvestigation = incidentSummary.isError ? undefined : incidentSummary.data?.by_investigation_status;
   const reviewCount = byInvestigation ? byInvestigation.awaiting_review ?? 0 : null;
   const reviewHref = awaitingItems[0] ? `/incidents/${awaitingItems[0].id}#investigation` : '/incidents';
 
-  const approvalsSource = todo.data?.sources?.find(s => s.name === 'approvals');
-  const approvalsCount = approvalsSource?.state === 'ok' ? approvalsSource.total : null;
+  const approvalsCount = approvals?.state === 'ok' ? approvals.total : previous?.total ?? null;
 
   const abnormalRestarts = useMemo(
-    () => (restarts.data?.objects ?? []).filter(obj => obj.abnormal > 0),
-    [restarts.data?.objects],
+    () => fixed.restarts.state === 'denied' ? [] : (restarts.data?.objects ?? []).filter(obj => obj.abnormal > 0),
+    [restarts.data?.objects, fixed.restarts.state],
   );
   const restartsCount = restarts.data ? abnormalRestarts.length : null;
   const firstRestart = abnormalRestarts[0];
@@ -579,26 +618,37 @@ export function Dashboard() {
       ? `/devices/hosts/${firstRestart.device_id}`
       : '/devices?health=abnormal';
 
-  const secOpen = securityOverview.data?.open;
   const securityHigh = secOpen ? secOpen.critical + secOpen.high : null;
-  const securityHref = secOpen?.critical
+  const securityHref = fixed.security.state === 'denied' ? '/security' : secOpen?.critical
     ? '/security?level=critical'
     : secOpen?.high
       ? '/security?level=high'
       : '/security';
 
+  const capsules: Capsule[] = [
+    { source: fixed.review, to: reviewHref, icon: Sparkles, label: t('dashboard.review'), value: reviewCount, tone: reviewCount ? 'text-warn' : 'text-fg' },
+    ...(!viewer ? [{
+      source: fixed.todo.state === 'partial' ? reading(todo) : fixed.todo,
+      to: '/approvals', icon: CheckCircle2, label: t('dashboard.approvals'), value: approvalsCount, tone: approvalsCount ? 'text-accent-fg' : 'text-fg',
+    }] : []),
+    { source: fixed.restarts, to: restartsHref, icon: RotateCcw, label: t('dashboard.restarts'), value: restartsCount, tone: restartsCount ? 'text-warn' : 'text-fg' },
+    { source: fixed.security, to: securityHref, icon: ShieldAlert, label: t('dashboard.securityHigh'), value: securityHigh, tone: securityHigh ? 'text-bad' : 'text-fg' },
+  ];
   const rpsSeries = traffic.series?.rps ?? [];
   const hasTrafficPoints = rpsSeries.some(([, v]) => v != null);
+  const changesDaily = changeTrendEnabled && !fixed.changesSummary.failed ? changesSummary.data?.daily : undefined;
+  const incidentsDaily = !fixed.review.failed ? incidentSummary.data?.daily : undefined;
   const usePulseFallback = !traceMetrics && !traffic.loading && !hasTrafficPoints && !traffic.failed && !traffic.partial
-    && Boolean(changesSummary.data?.daily?.length || incidentSummary.data?.daily?.length);
+    && Boolean(changesDaily?.length || incidentsDaily?.length);
+  const chartSources = usePulseFallback ? [fixed.changesSummary, fixed.review] : [rolling.rps, rolling.errorRate];
 
   const { markAreas, markPoints, longFaults } = useMemo(() => {
-    const { areas, faults, faultPoints } = partitionIncidentMarks(rpsSeries, activeItems, t('dashboard.markIncident'));
+    const { areas, faults, faultPoints } = partitionIncidentMarks(rpsSeries, status.stale ? [] : activeItems, t('dashboard.markIncident'));
     const pts: MetricMarkPoint[] = [...faultPoints];
     if (rpsSeries.length >= 2) {
       const winStart = rpsSeries[0][0];
       const winEnd = rpsSeries[rpsSeries.length - 1][0];
-      for (const ch of (changes.data?.items ?? []).slice(0, 12)) {
+      for (const ch of changes.isError ? [] : (changes.data?.items ?? []).slice(0, 12)) {
         const atMs = Date.parse(ch.at);
         if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
         const index = nearestIndex(rpsSeries, atMs);
@@ -611,7 +661,7 @@ export function Dashboard() {
         });
         if (pts.length >= 4) break;
       }
-      for (const obj of abnormalRestarts.slice(0, 6)) {
+      for (const obj of fixed.restarts.failed ? [] : abnormalRestarts.slice(0, 6)) {
         const rawAt = obj.last?.up_at || obj.last?.down_at;
         const atMs = rawAt ? Date.parse(rawAt) : NaN;
         if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
@@ -627,7 +677,7 @@ export function Dashboard() {
       }
     }
     return { markAreas: areas, markPoints: pts, longFaults: faults };
-  }, [rpsSeries, activeItems, changes.data?.items, abnormalRestarts, t]);
+  }, [rpsSeries, activeItems, status.stale, changes.data?.items, changes.isError, abnormalRestarts, fixed.restarts.failed, t]);
 
   return (
     <div className="dashboard-viewport home-enter min-h-full">
@@ -635,38 +685,33 @@ export function Dashboard() {
         <header className="dashboard-header">
           <div className="flex items-center gap-3">
             <h1>{t('dashboard.title')}</h1>
-            <Link to="/?view=watch" className="home-switch">{t('dashboard.watch')}{!!pending && <b>{formatNumber(pending)}</b>}</Link>
+            <Link to="/?view=watch" className="home-switch" title={readingDetail(fixed.todo, t, timezone)}>
+              {t('dashboard.watch')}{!!pending && <b>{formatNumber(pending)}</b>}
+              {fixed.todo.failed && <TriangleAlert size={13} aria-label={readingDetail(fixed.todo, t, timezone)} className="text-warn" />}
+            </Link>
             {page?.items?.some(item => item.environment === 'demo') && <span className="text-xs text-muted">{t('dashboard.demo')}</span>}
           </div>
           <div className="dashboard-tools">
-            <Tooltip content={t(failed ? 'refresh.failedTip' : 'refresh.now')}>
-              <button type="button" onClick={reload} aria-label={t('refresh.now')} className={cx('home-more', failed && 'text-warn')}>
-                {failed && <TriangleAlert size={14} aria-label={t('refresh.failed')} />}
-                {updated ? t('dashboard.updated', { time: formatClock(updated, timezone) }) : t(failed ? 'retry' : 'refresh.loading')}
+            <Tooltip content={t(overview.failed ? 'refresh.failedTip' : 'refresh.now')}>
+              <button type="button" onClick={overview.refresh} aria-busy={overview.busy} aria-label={t('refresh.now')} className={cx('home-more', overview.failed && 'text-warn')}>
+                {overview.failed && <TriangleAlert size={14} aria-hidden />}
+                <span role="status">{overview.failed ? t('refresh.failed') : overview.loading ? t('refresh.loading')
+                  : t('dashboard.latest', { time: formatClock(overview.updatedAt, timezone) })}</span>
               </button>
             </Tooltip>
             <Segmented label={t('dashboard.period')} className="dashboard-period" value={String(seconds)} onChange={v => setSeconds(Number(v))}
               options={periods.map(value => ({ value: String(value), label: t(`dashboard.periods.${value}`) }))} />
           </div>
         </header>
-        <Metrics
-          traffic={traffic}
-          status={status}
-          reviewCount={reviewCount}
-          reviewHref={reviewHref}
-          approvalsCount={approvalsCount}
-          restartsCount={restartsCount}
-          restartsHref={restartsHref}
-          securityHigh={securityHigh}
-          securityHref={securityHref}
-          viewer={viewer}
-        />
+        <Metrics traffic={traffic} status={status} sources={{ incidents: fixed.incidents, ...rolling }} capsules={capsules} />
         <div className="dashboard-pair">
-          <section className="dashboard-chart">
+          <section className="dashboard-chart" aria-busy={chartSources.some(source => source.busy)}
+            aria-description={chartSources.map(source => readingDetail(source, t, timezone)).filter(Boolean).join(' · ')}
+            aria-label={t(usePulseFallback ? 'dashboard.changesFallbackTitle' : 'dashboard.traffic')}>
             {usePulseFallback ? (
               <PulseFallbackChart
-                changesDaily={changesSummary.data?.daily}
-                incidentsDaily={incidentSummary.data?.daily}
+                changesDaily={changesDaily}
+                incidentsDaily={incidentsDaily}
                 timezone={timezone}
               />
             ) : (
@@ -709,11 +754,11 @@ export function Dashboard() {
               </>
             )}
           </section>
-          <IncidentList status={status} daily={incidentSummary.isError ? undefined : incidentSummary.data?.daily} retry={() => void incidents.refetch()} />
+          <IncidentList status={status} daily={incidentsDaily} source={fixed.incidents} />
         </div>
         <div className="dashboard-pair dashboard-pair-bottom">
-          <HomePanel title={t('dashboard.focus')} className="dashboard-panel" warning={page?.warnings?.length ? t('notes.partial') : undefined}
-            action={<More to={`/services?range=${seconds}`} label={t('dashboard.allServices')} />}>
+          <HomePanel title={t('dashboard.focus')} className="dashboard-panel" warning={rolling.services.failed ? readingDetail(rolling.services, t, timezone) : undefined}
+            action={<More to={`/services?range=${seconds}`} label={t('dashboard.allServices')} source={rolling.services} />}>
             {page?.items?.length ? <ServiceTable page={page} range={range} />
               : services.isPending ? <SkeletonRows rows={5} />
               : <div className="dashboard-empty">
@@ -721,8 +766,8 @@ export function Dashboard() {
                   : t(page?.components?.length ? 'telemetry:services.noTraced' : 'telemetry:services.empty')}
               </div>}
           </HomePanel>
-          <HomePanel title={t('assets.title')} className="dashboard-panel" warning={assets.isError && assets.data ? t('stale') : undefined}
-            action={<More to="/assets" label={t('dashboard.assets')} />}>
+          <HomePanel title={t('assets.title')} className="dashboard-panel" warning={fixed.assets.failed ? readingDetail(fixed.assets, t, timezone) : undefined}
+            action={<More to="/assets" label={t('dashboard.assets')} source={fixed.assets} />}>
             <div className="dashboard-health ui-scroll">
               {assets.isPending ? <SkeletonRows rows={2} lead /> : (() => {
                 const byKind = new Map((assets.data?.items ?? []).map(item => [item.kind, item]));
@@ -736,7 +781,7 @@ export function Dashboard() {
                 ));
               })()}
             </div>
-            <Link to="/?view=watch#home-components" className="dashboard-foot">
+            <Link to="/?view=watch#home-components" className="dashboard-foot" aria-busy={fixed.components.busy} title={readingDetail(fixed.components, t, timezone)}>
               <i className={cx('dashboard-dot', components.isError || !total ? 'text-dim' : total === ok ? 'text-ok' : 'text-warn')} />
               {t('components.title')}
               <span className="ml-auto text-xs text-muted">

@@ -242,13 +242,16 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 	var cycleID *int64
 	var cardFinal bool
 	if in.MessageRef != "" {
-		err := m.pool.QueryRow(ctx, `SELECT id, cycle_id, final FROM imbot_cards
+		var chat string
+		var targets []string
+		err := m.pool.QueryRow(ctx, `SELECT id, cycle_id, final, chat_id, `+incidentCardTargets+` FROM imbot_cards card
 			WHERE platform = $1 AND message_ref = $2 AND kind = 'incident' AND ref_id = $3`,
-			in.Platform, in.MessageRef, id).Scan(&cardID, &cycleID, &cardFinal)
+			in.Platform, in.MessageRef, id).Scan(&cardID, &cycleID, &cardFinal, &chat, &targets)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			m.logUnexpected("read cycle before IM action", err)
 			return actionResult{Toast: text(lang, "failed")}
 		}
+		cardFinal = cardFinal || !matchesIMTarget(in.Platform, chat, targets...)
 	}
 	if cycleID != nil {
 		ctx = context.WithValue(ctx, incidents.AlertCycle{}, *cycleID)

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/jobs"
 )
@@ -25,13 +24,13 @@ type vectorIndexWorker struct{ m *Module }
 
 func (vectorIndexWorker) Timeout() time.Duration { return time.Hour }
 
-func (m *Module) queueVectorIndex(ctx context.Context, id int64) error {
+func (m *Module) queueVectorIndex(ctx context.Context, conn *indexSession, id int64) error {
 	if m.queue == nil {
 		return nil
 	}
 	// Whether one is already waiting is the queue's to say (jobs.UnfinishedArgs), not this module's
 	// to read from its table; the check and the insert share a transaction.
-	tx, err := m.store.pool.Begin(ctx)
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -52,47 +51,35 @@ func (m *Module) queueVectorIndex(ctx context.Context, id int64) error {
 	return tx.Commit(ctx)
 }
 
-// PostgreSQL serializes concurrent builds on one table; failed lock attempts leave worker slots free.
-func (m *Module) lockVectorDDL(ctx context.Context) (*pgxpool.Conn, bool, error) {
-	conn, err := m.store.pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, vectorIndexLockKey).Scan(&locked); err != nil {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = conn.Hijack().Close(closeCtx)
-		return nil, false, err
-	}
-	if !locked {
-		conn.Release()
-		return nil, false, nil
-	}
-	return conn, true, nil
-}
-
-func (m *Module) unlockVectorDDL(conn *pgxpool.Conn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var unlocked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_advisory_unlock($1)`, vectorIndexLockKey).Scan(&unlocked); err != nil || !unlocked {
-		_ = conn.Hijack().Close(ctx)
-		return
-	}
-	conn.Release()
-}
-
 func (w vectorIndexWorker) Work(ctx context.Context, job *jobs.Job[vectorIndexArgs]) error {
 	id := job.Args.SpaceID
-	conn, locked, err := w.m.lockVectorDDL(ctx)
+	indexed := false
+	defer func() {
+		if indexed {
+			// The job insert needs the pool slot and may wake another round immediately.
+			w.m.wakeIndexer()
+		}
+	}()
+	// A long DDL job and an indexing round must not occupy both slots of a small pool.
+	// Larger pools can still build the index while embeddings are being computed.
+	if w.m.store.pool.Stat().MaxConns() <= 2 {
+		select {
+		case w.m.indexSlot <- struct{}{}:
+			defer func() { <-w.m.indexSlot }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	conn, err := w.m.store.pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
-	if !locked {
-		return nil
+	defer conn.Release()
+	locked, err := tryAdvisoryLock(ctx, conn, vectorIndexLockKey)
+	if err != nil || !locked {
+		return err
 	}
-	defer w.m.unlockVectorDDL(conn)
+	defer releaseAdvisoryLock(conn, vectorIndexLockKey)
 	sp, err := scanSpace(conn.QueryRow(ctx, `SELECT `+spaceColumns+` FROM knowledge_embedding_spaces WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -122,6 +109,6 @@ func (w vectorIndexWorker) Work(ctx context.Context, job *jobs.Job[vectorIndexAr
 		return err
 	}
 	w.m.searchStatus.Store(nil)
-	w.m.wakeIndexer()
+	indexed = true
 	return nil
 }

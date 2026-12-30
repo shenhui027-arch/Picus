@@ -147,10 +147,12 @@ export function serviceSamplesQuery(metrics: TraceMetricNames, service: string, 
 }
 
 /** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
-export function serviceCallsQuery(metrics: TraceMetricNames, service: string, namespace = '', environment = '', byStatus = true): string {
-  const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');
+export function serviceCallsQuery(metrics: TraceMetricNames, service: string, namespace?: string, environment?: string, byStatus = true): string {
+  const identity = [exactly(metrics.service_label, service)];
+  if (namespace !== undefined) identity.push(exactly('service_namespace', namespace));
+  if (environment !== undefined) identity.push(exactly('deployment_environment', environment));
   const grouping = byStatus ? ` by (${metrics.status_label})` : '';
-  return `sum${grouping} (rate(${metrics.span_requests}{${exactly(metrics.service_label, service)}${identity},${metrics.inbound_matcher}}[5m]))`;
+  return `sum${grouping} (rate(${metrics.span_requests}{${identity.join(',')},${metrics.inbound_matcher}}[5m]))`;
 }
 
 /** Requests into something the service graph sees as a server (a database, a cache, an external system), by caller. */

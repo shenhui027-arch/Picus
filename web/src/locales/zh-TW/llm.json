@@ -256,8 +256,8 @@
   "retrieval": {
     "embedding": "向量",
     "rerank": "重排",
-    "embeddingTip": "知識庫檢索用它把文字轉成向量，按語義找相近內容",
-    "rerankTip": "把檢索結果的前 10 篇再排一次序。預設關閉：開發集上實測開啟後排第一的結果反而變少，每條查詢還要多花時間，現階段不建議開啟",
+    "embeddingTip": "建索引時傳送文件片段，按語義檢索時傳送查詢。重排單獨設定。",
+    "rerankTip": "預設關閉。啟用後，即使只按關鍵詞查詢，也可傳送查詢和前 10 篇的候選片段重新排序。開發集上首位命中減少、耗時增加，暫不建議開啟。",
     "none": "未配置",
     "embeddingMissing": "先新增向量模型",
     "rerankMissing": "先新增重排模型",
@@ -265,13 +265,13 @@
     "stop_embedding": "停用向量",
     "stop_rerank": "停用重排",
     "stopTitle": "停用向量檢索？",
-    "stopBody": "之後的檢索只用關鍵詞。",
+    "stopBody": "之後按關鍵詞查詢。若已啟用重排，查詢和候選片段仍可能傳送給重排模型。要停止這兩類傳送，請同時停用重排。",
     "stop": "停用",
     "modelDisabled": "所選模型已停用，當前不會發送",
     "moved": "地址已改為 {{host}}，未確認前不會發送",
     "confirm": "確認",
-    "sendsTo_embedding": "知識內容會發送到 {{host}}",
-    "sendsTo_rerank": "檢索的查詢和候選片段會發送到 {{host}}",
+    "sendsTo_embedding": "索引片段和語義檢索的查詢會發送到 {{host}}",
+    "sendsTo_rerank": "查詢和候選片段會發送到 {{host}}，包括關鍵詞檢索",
     "batchHost": "批次計算：{{host}}",
     "dialog": {
       "title_embedding": "確認向量模型的傳送地址",
@@ -282,11 +282,11 @@
       "embedding": {
         "text": "知識片段的文件標題、章節路徑和正文（匯入的文件、事件復盤的案例、程式碼儲存庫的釋出說明；程式碼本身不傳送）",
         "future": "以後每次匯入和同步的新內容",
-        "query": "檢索時輸入的查詢"
+        "query": "語義檢索的查詢（含已配置的查詢字首）"
       },
       "rerank": {
-        "query": "檢索時輸入的查詢",
-        "passages": "候選片段的標題、章節路徑和正文"
+        "query": "檢索時輸入的查詢，即使未配置或關閉向量檢索也可傳送",
+        "passages": "最多前 10 篇候選文件各一個片段，含文件標題、章節路徑和正文，超長時截斷"
       },
       "confirm": "確認傳送",
       "previous": "新模型建完並切換之前，檢索和新匯入的內容仍會發送到原來的 {{host}}；要立即停止，停用原模型"
@@ -335,8 +335,10 @@
     "failed": "用量統計讀取失敗",
     "kpi": {
       "tokens": "總 Token",
+      "reportedTokens": "實報 Token",
+      "complete": "請求完整上報率",
       "cacheHit": "快取命中率",
-      "calls": "模型呼叫",
+      "calls": "模型步驟數",
       "errorsRetries": "錯誤 / 重試"
     }
   }

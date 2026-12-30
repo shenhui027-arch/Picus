@@ -77,14 +77,16 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
   );
 }
 
-/** The latest Edge readings. Offline snapshots provide a sample time but no current readings. */
+/** Retained snapshots keep their sample time but no longer contribute current readings. */
 export function UsageReadings({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
   const metrics = currentMetrics(device);
   if (!metrics) {
     return (
       <p className="text-[13px] leading-5 text-muted">
-        {t(device.status === 'offline' && device.last_seen_at ? 'detail.offline' : 'detail.noMetrics')}
+        {t(device.status === 'offline' && device.last_seen_at
+          ? 'detail.offline'
+          : device.metrics_status === 'stale' ? 'status.metricsStale' : 'detail.noMetrics')}
       </p>
     );
   }

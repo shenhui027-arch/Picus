@@ -18,9 +18,8 @@ import (
 // tick is the periodic job. Each part is independent; an error in one is logged and the others still run.
 //  1. fireSchedules.
 //  2. settleWaiting.
-//  3. Requeue runs that have no advance job and are ready to be driven.
+//  3. Occasionally recover runs missing a driver or a wake-up.
 //  4. Finished runs older than retainRuns days are deleted, deleteBatch at a time.
-//  5. Interrupt running runs that have no driver.
 func (m *Module) tick(ctx context.Context) error {
 	var problems []error
 	if err := m.fireSchedules(ctx); err != nil {
@@ -31,9 +30,21 @@ func (m *Module) tick(ctx context.Context) error {
 		m.log.Error("settle waiting workflows", "error", err)
 		problems = append(problems, err)
 	}
-	if err := m.requeue(ctx); err != nil {
-		m.log.Error("requeue workflow runs", "error", err)
-		problems = append(problems, err)
+	m.mu.Lock()
+	repair := !time.Now().Before(m.nextRepair)
+	if repair {
+		m.nextRepair = time.Now().Add(repairInterval)
+	}
+	m.mu.Unlock()
+	if repair {
+		if err := m.interruptOrphans(ctx); err != nil {
+			m.log.Error("interrupt orphaned workflow runs", "error", err)
+			problems = append(problems, err)
+		}
+		if err := m.requeue(ctx); err != nil {
+			m.log.Error("requeue workflow runs", "error", err)
+			problems = append(problems, err)
+		}
 	}
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `DELETE FROM workflow_runs WHERE id IN
@@ -56,10 +67,6 @@ func (m *Module) tick(ctx context.Context) error {
 	})
 	if err != nil {
 		m.log.Error("retain workflow runs", "error", err)
-		problems = append(problems, err)
-	}
-	if err := m.interruptOrphans(ctx); err != nil {
-		m.log.Error("interrupt orphaned workflow runs", "error", err)
 		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
@@ -116,15 +123,15 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 			if w.NextRunAt == nil {
 				continue
 			}
-			restricted, err := delegateRestricted(ctx, tx, w.enabledByID)
+			epoch, allowed, err := enablerEpoch(ctx, tx, w)
 			if err != nil {
 				return err
 			}
-			if restricted {
+			if !allowed {
 				m.log.Warn("skip workflow schedule for restricted delegate", "workflow", id, "on_behalf_of", w.EnabledBy)
 			} else {
 				_, _, err = m.createRun(ctx, tx, newRun{workflow: w, def: *w.Definition, trigger: triggerPayload{Type: TriggerSchedule},
-					dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID})
+					dedupeKey: "schedule:" + w.NextRunAt.UTC().Format(time.RFC3339), onBehalfOf: w.EnabledBy, onBehalfOfID: w.enabledByID, delegationEpoch: epoch})
 				if err != nil {
 					return err
 				}
@@ -176,7 +183,13 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 		}
 	}
 	m.mu.Unlock()
-	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
+	// A queued run can still have a second branch waiting. Fresh backlog
+	// entries have never started and need no settlement or per-run SQL.
+	rows, err := m.pool.Query(ctx, `SELECT r.id FROM workflow_runs r
+		WHERE (r.status = 'waiting' OR (r.status = 'queued' AND r.started_at IS NOT NULL))
+		AND EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id
+			AND s.status IN ('running', 'waiting_approval') AND s.wait IS NOT NULL)
+		ORDER BY r.id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
 	}
@@ -218,7 +231,7 @@ func (m *Module) preloadSettle(ctx context.Context, runID int64) (settleSnapshot
 				}
 			}
 		case "delivery":
-			if m.deps.Notifier != nil {
+			if m.deps.Notifier != nil && (step.deadline == nil || time.Now().Before(*step.deadline)) {
 				deliveries, delErr := m.deps.Notifier.Deliveries(callCtx, step.wait.Deliveries)
 				snap.deliveries[step.StepID] = deliverySnapshot{deliveries: deliveries, err: delErr}
 			}
@@ -283,7 +296,7 @@ func (m *Module) settleRun(ctx context.Context, id int64, driving bool) (err err
 					if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE id = $1 AND status = 'waiting'`, id); err != nil {
 						return fmt.Errorf("queue settled workflow run: %w", err)
 					}
-					if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
+					if err := m.queueReady(ctx, tx); err != nil {
 						return err
 					}
 					return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.requeue", runTarget(id), nil)
@@ -374,6 +387,16 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 			o = outcome{status: StepUnknown, reasonCode: "delivery_unknown"}
 			break
 		}
+		// On timeout the locked result supersedes any earlier snapshot. A
+		// sender may have completed or claimed the delivery since preload.
+		if expired {
+			deliveries, err := m.deps.Notifier.Abandon(callCtx, tx, 0, s.wait.Deliveries, "step_timeout")
+			if err != nil {
+				return false, err
+			}
+			o = deliveryOutcome(s.wait, indexDeliveries(deliveries), true)
+			break
+		}
 		pre, ok := snap.deliveries[s.StepID]
 		if !ok {
 			if allowReload {
@@ -381,39 +404,10 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 			}
 			return false, nil
 		}
-		deliveries, err := pre.deliveries, pre.err
-		if err != nil {
-			return false, fmt.Errorf("read workflow deliveries: %w", err)
+		if pre.err != nil {
+			return false, fmt.Errorf("read workflow deliveries: %w", pre.err)
 		}
-		if deliveries == nil {
-			deliveries = []notify.DeliveryState{}
-		}
-		o.output = map[string]any{"deliveries": deliveries}
-		byID := map[int64]notify.DeliveryState{}
-		for _, delivery := range deliveries {
-			byID[delivery.ID] = delivery
-		}
-		var unfinished []int64
-		anyFailed := false
-		for _, id := range s.wait.Deliveries {
-			delivery, exists := byID[id]
-			if !exists || (delivery.Status != "sent" && delivery.Status != "failed") {
-				unfinished = append(unfinished, id)
-			}
-			anyFailed = anyFailed || delivery.Status == "failed"
-		}
-		allEnded := len(s.wait.Deliveries) > 0 && len(unfinished) == 0
-		switch {
-		case allEnded && anyFailed:
-			o.status, o.reasonCode, o.wait = StepFailed, "delivery_failed", nil
-		case allEnded:
-			o.status, o.wait = StepSucceeded, nil
-		case expired:
-			if err := m.deps.Notifier.Abandon(callCtx, tx, unfinished, "step_timeout"); err != nil {
-				return false, err
-			}
-			o.status, o.reasonCode, o.wait = StepUnknown, "delivery_unknown", nil
-		}
+		o = deliveryOutcome(s.wait, indexDeliveries(pre.deliveries), false)
 	default:
 		o = failed("internal", nil)
 	}
@@ -432,36 +426,85 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 	return changed, nil
 }
 
-// MarkInterrupted is called once at startup, after the queue started. It interrupts runs without a
-// driver and queues an advance job for each queued run. Waiting runs are queued too: a branch that
-// became ready while no driver slot was free may have lost its wake-up, and a driver that finds
-// nothing ready parks the run again.
+// The sender already holds the delivery lock. Never lock the run here:
+// cancellation takes those locks in the opposite order. A manual retry of
+// a completed step has no active wait and keeps its own retry policy.
+func deliveryDeadline(ctx context.Context, tx pgx.Tx, runID, deliveryID int64) (*time.Time, error) {
+	var deadline *time.Time
+	err := tx.QueryRow(ctx, `SELECT deadline_at FROM workflow_run_steps
+		WHERE run_id = $1 AND type = 'notify' AND status = 'running'
+			AND wait->'deliveries' @> jsonb_build_array($2::bigint)`, runID, deliveryID).Scan(&deadline)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read workflow delivery deadline: %w", err)
+	}
+	return deadline, nil
+}
+
+func indexDeliveries(deliveries []notify.DeliveryState) map[int64]notify.DeliveryState {
+	byID := make(map[int64]notify.DeliveryState, len(deliveries))
+	for _, d := range deliveries {
+		byID[d.ID] = d
+	}
+	return byID
+}
+
+// A cancellation or deadline stops retries, but cannot recall a send that
+// already started. Each step records only its own recipients, in queue order.
+func deliveryOutcome(wait *waitState, byID map[int64]notify.DeliveryState, stopped bool) outcome {
+	deliveries := make([]notify.DeliveryState, 0, len(wait.Deliveries))
+	unfinished, unknown := len(wait.Deliveries) == 0, false
+	reason := ""
+	for _, id := range wait.Deliveries {
+		d, ok := byID[id]
+		if !ok {
+			unfinished = true
+			continue
+		}
+		deliveries = append(deliveries, d)
+		switch {
+		case d.Status == "sent":
+		case d.ErrorCode == "notify.delivery_unknown":
+			unknown = true
+		case d.Status == "failed" || d.Status == "skipped":
+			if reason == "" {
+				reason = "delivery_failed"
+			}
+			if d.ErrorCode == "notify.delivery_abandoned" {
+				switch d.ErrorParams["reason"] {
+				case "workflow_cancelled":
+					reason = "cancelled"
+				case "workflow_run_interrupted":
+					reason = "interrupted"
+				case "step_timeout":
+					reason = "timeout"
+				}
+			}
+		default:
+			unfinished = true
+		}
+	}
+	o := outcome{status: StepSucceeded, output: map[string]any{"deliveries": deliveries}}
+	switch {
+	case unfinished && !stopped:
+		o.status, o.wait = StepRunning, wait
+	case unfinished || unknown:
+		o.status, o.reasonCode = StepUnknown, "delivery_unknown"
+	case reason != "":
+		o.status, o.reasonCode = StepFailed, reason
+	}
+	return o
+}
+
+// MarkInterrupted must finish before the queue starts dispatching jobs.
+// Recovery can enqueue work before startup. Parked runs keep their external waits.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	if err := m.interruptOrphans(ctx); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'queued' WHERE status = 'waiting'`); err != nil {
-			return fmt.Errorf("queue waiting workflow runs: %w", err)
-		}
-		rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE status = 'queued' ORDER BY id FOR UPDATE`)
-		if err != nil {
-			return fmt.Errorf("list queued workflow runs: %w", err)
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return fmt.Errorf("list queued workflow runs: %w", err)
-		}
-		for _, id := range ids {
-			if err := m.queue.InsertTx(ctx, tx, advanceArgs{RunID: id}, nil); err != nil {
-				return err
-			}
-			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.requeue", runTarget(id), nil); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return m.requeue(ctx)
 }
 
 func (m *Module) hasDriver(runID int64) bool {
@@ -496,11 +539,85 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
-// interruptRun ends a run as interrupted, in one transaction: steps that were running or
-// waiting_approval become unknown when their type is notify or propose and failed otherwise, both
-// with reason interrupted; pending steps are skipped with reason run_ended; the run gets status
-// interrupted, reason interrupted, finished_at now. Pending requests filed by the run are
-// withdrawn in that transaction. The orphan sweep must recheck ownership after locking.
+const interruptStepsSQL = `UPDATE workflow_run_steps SET
+	status = CASE WHEN status = 'pending' THEN 'skipped' WHEN type IN ('notify', 'propose') THEN 'unknown' ELSE 'failed' END,
+	reason_code = CASE WHEN status = 'pending' THEN 'run_ended' ELSE 'interrupted' END, reason_params = '{}',
+	wait = NULL, finished_at = now()
+	WHERE status IN ('pending', 'running', 'waiting_approval')`
+
+const interruptRunsSQL = `UPDATE workflow_runs SET status = 'interrupted', reason_code = 'interrupted',
+	reason_params = '{}', finished_at = now()`
+
+// QuarantineRestored runs only in the confirmed restore transaction, before workers start.
+// Unlike a normal restart, a restored queue or parked run may already have produced effects.
+// Keep the queries compatible with rollback to v0.1.1.
+func QuarantineRestored(ctx context.Context, tx pgx.Tx, timezone string) (int64, error) {
+	var count int64
+	err := tx.QueryRow(ctx, `WITH affected AS (
+		`+interruptRunsSQL+` WHERE status IN ('queued', 'waiting', 'running') RETURNING id
+	), steps AS (
+		`+interruptStepsSQL+` AND run_id IN (SELECT id FROM affected)
+	), withdrawn AS (
+		UPDATE action_requests SET status = 'cancelled', decided_by = 'system',
+			decided_at = now(), finished_at = now(), error_code = 'workflow_run_interrupted'
+		WHERE status = 'pending' AND origin_kind = $2 AND origin_id IN (SELECT id FROM affected)
+		RETURNING id, action, requested_by, origin_kind, origin_id, error_code
+	), audited AS (
+		INSERT INTO audit_log (actor, action, target, detail)
+		SELECT $1::text, 'workflow.interrupt', 'workflow_run:' || id, '{"reason_code":"interrupted"}'::jsonb FROM affected
+		UNION ALL
+		SELECT 'system', 'action.cancel', 'action_request:' || id, jsonb_build_object('reason', error_code,
+			'action', action, 'requested_by', requested_by, 'origin_kind', origin_kind, 'origin_id', origin_id) FROM withdrawn
+	), removed AS (
+		DELETE FROM jobs WHERE kind = $3
+	)
+	SELECT count(*) FROM affected`, workflowUser.Username, actions.OriginWorkflow, (advanceArgs{}).Kind()).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("interrupt restored workflows: %w", err)
+	}
+
+	// Read only the trigger of the current version. A rollback target may lack newer
+	// workflow columns. Skip missed fires without creating a run or changing the definition.
+	rows, err := tx.Query(ctx, `SELECT w.id, v.definition->'trigger', now() FROM workflows w
+		LEFT JOIN workflow_versions v ON v.workflow_id = w.id AND v.version = w.version
+		WHERE w.enabled AND w.trigger_type = 'schedule' AND w.next_run_at <= now()`)
+	if err != nil {
+		return 0, fmt.Errorf("list restored schedules: %w", err)
+	}
+	m := Module{deps: Deps{Timezone: timezone}}
+	var id int64
+	var trigger Trigger
+	var now time.Time
+	var ids []int64
+	var times []time.Time
+	_, err = pgx.ForEachRow(rows, []any{&id, &trigger, &now}, func() error {
+		next, err := m.nextScheduleTime(trigger, now)
+		if err != nil {
+			return fmt.Errorf("schedule restored workflow %d: %w", id, err)
+		}
+		if next == nil || !next.After(now) {
+			return fmt.Errorf("restored workflow %d has no future schedule", id)
+		}
+		ids = append(ids, id)
+		times = append(times, *next)
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read restored schedules: %w", err)
+	}
+	if len(ids) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE workflows w SET next_run_at = s.next_at
+			FROM unnest($1::bigint[], $2::timestamptz[]) AS s(id, next_at) WHERE w.id = s.id`, ids, times); err != nil {
+			return 0, fmt.Errorf("advance restored schedules: %w", err)
+		}
+	}
+	return count, nil
+}
+
+// interruptRun stops outstanding deliveries and records their receipts before
+// clearing waits. Other unfinished notifications and proposals have unknown
+// outcomes. Pending requests are withdrawn in the same transaction.
+// The orphan sweep must recheck ownership after locking.
 // A driver interrupting its own run is still registered until this transaction ends.
 func (m *Module) interruptRun(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
@@ -519,15 +636,13 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		if status != RunRunning || (orphanOnly && m.hasDriver(runID)) {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET
-			status = CASE WHEN status = 'pending' THEN 'skipped' WHEN type IN ('notify', 'propose') THEN 'unknown' ELSE 'failed' END,
-			reason_code = CASE WHEN status = 'pending' THEN 'run_ended' ELSE 'interrupted' END, reason_params = '{}',
-			wait = NULL, finished_at = now()
-			WHERE run_id = $1 AND status IN ('pending', 'running', 'waiting_approval')`, runID); err != nil {
+		if err := m.stopNotifications(ctx, tx, runID, "workflow_run_interrupted"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, interruptStepsSQL+` AND run_id = $1`, runID); err != nil {
 			return fmt.Errorf("interrupt workflow steps: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE workflow_runs SET status = 'interrupted', reason_code = 'interrupted',
-			reason_params = '{}', finished_at = now() WHERE id = $1`, runID); err != nil {
+		if _, err := tx.Exec(ctx, interruptRunsSQL+` WHERE id = $1`, runID); err != nil {
 			return fmt.Errorf("interrupt workflow run: %w", err)
 		}
 		if err := m.withdraw(ctx, tx, runID, "workflow_run_interrupted"); err != nil {

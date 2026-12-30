@@ -48,7 +48,8 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 # The package store lives in a build cache mount, so later builds download only what changed.
 RUN --mount=type=cache,id=picus-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
 COPY web/ ./
-RUN pnpm build
+# Keep the chunk-derived inventory out of the embedded console and public assets.
+RUN pnpm build && mv dist/.vite/licenses.json /web-licenses.json
 
 FROM golang:1.27-alpine AS server
 ARG GOPROXY=https://goproxy.cn,direct
@@ -68,11 +69,27 @@ RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=p
       -ldflags "-s -w -X main.version=${VERSION} -X picus/internal/httpapi.buildCommit=${BUILD_COMMIT} -X picus/internal/httpapi.buildTime=${COMMIT_TIME}" \
       -o /out/picus ./cmd/picus
 
-FROM alpine:3.21
+# Inspect the binaries actually copied into the platform, including cached Edge
+# releases. Keep only dependency identities, toolchain, architecture and digest.
+RUN --mount=type=bind,from=edge-binaries,source=/binaries,target=/edge \
+    set -eu; mkdir /out/distribution; \
+    for file in /out/picus /edge/picus-edge-linux-amd64 /edge/picus-edge-linux-arm64; do \
+      go version -m "$file" > /tmp/buildinfo; \
+      sha256sum < "$file" | cut -d ' ' -f1 > "/out/distribution/${file##*/}"; \
+      awk 'NR == 1 {print "go", $NF} $1 == "dep" {print $2, $3} \
+        $1 == "build" && $2 ~ /^GOARCH=/ {print $2} \
+        $1 == "=>" {print "Unsupported module replacement: " $2 > "/dev/stderr"; exit 1}' \
+        /tmp/buildinfo >> "/out/distribution/${file##*/}"; \
+    done
+
+# The platform and both Edge images use the same release-pinned runtime index.
+FROM ${EDGE_BASE_IMAGE}
 # /rules holds the custom alert rules; a new named volume mounted there takes this owner.
 RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus:picus /data /rules
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
+COPY --from=server /out/distribution/ /usr/local/share/picus/distribution/
+COPY --from=web /web-licenses.json /usr/local/share/picus/distribution/web.json
 # The server hands these out as the install package for managed machines.
 COPY --from=edge-binaries /binaries/ /usr/local/share/picus/edge/
 # The built-in skills (skills.builtin_dir); an upgrade replaces them with the image.
@@ -80,5 +97,5 @@ COPY --from=server /src/server/skills/ /usr/local/share/picus/skills/
 USER picus
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 CMD wget -q -O - http://127.0.0.1:8080/readyz | grep -Fxq -e '{"status":"ready"}' -e '{"status":"degraded"}' || exit 1
 ENTRYPOINT ["picus"]

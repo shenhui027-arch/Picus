@@ -18,12 +18,13 @@ import (
 	"picus/internal/jobs"
 )
 
-// Keep this payload in sync with managed_queue_config_change in 20261203100000_managed_reconciliation.sql.
+// Keep this payload in sync with managed_queue_config_change.
 type reconcileArgs struct {
-	TargetID int64  `json:"target_id"`
-	Version  int64  `json:"version"`
-	Actor    string `json:"actor"`
-	ActorID  int64  `json:"actor_id,omitempty"`
+	TargetID        int64  `json:"target_id"`
+	Version         int64  `json:"version"`
+	Actor           string `json:"actor"`
+	ActorID         int64  `json:"actor_id,omitempty"`
+	DelegationEpoch int64  `json:"delegation_epoch,omitempty"`
 }
 
 func (reconcileArgs) Kind() string { return "managed_reconcile" }
@@ -36,7 +37,7 @@ func (w reconcileWorker) Work(ctx context.Context, job *jobs.Job[reconcileArgs])
 	if err := w.supersedeStalePending(ctx, a); err != nil {
 		return err
 	}
-	_, err := w.m.proposeVersion(ctx, a.TargetID, auth.User{Username: a.Actor, ID: a.ActorID}, false, &a.Version)
+	_, err := w.m.proposeVersion(ctx, a.TargetID, auth.User{Username: a.Actor, ID: a.ActorID, DelegationEpoch: a.DelegationEpoch}, false, &a.Version)
 	var refusal *Error
 	if errors.As(err, &refusal) && refusal.Code != "managed.import_pending" && refusal.Code != "managed.unavailable" {
 		w.m.log.Warn("managed source is not ready", "target_id", a.TargetID, "code", refusal.Code)
@@ -91,20 +92,26 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
 		       WHERE a.attrelid = c.conrelid AND NOT a.attisdropped
 		         AND a.attname IN ('id', 'status', 'result_code', 'sealed', 'finished_at')) = 5
 	)`, StatusUnknown).Scan(&supported)
-	if err != nil || !supported {
-		return 0, err // The restored schema may predate managed delivery reconciliation.
+	if err != nil {
+		return 0, err
 	}
-
-	var count int64
-	err = tx.QueryRow(ctx, `WITH affected AS (
-		UPDATE managed_deliveries
-		SET status = $1, result_code = $2, sealed = NULL, finished_at = now()
-		WHERE status IN ('approved', 'running') RETURNING id
-	), removed AS (
-		DELETE FROM jobs j USING affected a WHERE j.kind = $3 AND j.args->>'delivery_id' = a.id::text
-	)
-	SELECT count(*) FROM affected`, StatusUnknown, reasonInterrupted, (executeArgs{}).Kind()).Scan(&count)
-	return count, err
+	status, reason := StatusUnknown, reasonInterrupted
+	if !supported {
+		// Pre-reconciliation schemas encode an uncertain result this way.
+		// The managed_reconciliation migration later maps it back to unknown.
+		status, reason = StatusFailed, "no_answer"
+	}
+	tag, err := tx.Exec(ctx, `UPDATE managed_deliveries SET status = $1,
+		result_code = $2, sealed = NULL, finished_at = now()
+		WHERE status IN ('approved', 'running')`, status, reason)
+	if err != nil {
+		return 0, err
+	}
+	// Old reconciliation jobs can generate newly self-approved deliveries even
+	// if the snapshot did not yet contain a delivery for the desired version.
+	_, err = tx.Exec(ctx, `DELETE FROM jobs WHERE kind IN ($1, $2)`,
+		(executeArgs{}).Kind(), (reconcileArgs{}).Kind())
+	return tag.RowsAffected(), err
 }
 
 const (

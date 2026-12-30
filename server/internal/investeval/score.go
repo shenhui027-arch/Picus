@@ -54,6 +54,9 @@ type Score struct {
 	// do the results of the root cause ranking (it lists every candidate) and of the knowledge base.
 	// Only for a scenario with a root cause.
 	EvidenceSupports bool `json:"evidence_supports"`
+	// EvidenceInScope checks the actual observation, object and fault window
+	// together. Nil covers legacy results, unavailable metadata and abstentions.
+	EvidenceInScope *bool `json:"evidence_in_scope,omitempty"`
 	// CausalEvidenceVerified is set only when a fixture has a structured diagnostic check.
 	CausalEvidenceVerified *bool `json:"causal_evidence_verified,omitempty"`
 	// Process is absent for old results and scenarios with no diagnostic requirements.
@@ -73,10 +76,6 @@ type Score struct {
 	// Reasons say why the report is not a hit, in Chinese, one per problem.
 	Reasons []string `json:"reasons,omitempty"`
 }
-
-// unsupportive are the tools whose results do not support a root cause: the ranking lists every
-// candidate, and the knowledge base says what was written, not what happened.
-var unsupportive = []string{"get_rca_candidates", "search_knowledge", "read_knowledge", agenttools.SimilarIncidentsName}
 
 // score is the deterministic score of a report: whether it names the root cause, whether its kind
 // of conclusion fits the scenario, whether its evidence holds and supports it, and how it compares
@@ -106,7 +105,7 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	// The evidence: the report holds only findings that passed the check when it was submitted.
 	byRef := map[string]agent.Step{}
 	for _, st := range steps {
-		if st.Kind == agent.StepTool && st.Status == agent.StepOK && st.Ref != "" {
+		if st.Citable() {
 			byRef[st.Ref] = st
 		}
 	}
@@ -123,26 +122,8 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	if sc.Conclusion == "root_cause" && !sc.EvidenceValid {
 		sc.Reasons = append(sc.Reasons, "依据引用不全有效")
 	}
-	if s.Truth.Expect == ExpectRootCause {
-		chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
-		for _, e := range r.Evidence {
-			st, ok := agent.EvidenceOrigin(byRef[e.Ref], byRef)
-			if !ok || !st.Citable() || e.Origin != "" || slices.Contains(unsupportive, st.Name) || st.Observation == agent.ObservationNoData ||
-				s.Truth.EvidenceTool != "" && !diagnosticTool(s.Truth.EvidenceTool, st.Name) {
-				continue
-			}
-			named := func(text string) bool {
-				return slices.ContainsFunc(chain, func(o string) bool { return mentions(text, o) })
-			}
-			// Only the result itself: what the model wrote of it is its reading, not support.
-			if named(st.Result) || named(st.FullResult) {
-				sc.EvidenceSupports = true
-				break
-			}
-		}
-		if s.Truth.EvidenceTool == "" && sc.Conclusion == "root_cause" && !sc.EvidenceSupports {
-			sc.Reasons = append(sc.Reasons, "引用的工具结果里没有提到真实根因或它的直接上下游")
-		}
+	if sc.Conclusion == "root_cause" || sc.Conclusion == "no_fault" {
+		scoreEvidence(s, r, steps, byRef, &sc)
 	}
 
 	// The algorithm's first candidate.
@@ -159,7 +140,53 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 	return sc
 }
 
+func scoreEvidence(s Scenario, r investigate.Report, steps []agent.Step, byRef map[string]agent.Step, sc *Score) {
+	if len(r.Evidence) == 0 {
+		return
+	}
+	setup := investigate.Setup{Incident: s.Incident, Timeline: s.Timeline, Started: s.Now}
+	if down := s.Truth.Down; !down.IsZero() && (r.WindowStart == nil || down.After(*r.WindowStart)) {
+		r.WindowStart = &down
+	}
+	if up := s.Truth.Up; !up.IsZero() && (r.WindowEnd == nil || up.Before(*r.WindowEnd)) {
+		r.WindowEnd = &up
+	}
+	scope := setup.ReportEvidenceScope(r, steps)
+	chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
+	var verified, unknown bool
+	for _, e := range r.Evidence {
+		st, ok := agent.EvidenceOrigin(byRef[e.Ref], byRef)
+		if !ok || e.Origin != "" {
+			continue
+		}
+		compatible, known := scope.Supports(st)
+		if !compatible {
+			continue
+		}
+		verified = verified || known
+		unknown = unknown || !known
+		// Keep the older chain-mention metric separate. A name in a log
+		// line cannot override an explicit scope mismatch.
+		if s.Truth.Expect == ExpectRootCause && (s.Truth.EvidenceTool == "" || diagnosticTool(s.Truth.EvidenceTool, st.Name)) &&
+			slices.ContainsFunc(chain, func(o string) bool {
+				return mentions(st.Result, o) || mentions(st.FullResult, o)
+			}) {
+			sc.EvidenceSupports = true
+		}
+	}
+	if verified || !unknown || !sc.EvidenceValid {
+		sc.EvidenceInScope = new(verified && sc.EvidenceValid)
+	}
+	if s.Truth.Expect == ExpectRootCause && s.Truth.EvidenceTool == "" && sc.Conclusion == "root_cause" && !sc.EvidenceSupports && sc.EvidenceInScope == nil {
+		sc.Reasons = append(sc.Reasons, "引用的工具结果里没有提到真实根因或它的直接上下游")
+	}
+}
+
 func checkEvidenceRequirement(t Truth, r investigate.Report, byRef map[string]agent.Step, sc *Score) {
+	if sc.Points > 0 && sc.EvidenceInScope != nil && !*sc.EvidenceInScope {
+		sc.Verdict, sc.Points = VerdictMiss, 0
+		sc.Reasons = append(sc.Reasons, "缺少故障窗内对结论所指对象的有效观测")
+	}
 	if sc.Conclusion == "root_cause" && sc.Points > 0 && len(r.Evidence) > 0 &&
 		!slices.ContainsFunc(r.Evidence, func(e investigate.Evidence) bool {
 			switch cmp.Or(byRef[e.Ref].Name, e.Tool) {

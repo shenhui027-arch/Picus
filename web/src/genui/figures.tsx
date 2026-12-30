@@ -9,6 +9,7 @@ import { useLinkedFigure, useLinkedRows } from './linked';
 import { useCrossHighlight } from './crossHighlight';
 import { useFigureSelection } from './useFigureSelection';
 import { sampleRange, sampleTimes } from '../ui/chart/sampleRange';
+import { seriesSampling } from '../ui/chart/seriesSampling';
 import { lastValue } from './evidence';
 import { formatClock, formatNumber, formatPercent } from '../lib/format';
 import { HasDetailTable, LayoutContext, useA2uiReply, usePanelState } from './context';
@@ -60,6 +61,7 @@ export function sparkPath(
   width: number,
   height: number,
   evidence?: Snapshot,
+  sampling = evidence && seriesSampling(evidence.items[0]),
 ): { line: string; area: string; end: { x: number; y: number } | null; coords: ({ x: number; y: number } | null)[] } | null {
   if (values.length < 2) return null;
   const min = Math.min(...values);
@@ -85,7 +87,7 @@ export function sparkPath(
     line += segment;
     area += segment;
     // Close each observed run independently, including isolated samples.
-    if (points[i + 1]?.[1] == null) {
+    if (points[i + 1]?.[1] == null || sampling?.breakAfter.has(i)) {
       if (!first) line += 'l0,0';
       area += `L${x},${height}L${first || x},${height}Z`;
       first = '';
@@ -105,7 +107,8 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const values = props.values ?? evidence?.items[0].points.flatMap(([, v]) => v === null ? [] : [v]) ?? [];
-  const path = sparkPath(values, 120, 40, evidence);
+  const sampling = evidence && seriesSampling(evidence.items[0]);
+  const path = sparkPath(values, 120, 40, evidence, sampling);
   const unit = reportUnit(props.unit, false);
   const samples = evidence?.items[0].points;
   const last = (samples ?? values).length - 1;
@@ -287,6 +290,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
         ) : latest !== undefined && <span className="text-xs text-dim">{t('a2ui.singleValue')}</span>}
       </div>
       {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
+      {sampling?.notice && <span className="text-xs text-muted">{t(`reports:chart.coverage.${sampling.notice}`)}</span>}
       {props.query ? <SnapshotNote evidence={evidence} unit={unit} /> : <SourceNote componentId={componentId} />}
     </div>
   );

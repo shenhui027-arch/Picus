@@ -229,11 +229,14 @@ func qualifies(run Run) (bool, string) {
 // Refusals: ErrState, ErrNotEligible, ErrNothingToGroup, ErrNotRequester (only the requester asks).
 func (m *Module) RequestGroup(ctx context.Context, user auth.User, runID int64) (Run, error) {
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		run, err := m.loadRun(ctx, tx, runID, true)
+		if err := checkActor(ctx, tx, user); err != nil {
+			return err
+		}
+		run, err := loadRun(ctx, tx, runID, true)
 		if err != nil {
 			return err
 		}
-		if user.ID != run.RequestedID {
+		if user.ID != run.RequestedID || user.ID != run.delegate.ID || user.DelegationEpoch != run.delegate.DelegationEpoch {
 			return ErrNotRequester
 		}
 		now := m.now()

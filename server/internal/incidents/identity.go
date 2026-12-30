@@ -3,6 +3,7 @@ package incidents
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -271,4 +272,17 @@ func commonLabels(alerts []webhookAlert) map[string]string {
 		}
 	}
 	return out
+}
+
+// Severity is a routing label, not part of the object's identity. Seed it from the
+// accepted opening alert, even if a mixed batch has no common severity. countFiring
+// then keeps the raw label of the highest severity accepted in this round.
+func openingLabels(shared map[string]string, alert webhookAlert) map[string]string {
+	labels := orEmpty(maps.Clone(shared))
+	if severity := alert.Labels["severity"]; severity != "" {
+		labels["severity"] = severity
+	} else {
+		delete(labels, "severity")
+	}
+	return labels
 }

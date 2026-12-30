@@ -1,11 +1,11 @@
 import { ChevronRight, ExternalLink, History as HistoryIcon, Play, Siren, TrendingDown, TrendingUp, Undo2, Zap } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { formatDateTime, formatNumber, formatPercent, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, Segmented, StaleStrip, StatusHeatmapChart, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, TrendComboChart, type HeatmapCell, type TrendSeries } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, InfoTip, Pagination, SkeletonRows, Segmented, StaleStrip, StatusHeatmapChart, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, TrendComboChart, type HeatmapCell, type TrendSeries } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { usePageBySource } from '../reports/api';
 import type { PageDetail, PageSummary, ScorecardBlockData } from '../reports/types';
@@ -152,12 +152,13 @@ function Summary({ run, results, pageSummary, pageDetail }: {
   const { t } = useTranslation('inspections');
   const timezone = useTimezone();
   const { pass, warn, fail, nodata } = run.counts;
+  const { progress } = run;
   const judged = pass + warn + fail;
   const done = run.status === 'done';
   const sentence = active(run) ? t('summary.running')
     : !done ? t('summary.failed')
       : !judged && !nodata ? t('summary.empty')
-        : !warn && !fail && !nodata ? t('summary.allOk', { count: pass })
+        : !warn && !fail && !nodata ? t(progress?.skipped || progress?.failed ? 'counts.pass' : 'summary.allOk', { count: pass })
           : (['fail', 'warn', 'nodata'] as const).filter(key => run.counts[key]).map(key => t(`counts.${key}`, { count: run.counts[key] })).join(t('summary.join'));
   const meta = [
     run.trigger === 'manual' ? t('summary.manual', { name: run.triggered_by }) : t('summary.schedule'),
@@ -165,8 +166,9 @@ function Summary({ run, results, pageSummary, pageDetail }: {
     run.started_at && run.finished_at ? t('summary.took', { span: formatSpan(Date.parse(run.finished_at) - Date.parse(run.started_at)) }) : '',
   ].filter(Boolean);
   const snapshot = pageDetail?.snapshot.blocks.find(b => b.type === 'scorecard')?.data as ScorecardBlockData | undefined;
-  const total = snapshot?.coverage?.devices ?? new Set(results.map(r => r.device_id)).size;
-  const covered = snapshot?.coverage?.covered_devices ?? new Set(results.filter(r => r.status !== 'nodata').map(r => r.device_id)).size;
+  // Historical reports may have a coverage snapshot but no per-device execution counters.
+  const { covered_devices: covered, devices } = snapshot?.coverage ?? {};
+  const coverage = !progress && covered != null && devices != null && devices > 0 ? `${formatNumber(covered)}/${formatNumber(devices)}` : null;
 
   return (
     <section className="flex flex-wrap items-start justify-between gap-2">
@@ -176,12 +178,22 @@ function Summary({ run, results, pageSummary, pageDetail }: {
           <span className={run.status === 'failed' ? 'text-bad-text' : ''}>{sentence}</span>
         </Swap>
         <p className="m-0 mt-1 text-xs leading-5 text-muted">{meta.join(' · ')}</p>
-        {done && total > 0 && (
+        {progress && (
+          <dl className="m-0 mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px] leading-5 text-muted">
+            {(['requested', 'completed', 'covered', 'skipped', 'failed'] as const).map(key => (
+              <div key={key} className="flex items-center gap-1">
+                <dt className="inline-flex items-center">{t(`progress.${key}`)}{key === 'covered' && <InfoTip>{t('progress.coverageHint')}</InfoTip>}</dt>
+                <dd className="m-0 font-semibold tabular-nums text-fg">{formatNumber(progress[key])}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {done && (judged + nodata > 0 || coverage) && (
           <p className="m-0 mt-1 flex flex-wrap gap-x-4 text-[13px] leading-5 tabular-nums text-muted">
             <span>{t('summary.passRate')} <strong className="font-semibold text-fg">{formatPercent(judged ? pass / judged : null)}</strong>
               {judged > 0 && <span className="ml-1 text-xs">({pass}/{judged})</span>}
             </span>
-            <span>{t('summary.coverage')} <strong className="font-semibold text-fg">{covered}/{total}</strong></span>
+            {coverage && <span>{t('summary.coverage')} <strong className="font-semibold text-fg">{coverage}</strong></span>}
           </p>
         )}
         {!done && results.length > 0 && <p className="m-0 mt-1 text-xs text-muted">{t('summary.partial', { count: results.length })}</p>}
@@ -196,22 +208,30 @@ function Summary({ run, results, pageSummary, pageDetail }: {
 }
 
 type Filter = 'all' | 'problems' | 'nodata' | 'pass';
+const resultPageSize = 50;
 
 function Results({ results, canOperate }: { results: Result[]; canOperate: boolean }) {
   const { t } = useTranslation('inspections');
   const checkName = useCheckName();
   const [filter, setFilter] = useState<Filter>('all');
   const [deviceFilter, setDeviceFilter] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const list = useRef<HTMLDivElement>(null);
   const ordered = useMemo(() => [...results].sort((a, b) => statusRank[b.status] - statusRank[a.status]), [results]);
-  const counts = { all: 0, problems: 0, nodata: 0, pass: 0 };
-  const visible = ordered.filter(result => {
-    if (deviceFilter && result.device_name !== deviceFilter) return false;
-    counts.all++;
-    const { status } = result;
-    const group = status === 'fail' || status === 'warn' ? 'problems' : status;
-    counts[group]++;
-    return filter === 'all' || group === filter;
-  });
+  const { counts, visible } = useMemo(() => {
+    const counts = { all: 0, problems: 0, nodata: 0, pass: 0 };
+    const visible = ordered.filter(result => {
+      if (deviceFilter && result.device_name !== deviceFilter) return false;
+      counts.all++;
+      const { status } = result;
+      const group = status === 'fail' || status === 'warn' ? 'problems' : status;
+      counts[group]++;
+      return filter === 'all' || group === filter;
+    });
+    return { counts, visible };
+  }, [deviceFilter, filter, ordered]);
+  const current = Math.min(page, Math.max(1, Math.ceil(visible.length / resultPageSize)));
+  const rows = visible.slice((current - 1) * resultPageSize, current * resultPageSize);
 
   const heatmap = useMemo(() => {
     const xLabels = [...new Set(results.map(r => r.check_id))];
@@ -254,7 +274,7 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
             height={Math.max(140, Math.min(260, heatmap.yLabels.length * 24 + 62))}
             extra={
               deviceFilter ? (
-                <Button size="sm" variant="ghost" onClick={() => setDeviceFilter(null)}>
+                <Button size="sm" variant="ghost" onClick={() => { setDeviceFilter(null); setPage(1); }}>
                   {t('charts.clearDevice')} ({deviceFilter})
                 </Button>
               ) : undefined
@@ -263,13 +283,14 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
               const target = heatmap.yLabels[y];
               if (!target) return;
               setDeviceFilter(prev => (prev === target ? null : target));
+              setPage(1);
             }}
           />
         </section>
       )}
-      <div>
+      <div ref={list}>
       <Segmented<Filter>
-        className="inspection-filters mb-3" label={t('evidence.status')} value={filter} onChange={setFilter}
+        className="inspection-filters mb-3" label={t('evidence.status')} value={filter} onChange={next => { setFilter(next); setPage(1); }}
         options={options.map(({ value, label }) => ({ value, label: <>{label}<span className="tabular-nums">{formatNumber(counts[value])}</span></> }))}
       />
       {visible.length === 0 ? <EmptyState compact title={t('report.noMatches')} /> : (
@@ -282,8 +303,14 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
             <span className="text-right">{t('list.actions')}</span>
           </div>
           <ul className="m-0 list-none p-0">
-            {visible.map(result => <ResultRow key={result.id} result={result} canOperate={canOperate} />)}
+            {rows.map(result => <ResultRow key={result.id} result={result} canOperate={canOperate} />)}
           </ul>
+          {visible.length > resultPageSize && (
+            <Pagination
+              jump page={current} pageSize={resultPageSize} total={visible.length}
+              onPage={next => { setPage(next); list.current?.scrollIntoView({ block: 'start' }); }}
+            />
+          )}
         </>
       )}
       </div>
@@ -291,7 +318,7 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
   );
 }
 
-function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOperate: boolean; onRun: () => void; runPending: boolean }) {
+function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOperate: boolean; onRun?: () => void; runPending: boolean }) {
   const { t } = useTranslation('inspections');
   const run = useRun(runID);
   const pageQuery = usePageBySource('inspection_run', runID, run.data?.run.status === 'done');
@@ -306,7 +333,7 @@ function Report({ runID, canOperate, onRun, runPending }: { runID: number; canOp
       {run.isError && <StaleStrip onRetry={() => void run.refetch()} />}
       <Summary run={detail.run} results={detail.results} pageSummary={pageQuery.summary} pageDetail={pageQuery.detail} />
       {running && detail.results.length === 0 && <SkeletonRows rows={4} className="rounded-[10px] border border-line" />}
-      {detail.run.status === 'failed' && (
+      {detail.run.status === 'failed' && onRun && (
         <div><Button size="sm" disabled={!canOperate || runPending} onClick={onRun}><Play size={13} aria-hidden />{t('runAgain')}</Button></div>
       )}
       {detail.results.length > 0 && <Results results={detail.results} canOperate={canOperate} />}
@@ -406,7 +433,7 @@ function PastBanner({ runID, onLatest }: { runID: number; onLatest: () => void }
   );
 }
 
-function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate: boolean; onRun: () => void; runPending: boolean }) {
+function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate: boolean; onRun?: () => void; runPending: boolean }) {
   const { t } = useTranslation('inspections');
   const [picked, setPicked] = useState<number | null>(null);
   const [page, setPage] = useState(1);
@@ -426,7 +453,7 @@ function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate:
         {runID === null ? (
           <EmptyState
             title={t('report.never')}
-            action={<Button size="sm" disabled={!canOperate || runPending} onClick={onRun}><Play size={13} aria-hidden />{t('runNow')}</Button>}
+            action={onRun && <Button size="sm" disabled={!canOperate || runPending} onClick={onRun}><Play size={13} aria-hidden />{t('runNow')}</Button>}
           />
         ) : <Report runID={runID} canOperate={canOperate} onRun={onRun} runPending={runPending} />}
       </TabsContent>
@@ -438,17 +465,19 @@ function Body({ task, canOperate, onRun, runPending }: { task: Task; canOperate:
 }
 
 /** A task's report: the latest run (or a past one) by severity, with what changed since the run before. */
-export function ReportDrawer({ open, task, canOperate, onClose, onRun, runPending }: {
+export function ReportDrawer({ open, task, canOperate, onClose, onRun, runPending, error, onRetry }: {
   open: boolean; task: Task | null; canOperate: boolean; onClose: () => void; onRun: (task: Task) => void; runPending: boolean;
+  error: Error | null; onRetry: () => void;
 }) {
   const { t } = useTranslation('inspections');
   const interval = useIntervalLabel();
   const timezone = useTimezone();
   const running = active(task?.last_run) || runPending;
+  const run = task && !task.archived_at ? () => onRun(task) : undefined;
   return (
     <Drawer
       open={open} onClose={onClose} width="w-[min(760px,100vw)]"
-      title={<span className="[overflow-wrap:anywhere]">{task?.name}</span>}
+      title={<span className="[overflow-wrap:anywhere]">{task?.name ?? t('title')}</span>}
       meta={task && (
         <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
           <span>{interval(task.interval_minutes)}</span>
@@ -456,18 +485,20 @@ export function ReportDrawer({ open, task, canOperate, onClose, onRun, runPendin
           <span>{t('scope.checks', { count: task.checks.length })}</span>
           <span aria-hidden className="text-dim">·</span>
           <span>{task.device_ids.length === 0 ? t('scope.allDevices') : t('scope.devices', { count: task.device_ids.length })}</span>
-          {task.enabled && task.next_run_at && (
+          {!task.archived_at && task.enabled && task.next_run_at && (
             <>
               <span aria-hidden className="text-dim">·</span>
               <span>{t('drawer.next', { time: formatRecent(task.next_run_at, timezone) })}</span>
             </>
           )}
-          {!task.enabled && <Badge>{t('list.disabled')}</Badge>}
+          {task.archived_at ? <Badge>{t('drawer.archived')}</Badge> : !task.enabled && <Badge>{t('list.disabled')}</Badge>}
         </span>
       )}
-      actions={task && <RunButton name={task.name} running={running} canOperate={canOperate} onRun={() => onRun(task)} />}
+      actions={task && run && <RunButton name={task.name} running={running} canOperate={canOperate} onRun={run} />}
     >
-      {task && <Body key={task.id} task={task} canOperate={canOperate} onRun={() => onRun(task)} runPending={runPending} />}
+      {error && (task ? <StaleStrip onRetry={onRetry} /> : <BlockError message={error.message} onRetry={onRetry} />)}
+      {!task && !error && <SkeletonRows rows={5} label={t('loading')} />}
+      {task && <Body key={task.id} task={task} canOperate={canOperate} onRun={run} runPending={running} />}
     </Drawer>
   );
 }

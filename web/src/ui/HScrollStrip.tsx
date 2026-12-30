@@ -21,7 +21,8 @@ export const HScrollStrip = forwardRef<HTMLDivElement, HScrollStripProps>(
         ref={fade.ref}
         style={fade.style}
         className={cx(
-          'flex gap-2.5 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          // Keep absolutely positioned content (including sr-only labels) in the strip's scroll area.
+          'relative flex gap-2.5 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
           className,
         )}
       >

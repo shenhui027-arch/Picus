@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,47 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// DatabaseReadiness checks the live pool in one read-only statement. Open allows
+// out-of-order migrations, so a high max(version_id) cannot rule out a gap.
+func DatabaseReadiness(pool *pgxpool.Pool) func(context.Context) error {
+	files, err := migrations.ReadDir("migrations")
+	versions := make([]int64, 0, len(files))
+	for _, file := range files {
+		prefix, _, _ := strings.Cut(file.Name(), "_")
+		var version int64
+		version, err = strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			break
+		}
+		versions = append(versions, version)
+	}
+	// PostgreSQL represents a bigint advisory key as two halves, with objsubid=1.
+	lockID := int64(lock.DefaultLockID)
+	return func(ctx context.Context) error {
+		if err != nil || len(versions) == 0 {
+			return errors.New("cannot determine required database migrations")
+		}
+		var ready bool
+		if err := pool.QueryRow(ctx, `SELECT
+			NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean
+			AND EXISTS (SELECT 1 FROM public.schema_lineage WHERE lineage = $1)
+			AND NOT EXISTS (SELECT 1 FROM public.jobs WHERE `+RestoreMarker+`)
+			AND NOT EXISTS (SELECT unnest($2::bigint[]) EXCEPT
+				SELECT version_id FROM public.goose_db_version WHERE is_applied)
+			AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+				WHERE locktype = 'advisory' AND granted AND objsubid = 1
+				AND classid = $3 AND objid = $4
+				AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))`,
+			Lineage, versions, uint32(lockID>>32), uint32(lockID)).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return errors.New("database not ready")
+		}
+		return nil
+	}
+}
+
 func parsePoolConfig(databaseURL string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -85,25 +127,28 @@ func hasPoolParam(databaseURL, key string) bool {
 	return false
 }
 
-func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
-	db := stdlib.OpenDB(*cfg)
-	defer db.Close()
-
-	// The database container may still be starting when the server does.
-	deadline := time.Now().Add(60 * time.Second)
+// The database container may still be starting when the server does.
+func waitForDatabase(ctx context.Context, connect func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	for {
-		err := db.PingContext(ctx)
+		err := connect(ctx)
 		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("database not reachable: %w", err)
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("database not reachable: %w", errors.Join(ctx.Err(), err))
 		case <-time.After(time.Second):
 		}
+	}
+}
+
+func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	if err := waitForDatabase(ctx, db.PingContext); err != nil {
+		return err
 	}
 
 	var hasVersionTable bool
@@ -128,6 +173,16 @@ func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {
 			}
 			if !validLineage {
 				return fmt.Errorf("这个数据库不是 Picus v0.1.0 基线建立的（旧开发版本留下的库），不会自动迁移或清理。请为 Picus 换一个空数据库，或者备份后删除这个库再启动：%w", ErrForeignLineage)
+			}
+			// A restored backup may still be needed by a previous binary. Do not
+			// run DDL on a held database, even if ordinary startup is retried.
+			var held bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM public.jobs WHERE `+RestoreMarker+` AND args <> '{}'::jsonb)`).Scan(&held); err != nil {
+				return fmt.Errorf("check database restore hold: %w", err)
+			}
+			if held {
+				return ErrRestoreHeld
 			}
 		}
 	}

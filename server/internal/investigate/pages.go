@@ -25,6 +25,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/pages"
 	"picus/internal/redact"
+	"picus/internal/telemetry"
 )
 
 func (m *Module) SetPages(service *pages.Service) { m.pages = service }
@@ -342,21 +343,19 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		m.api.ServeHTTP(rec, req.WithContext(httpapi.WithUser(callCtx, investigator)))
 		callErr := callCtx.Err()
 		cancel()
-		type gap struct {
-			Start float64 `json:"start"`
-		}
 		type line struct {
-			Labels   map[string]string `json:"labels"`
-			Samples  [][2]*float64     `json:"samples"`
-			Points   int               `json:"points"`
-			DataGaps []gap             `json:"data_gaps,omitempty"`
+			Labels   map[string]string         `json:"labels"`
+			Samples  [][2]*float64             `json:"samples"`
+			Points   int                       `json:"points"`
+			Coverage *telemetry.SeriesCoverage `json:"coverage,omitempty"`
 		}
 		var result struct {
 			Source string
 			Error  string
 			Items  []struct {
-				Labels map[string]string `json:"labels"`
-				Points [][2]*float64     `json:"points"`
+				Labels   map[string]string         `json:"labels"`
+				Points   [][2]*float64             `json:"points"`
+				Coverage *telemetry.SeriesCoverage `json:"coverage"`
 			}
 		}
 		err := json.Unmarshal(rec.Body.Bytes(), &result)
@@ -377,21 +376,16 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 		}
 		var series []line
 		sampleCount, omitted := 0, 0
-		stepMS := float64(key.StepSeconds) * 1000
 		for _, item := range result.Items {
 			observed := 0
-			itemLine := line{Labels: item.Labels, Samples: item.Points, Points: len(item.Points)}
-			var previous *float64
+			itemLine := line{Labels: item.Labels, Samples: item.Points, Points: len(item.Points), Coverage: item.Coverage}
+			var times []float64
 			for _, point := range item.Points {
-				if point[0] == nil {
-					continue
-				}
-				if previous != nil && *point[0]-*previous > stepMS {
-					itemLine.DataGaps = append(itemLine.DataGaps, gap{*previous + stepMS})
-				}
-				previous = point[0]
-				if point[1] != nil {
+				if point[0] != nil && point[1] != nil {
 					observed++
+					if item.Coverage == nil {
+						times = append(times, *point[0])
+					}
 				}
 			}
 			if observed < 2 {
@@ -400,6 +394,10 @@ func (m *Module) reportChartSources(ctx context.Context, report Report, steps []
 			if len(series) == 3 {
 				omitted++
 				continue
+			}
+			if item.Coverage == nil {
+				window := [2]float64{float64(key.Start.UnixMilli()), float64(key.End.UnixMilli())}
+				itemLine.Coverage = telemetry.MeasureSeriesCoverage(window, float64(key.StepSeconds)*1000, times)
 			}
 			series = append(series, itemLine)
 			sampleCount += observed

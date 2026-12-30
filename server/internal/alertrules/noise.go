@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/investigate"
 )
 
 // AnomalyNoise is how loud an anomaly rule has been, so a person can judge whether to tune it,
@@ -21,10 +23,9 @@ type AnomalyNoise struct {
 	Firings30d int `json:"firings_30d"`
 	// AvgMinutes30d is the mean length of the firings that ended in the last 30 days; nil without one.
 	AvgMinutes30d *float64 `json:"avg_minutes_30d"`
-	// The investigations of the rule's incidents in the last 30 days that finished, and of those how
-	// many concluded there was no fault (investigation_reports.no_fault set: noise, a routine swing,
-	// a planned change, already healed) and how many AI conclusions a person confirmed. Only active firings can
-	// open incidents and produce reports, including those from before a rule switched to shadow.
+	// Count an incident once if its latest finished AI report in the last 30 days
+	// has a pending or confirmed conclusion. NoFault30d and Confirmed30d are
+	// overlapping subsets of that same sample.
 	Investigated30d int `json:"investigated_30d"`
 	NoFault30d      int `json:"no_fault_30d"`
 	Confirmed30d    int `json:"confirmed_30d"`
@@ -94,7 +95,7 @@ func readIncidentRuleNoise(ctx context.Context, pool *pgxpool.Pool, names []stri
 		SELECT rule, count(*) AS investigated,
 			count(*) FILTER (WHERE no_fault <> '') AS no_fault,
 			count(*) FILTER (WHERE status = 'confirmed') AS confirmed
-		FROM latest_reports GROUP BY rule
+		FROM latest_reports WHERE ` + investigate.EffectiveVerdictSQL + ` GROUP BY rule
 	)
 	SELECT rule, COALESCE(f.firings_7d, 0), COALESCE(f.firings_30d, 0), f.first_firing, f.last_firing,
 		COALESCE(f.ended, 0), COALESCE(f.seconds, 0),

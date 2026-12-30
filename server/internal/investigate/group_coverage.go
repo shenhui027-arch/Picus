@@ -40,7 +40,7 @@ func joinedNote(g *incidents.Group, gm incidents.GroupMember, kind incidents.Cha
 		verb = "重新触发"
 	}
 	field := func(s string, size int) string {
-		return textutil.ClipRunes(strings.Join(strings.Fields(s), " "), size)
+		return textutil.ClipRunes(strings.Join(strings.Fields(masked(s)), " "), size)
 	}
 	started := gm.StartedAt
 	if gm.EpisodeStartedAt != nil {
@@ -66,7 +66,7 @@ func joinedNote(g *incidents.Group, gm incidents.GroupMember, kind incidents.Cha
 // memberLine describes one member of a group for the model.
 func memberLine(g *incidents.Group, gm incidents.GroupMember, loc *time.Location) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s（%s，%s", gm.ID, textutil.ClipRunes(gm.Title, maxTimelineText), gm.Severity, gm.Status)
+	fmt.Fprintf(&b, "#%d %s（%s，%s", gm.ID, textutil.ClipRunes(masked(gm.Title), maxTimelineText), gm.Severity, gm.Status)
 	if gm.Rule != "" || gm.Object != "" {
 		fmt.Fprintf(&b, "，%s@%s", gm.Rule, gm.Object)
 	} else if gm.Service != "" {

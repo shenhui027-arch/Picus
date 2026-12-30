@@ -203,8 +203,7 @@ func (r *run) mergeSubRuns(subs []*run, baseStepsLen int, shared *batchShared) {
 		}
 		r.remaining += sub.remaining
 		r.toolCalls += sub.toolCalls
-		addUsage(&r.usage, sub.usage.Usage)
-		r.usage.cacheReadIncomplete = r.usage.cacheReadIncomplete || sub.usage.cacheReadIncomplete
+		r.usage.merge(sub.usage)
 		for k, v := range sub.notified {
 			if v {
 				r.notified[k] = true
@@ -305,7 +304,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	var subs []*run
 	if delegates > 0 {
 		shared = &batchShared{seq: len(r.steps), refs: r.refs}
-		shared.input.Store(int64(r.usage.InputTokens))
+		shared.input.Store(r.usage.budgetInput())
 		if origOnEvent := r.req.OnEvent; origOnEvent != nil {
 			r.req.OnEvent = func(ev Event) {
 				shared.eventMu.Lock()

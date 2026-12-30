@@ -130,10 +130,10 @@ export function useAssistantDock(): DockState {
   return useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
 }
 
-// Freeze the actual page subject when the gesture completes, before polling, navigation or a
-// quick question can change the active object. Never use a subject from another quick question.
-export function capturePageSelection() {
-  const entry = registered.at(-1);
+// Charts can name the result the reader actually picked. Only unbound charts inherit the page.
+// Neither path may pick up the object named by a quick question.
+export function capturePageSelection(result?: PageSubject) {
+  const entry = result ? entryOf(result) : registered.at(-1);
   const subject = entry && entry.key !== dismissed ? entry.subject : undefined;
   return {
     captured_ms: Date.now(),

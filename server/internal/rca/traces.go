@@ -246,6 +246,18 @@ type TraceSummary struct {
 	Slows                []SlowStat
 }
 
+// HasFaultEvidence also recognizes positive observations from older summaries that
+// predate fault_known. A baseline or an attempted read cannot establish coverage.
+func HasFaultEvidence(known, failed, slow int) bool {
+	return known > 0 || failed > 0 || slow > 0
+}
+
+// FaultCoverageComplete is the coverage required to rule out an anomaly.
+// Positive evidence remains usable even when this returns false.
+func FaultCoverageComplete(known, unknown int, thresholdKnown, incomplete, scopeUnverified bool) bool {
+	return known > 0 && unknown == 0 && thresholdKnown && !incomplete && !scopeUnverified
+}
+
 // SummarizeTraces merges the terminal errors of the failed traces and the self times of the slow
 // ones, each set against traces sampled before the fault. alertAt orders the example trace IDs.
 // The baseline includes failed requests so that background errors remain visible.

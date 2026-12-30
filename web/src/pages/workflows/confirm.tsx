@@ -3,18 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { RiskBadge, useActionName } from '../actions/parts';
+import { isMcp, RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
 import { useCatalog, useSetEnabled, useWorkflow, type Catalog, type Definition, type Issue, type Step } from './api';
 import { diffDefinitions, plainRefs, type DefinitionDiff } from './model';
-import { RefreshWarning, triggerIcons, TypeMark, useIssueText, useStepSummary, useTriggerSummary } from './parts';
+import { McpProposal, RefreshWarning, triggerIcons, TypeMark, useIssueText, useStepSummary, useTriggerSummary } from './parts';
 
-/** A proposal step spelled out: which action, on which device, with what — the part that changes a machine. */
+/** Review the exact write tool or device action before enabling the workflow. */
 function ProposeLine({ step, catalog }: { step: Extract<Step, { type: 'propose' }>; catalog: Catalog | undefined }) {
   const { t } = useTranslation('workflows');
   const actionName = useActionName();
-  const devices = useDevices();
-  const { action, device_id: device, params } = step.config;
+  const mcp = isMcp(step.config);
+  const devices = useDevices(!mcp);
+  if (mcp) return <div className="mt-1.5"><McpProposal config={step.config} /></div>;
+  const { action, device_id: device } = step.config;
+  const params = Object.entries(step.config.params ?? {});
   const risk = catalog?.actions.find(item => item.id === action)?.risk;
   const deviceText = typeof device === 'string' ? plainRefs(device) : devices.data?.items.find(item => item.id === device)?.name ?? `#${device}`;
   return (
@@ -25,8 +28,8 @@ function ProposeLine({ step, catalog }: { step: Extract<Step, { type: 'propose' 
         {risk && <RiskBadge risk={risk} />}
         <span className="text-muted">{t('confirm.on', { device: deviceText })}</span>
       </span>
-      {Object.keys(params).length > 0 && (
-        <span className="break-all font-mono text-[11px] text-code-fg">{Object.entries(params).map(([name, value]) => `${name}=${plainRefs(value)}`).join('  ')}</span>
+      {params.length > 0 && (
+        <span className="break-all font-mono text-[11px] text-code-fg">{params.map(([name, value]) => `${name}=${plainRefs(value)}`).join('  ')}</span>
       )}
     </div>
   );

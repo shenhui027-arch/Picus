@@ -38,8 +38,6 @@ export {
   isPercentWaterlineChart,
   middleEllipsis,
   safeExploreUrl,
-  inferStepMs,
-  insertGapNulls,
   resolveQueryWindow,
   resolveBarSemanticColor,
   resolveLineSeriesVisuals,

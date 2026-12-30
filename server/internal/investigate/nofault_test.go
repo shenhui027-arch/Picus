@@ -179,6 +179,35 @@ func TestCheckNoFaultWithAmbiguousScope(t *testing.T) {
 	}
 }
 
+func TestCheckNoFaultWithArchivedBlindSpots(t *testing.T) {
+	for _, tc := range []struct{ tool, data string }{
+		{"trace_error_summary", `{"sampling":{"normal":40},"incomplete":["timeout"]}`},
+		{"trace_error_summary", `{"sampling":{"failed":1},"ambiguous_scope":[{"service":"shop"}]}`},
+		{"trace_error_summary", `{"sampling":{"fault_known":3,"slow_threshold_ms":40},"scope_unverified":true}`},
+		{"service_anomalies", `{"services":[{"status":"insufficient"}],"resources":[{"status":"missing"}]}`},
+		{"service_anomalies", `{"normal":["gateway"],"budget":{"incomplete":["timeout"]}}`},
+		{"log_overview", `{"total":1,"scope_unverified":true}`},
+		{"log_samples", `{"lines":[{"text":"other"}],"scope_unverified":true}`},
+	} {
+		steps := []agent.Step{
+			{Kind: agent.StepTool, Status: agent.StepOK, Name: tc.tool, Ref: "E1", Result: tc.data},
+			{Kind: agent.StepTool, Status: agent.StepOK, Name: tc.tool, Ref: "E2", Origin: "E1"},
+			{Kind: agent.StepTool, Status: agent.StepOK, Name: "read_result", Ref: "E3", Arguments: []byte(`{"ref":"E2"}`)},
+			{Kind: agent.StepTool, Status: agent.StepOK, Name: "trace_error_summary", Ref: "E4", Result: `{"sampling":{"fault_known":3,"slow_threshold_ms":40}}`},
+		}
+		for _, ref := range []string{"E1", "E2", "E3"} {
+			findings := evidence(1, ref, "已核对观测范围")
+			if p := draftProblems(args(noFault(map[string]any{"evidence": findings})), steps); len(p) != 1 || p[0].Code != "no_fault_unobserved" {
+				t.Errorf("%s %s %s: want no_fault_unobserved, got %+v", tc.tool, ref, tc.data, p)
+			}
+			findings = append(findings, map[string]string{"ref": "E4", "finding": "故障期 3 条样本均已核验"})
+			if p := draftProblems(args(noFault(map[string]any{"evidence": findings})), steps); len(p) != 0 {
+				t.Errorf("%s with valid window: %+v", tc.tool, p)
+			}
+		}
+	}
+}
+
 func TestCheckRootCauseWithAmbiguousScope(t *testing.T) {
 	ambiguous := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "trace_error_summary", Ref: "E1",
 		Summary: "汇总了调用链", Observation: agent.ObservationAmbiguousScope}
@@ -283,6 +312,7 @@ func TestSettleNoFault(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache")})
 	steps[1].Arguments = []byte(`{"query":"latency{service=\"db-a\"}"}`)
 	steps[1].Targets = serviceTargetsForTest("db-a")
+	steps[1].Targets = append(steps[1].Targets, serviceTargetsForTest("api")...)
 	raw := args(noFault(map[string]any{"root_cause": "api 故障", "object": "api", "ruled_out": []map[string]string{{"candidate": "C1", "reason": "延迟正常 [E1]"}}}))
 	if err := check(raw, steps); err != nil {
 		t.Fatal(err)

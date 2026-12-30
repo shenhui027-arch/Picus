@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 import { MetricPlot } from '../telemetry/Traffic';
 import { api } from '../../lib/api';
-import { formatDateTime, formatNumber } from '../../lib/format';
+import { dayKey, formatClock, formatDateTime, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { BlockError, Panel } from '../../ui';
+import { BlockError, InfoTip, Panel } from '../../ui';
 import { formatBytes } from '../devices/format';
 
 export interface ResourceSample {
@@ -19,6 +19,23 @@ interface Resources {
   total: number;
   covered: number;
   points: ResourceSample[];
+  history?: {
+    source: 'edge';
+    storage: 'memory';
+    window_buckets: number;
+    fresh_for_ms: number;
+    first_at?: string;
+    last_at?: string;
+    gaps: string[];
+    missed_latest: number;
+    process: {
+      capacity_drops: number;
+      out_of_order_drops: number;
+      invalid_drops: number;
+      expired_series: number;
+      restarted_series: number;
+    };
+  };
 }
 
 export function formatCpuCores(value: number) {
@@ -27,7 +44,7 @@ export function formatCpuCores(value: number) {
 
 /** A node's own recent samples, independent of the trace time picker. */
 export function ResourceTrends({ nodeId }: { nodeId: number }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'topology']);
   const timezone = useTimezone();
   const query = useQuery({
     queryKey: ['topology', 'node', nodeId, 'resources'],
@@ -39,34 +56,62 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
   if (query.isPending) return <div role="status" aria-label={t('resources.title')} className="ui-skeleton h-20 rounded-md" />;
   if (!query.data) return <BlockError message={query.error.message} onRetry={() => void query.refetch()} />;
 
-  const { total, covered, points } = query.data;
-  const latest = points.length ? Date.parse(points[points.length - 1].at) : undefined;
+  const { total, covered, points, history } = query.data;
+  const latest = history?.last_at ?? points.at(-1)?.at;
+  const first = history?.first_at;
+  const acrossDays = first && latest && dayKey(first, timezone) !== dayKey(latest, timezone);
+  const lastGap = history?.gaps.at(-1);
+  const current = !query.isError && !history?.missed_latest && (!lastGap || !latest || Date.parse(lastGap) < Date.parse(latest));
+  const title = (
+    <span className="inline-flex items-center gap-1">
+      {t('resources.title')}
+      {history && (
+        <InfoTip>{[
+          t('topology:resourceHistory.about', {
+            buckets: history.window_buckets, seconds: formatNumber(history.fresh_for_ms / 1000),
+          }),
+          t('topology:resourceHistory.totals', {
+            capacity: formatNumber(history.process.capacity_drops), late: formatNumber(history.process.out_of_order_drops),
+            invalid: formatNumber(history.process.invalid_drops), expired: formatNumber(history.process.expired_series),
+            restarted: formatNumber(history.process.restarted_series),
+          }),
+        ].join(' ')}</InfoTip>
+      )}
+    </span>
+  );
+  const notices = [
+    query.isError && t('stale'),
+    covered > 0 && covered < total && t('resources.partial', { covered, total }),
+    history && history.gaps.length > 0 && t('topology:resourceHistory.gaps', { count: history.gaps.length }),
+    history && history.missed_latest > 0 && t('topology:resourceHistory.missed', { count: history.missed_latest }),
+  ].filter(Boolean).join(' · ');
   const hasValues = points.some(p => p.cpu_cores !== null || p.memory_bytes !== null);
   if (!total || !hasValues) {
     return (
       <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-        <span className="font-medium text-fg/80">{t('resources.title')}</span>
+        <span className="font-medium text-fg/80">{title}</span>
         <span aria-hidden className="text-dim">·</span>
         <span>{t(!total ? 'resources.unbound' : covered ? 'resources.incomplete' : 'history.noSamples')}</span>
-        {query.isError && <span className="text-warn">{t('stale')}</span>}
+        {notices && <span className="text-warn">{notices}</span>}
       </div>
     );
   }
   return (
     <section className="@container/resources min-w-0 space-y-2" aria-label={t('resources.title')}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="text-[13px] font-semibold">{t('resources.title')}</h3>
-        {latest !== undefined && (
+        <h3 className="text-[13px] font-semibold">{title}</h3>
+        {latest && (
           <span className="text-xs tabular-nums text-muted" title={formatDateTime(latest, timezone)}>
-            {t('resources.latest', { time: formatDateTime(latest, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) })}
+            {first && first !== latest
+              ? t('topology:resourceHistory.range', { first: formatClock(first, timezone, !!acrossDays), last: formatClock(latest, timezone, !!acrossDays) })
+              : t('resources.latest', { time: formatClock(latest, timezone) })}
           </span>
         )}
       </div>
-      {query.isError && <p role="status" className="text-xs text-warn">{t('stale')}</p>}
-      {covered > 0 && covered < total && <p className="text-xs text-warn">{t('resources.partial', { covered, total })}</p>}
+      {notices && <p role="status" className="text-xs text-warn">{notices}</p>}
       <div className="grid min-w-0 grid-cols-1 gap-3 @[700px]/resources:grid-cols-2 @[700px]/resources:gap-4">
-        <ResourcePlot key={nodeId + ':cpu'} nodeId={nodeId} data={query.data} metric="cpu_cores" />
-        <ResourcePlot key={nodeId + ':memory'} nodeId={nodeId} data={query.data} metric="memory_bytes" />
+        <ResourcePlot key={nodeId + ':cpu'} nodeId={nodeId} data={query.data} metric="cpu_cores" current={current} />
+        <ResourcePlot key={nodeId + ':memory'} nodeId={nodeId} data={query.data} metric="memory_bytes" current={current} />
       </div>
     </section>
   );
@@ -75,13 +120,20 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
 type ResourceMetric = 'cpu_cores' | 'memory_bytes';
 const formats = { cpu_cores: formatCpuCores, memory_bytes: formatBytes };
 
-function ResourcePlot({ nodeId, data, metric }: { nodeId: number; data: Resources; metric: ResourceMetric }) {
+function ResourcePlot({ nodeId, data, metric, current: isCurrent }: { nodeId: number; data: Resources; metric: ResourceMetric; current: boolean }) {
   const { t } = useTranslation('devices');
   const timezone = useTimezone();
   const [cursor, setCursor] = useState<number | null>(null);
   const labels = { cpu_cores: t('resources.cpu'), memory_bytes: t('resources.memory') };
-  const last = data.points[data.points.length - 1];
+  const last = isCurrent ? data.points.at(-1)?.[metric] : null;
   const points = useMemo(() => {
+    if (data.history) {
+      // The server knows the exact interval boundaries, including closed
+      // intervals after the last reading. Keep nulls out of the readout.
+      const result = data.points.map((point): [number, number | null] => [Date.parse(point.at), point[metric]]);
+      for (const at of data.history.gaps) result.push([Date.parse(at), null]);
+      return result.sort(([a], [b]) => a - b);
+    }
     const result: [number, number | null][] = [];
     const step = data.interval_ms;
     for (const point of data.points) {
@@ -118,7 +170,7 @@ function ResourcePlot({ nodeId, data, metric }: { nodeId: number; data: Resource
   const readout = current && `${formatDateTime(current[0], timezone)} · ${formats[metric](current[1])}`;
   return (
     <Panel className="min-w-0" title={labels[metric]} actions={
-      <span className="text-sm font-semibold tabular-nums text-fg">{last[metric] == null ? '—' : formats[metric](last[metric])}</span>
+      <span className="text-sm font-semibold tabular-nums text-fg">{last == null ? '—' : formats[metric](last)}</span>
     }>
       <div className="page-enter relative h-[clamp(104px,14vh,128px)] @[700px]/resources:h-44">
         {current ? <>

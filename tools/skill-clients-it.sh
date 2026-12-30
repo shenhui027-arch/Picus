@@ -40,6 +40,7 @@ if [ "$ONLY" = s3 ]; then
   (
     set -e -o pipefail
     work=$(mktemp -d "${TMPDIR:-/tmp}/picus-s3.XXXXXX")
+    work=$(cd "$work" && { pwd -W 2>/dev/null || pwd -P; })
     names=()
     net_ready=0
     cleanup_s3() {
@@ -247,7 +248,9 @@ elif [ "$ONLY" != s2a ]; then
   fi
 fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picus-it.XXXXXX") || exit 2
-RECORD_OUT=$(pwd)/skill-clients-record.md
+# Docker bind mounts below disable MSYS path conversion.
+WORK=$(cd "$WORK" && { pwd -W 2>/dev/null || pwd -P; }) || exit 2
+RECORD_OUT=${PICUS_IT_REPORT:-$(pwd)/skill-clients-record.md}
 cleanup() {
   for n in $NAMES; do docker rm -fv "$NET-$n" >/dev/null 2>&1; done
   if [ "$ONLY" != s2b ]; then

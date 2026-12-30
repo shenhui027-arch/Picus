@@ -55,7 +55,7 @@ func TestMergeContainersKeepsHostWhenClusterFails(t *testing.T) {
 func TestMergeContainersMissingOnOneSide(t *testing.T) {
 	obs := edgeproto.HostObservation{Containers: []edgeproto.Container{{ID: "docker-ruoyi"}}}
 	mergeContainers(&obs, edgeproto.HostObservation{Missing: map[string]string{"containers": edgeproto.MissingRuntimeNotFound}}, nil)
-	if got := containerIDs(obs.Containers); len(got) != 1 || obs.Missing["containers"] != "" {
+	if got := containerIDs(obs.Containers); len(got) != 1 || obs.Missing["containers"] != "" || obs.Incomplete["containers"] != edgeproto.MissingRuntimeNotFound {
 		t.Fatalf("containers %v missing %v", got, obs.Missing)
 	}
 
@@ -72,6 +72,27 @@ func TestMergeContainersMissingOnOneSide(t *testing.T) {
 	mergeContainers(&hostOff, edgeproto.HostObservation{Containers: []edgeproto.Container{}}, nil)
 	if hostOff.Containers == nil || len(hostOff.Containers) != 0 || hostOff.Missing["containers"] != "" {
 		t.Fatalf("containers %v missing %v", hostOff.Containers, hostOff.Missing)
+	}
+}
+
+func TestPartialContainerInventoryNeverClaimsAnEmptyRuntime(t *testing.T) {
+	const key = "containers"
+	missing := edgeproto.HostObservation{Missing: map[string]string{key: edgeproto.MissingReadFailed}}
+	for _, tc := range []struct {
+		name          string
+		host, cluster edgeproto.HostObservation
+		want          string
+	}{
+		{"missing host", missing, edgeproto.HostObservation{Containers: []edgeproto.Container{}}, edgeproto.MissingReadFailed},
+		{"legacy peer", edgeproto.HostObservation{Containers: []edgeproto.Container{}}, edgeproto.HostObservation{}, edgeproto.MissingReadFailed},
+		{"explicit peer opt-out", edgeproto.HostObservation{Containers: []edgeproto.Container{}}, edgeproto.HostObservation{Missing: map[string]string{key: edgeproto.MissingNotEnabled}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mergeContainers(&tc.host, tc.cluster, nil)
+			if tc.host.Containers == nil || tc.host.Missing[key] != "" || tc.host.Incomplete[key] != tc.want {
+				t.Fatalf("merged coverage = %+v", tc.host)
+			}
+		})
 	}
 }
 

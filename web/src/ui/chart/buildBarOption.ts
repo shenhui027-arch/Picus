@@ -24,7 +24,7 @@ interface BarCell {
 }
 
 // Group the plotted value and its original rows together, preserving first-seen axis order.
-function groupBars(rows: ChartCategory[], stacked: boolean) {
+export function groupBars(rows: ChartCategory[], stacked: boolean) {
   const matrix = new Map<string, Map<string, BarCell>>();
   const labelKeys = new Map<string, string>();
   const seriesRowSemantics = new Map<string, Set<string>>();
@@ -54,7 +54,9 @@ function groupBars(rows: ChartCategory[], stacked: boolean) {
     }
   }
   const allValues: number[] = [];
+  let sparse = false;
   for (const group of matrix.values()) {
+    if (group.size < seriesNames.length) sparse = true;
     let sum = 0;
     for (const cell of group.values()) {
       if (stacked) sum += cell.value;
@@ -62,7 +64,16 @@ function groupBars(rows: ChartCategory[], stacked: boolean) {
     }
     if (stacked) allValues.push(sum);
   }
-  return { labels: [...matrix.keys()], labelKeys, seriesNames, seriesSemantic, matrix, allValues };
+  // A static plot has no tooltip. Name the slots whose absence and zero height look identical.
+  const slotNote = (label: string) => {
+    if (!sparse) return '';
+    const group = matrix.get(label);
+    return seriesNames.flatMap(name => {
+      const value = group?.get(name)?.value;
+      return value == null || value === 0 ? [`${middleEllipsis(name, 12)}: ${value ?? '—'}`] : [];
+    }).join(' · ');
+  };
+  return { labels: [...matrix.keys()], labelKeys, seriesNames, seriesSemantic, matrix, allValues, sparse, slotNote };
 }
 
 export function buildBarOption(
@@ -75,13 +86,25 @@ export function buildBarOption(
   if (rows.length === 0) return null;
 
   const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
-  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const isStatic = opts.exportMode || rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
   const isSlide = rt.mode === 'slide-16x9';
   const { compact, narrow, labels: compileLabels } = opts;
 
-  const { labels, labelKeys, seriesNames, seriesSemantic, matrix, allValues } = groupBars(rows, stacked);
+  const { labels, labelKeys, seriesNames, seriesSemantic, matrix, allValues, sparse, slotNote } = groupBars(rows, stacked);
+  const cellAt = (series: number, index: number) => matrix.get(labels[index])?.get(seriesNames[series]);
   const unit = data.unit || rows[0]?.unit || '';
   const scale = pickScale(allValues, unit);
+  const barValue = (raw: unknown) => {
+    const { seriesIndex, dataIndex, value } = raw as {
+      seriesIndex?: number; dataIndex?: number; value?: number | { value?: number } | null;
+    };
+    return seriesIndex != null && dataIndex != null ? cellAt(seriesIndex, dataIndex)?.value
+      : typeof value === 'number' ? value : value?.value;
+  };
+  const valueText = (raw: unknown) => {
+    const num = barValue(raw);
+    return num == null ? '—' : safeRichText(formatScaledValue(num, scale, true));
+  };
   const hasLongLabels = labels.some(l => labelVisualLength(l) > 12);
   const horizontal =
     data.orientation === 'horizontal' ||
@@ -97,6 +120,8 @@ export function buildBarOption(
   const showLegend = seriesNames.length > 1;
   const isPercentFixed = isPercentWaterlineChart(data, unit, allValues, stacked, seriesNames.length);
   const directLabeledSingle = !stacked && seriesNames.length === 1;
+  const barMaxWidth = horizontal ? (isSlide ? 22 : 16) : 32;
+  const barsPerGroup = stacked ? 1 : seriesNames.length;
 
   const catAxis = {
     type: 'category' as const,
@@ -110,7 +135,11 @@ export function buildBarOption(
       fontSize: rt.fontSize.label,
       rotate: rotateLabels ? 30 : 0,
       interval: rotateLabels && labels.length <= 12 ? 0 : undefined,
-      formatter: (val: string) => safeRichText(middleEllipsis(val, horizontal ? 28 : rotateLabels ? 18 : 16)),
+      formatter: (val: string) => {
+        const label = middleEllipsis(val, horizontal ? 28 : rotateLabels ? 18 : 16);
+        const note = isStatic && slotNote(val);
+        return safeRichText(note ? `${label}\n${note}` : label);
+      },
       hideOverlap: !horizontal && !rotateLabels,
     },
   };
@@ -186,13 +215,15 @@ export function buildBarOption(
       name: sName,
       type: 'bar' as const,
       stack: stacked ? 'total' : undefined,
-      barWidth: horizontal ? (isSlide ? 22 : 16) : undefined,
-      barMaxWidth: 32,
+      // Let ECharts share the actual category band between visible stacks, including on resize.
+      barMaxWidth,
+      barMinWidth: '0%',
       showBackground: isPercentFixed,
       backgroundStyle: isPercentFixed
         ? { color: rt.colors.grid, borderRadius: 0 }
         : undefined,
-      label: directLabeledSingle
+      // A zero-height bar has no hit area. Its label remains attached to the real mark.
+      label: directLabeledSingle || (sparse && !isStatic)
         ? {
             show: true,
             position: horizontal ? ('right' as const) : ('top' as const),
@@ -201,11 +232,7 @@ export function buildBarOption(
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.label,
             fontWeight: 600,
-            formatter: (raw: unknown) => {
-              const entry = raw as { value?: number | { value?: number } };
-              const num = typeof entry.value === 'number' ? entry.value : (entry.value?.value ?? 0);
-              return safeRichText(formatScaledValue(num, scale, true));
-            },
+            formatter: directLabeledSingle ? valueText : (raw: unknown) => barValue(raw) === 0 ? '0' : '',
           }
         : undefined,
       itemStyle: {
@@ -218,7 +245,8 @@ export function buildBarOption(
           : undefined,
       data: labels.map(label => {
         const cell = matrix.get(label)?.get(sName);
-        const v = cell?.value ?? 0;
+        if (!cell) return null;
+        const v = cell.value;
         const key = labelKeys.get(label) || label;
         const isHl = highlightIds.has(key) || highlightIds.has(label);
         if (isHl) {
@@ -236,7 +264,7 @@ export function buildBarOption(
           }
         }
         if (!seriesSemantic.has(sName)) {
-          const cellSemColor = resolveBarSemanticColor(cell?.semantic, rt);
+          const cellSemColor = resolveBarSemanticColor(cell.semantic, rt);
           if (cellSemColor) {
             return { value: v, itemStyle: { color: cellSemColor, borderRadius: 0 } };
           }
@@ -251,12 +279,13 @@ export function buildBarOption(
     };
   });
 
+  const rowHeight = Math.max(30, barsPerGroup * (barMaxWidth + 6));
   const dynHeight = horizontal
-    ? Math.max(108, Math.min(380, labels.length * 30 + (showLegend ? 52 : 28)))
+    ? Math.max(108, Math.min(380, labels.length * rowHeight + (showLegend ? 52 : 28)))
     : (compact ? 196 : 220) + (rotateLabels ? 20 : 0);
 
   return {
-    sourceRows: (series, index) => matrix.get(labels[index])?.get(seriesNames[series])?.rows.slice() ?? [],
+    sourceRows: (series, index) => cellAt(series, index)?.rows.slice() ?? [],
     height: dynHeight,
     resolvedUnit: scale.unit || formatUnitLabel(unit),
     summaryText: `${labels.length} categories`,
@@ -274,10 +303,9 @@ export function buildBarOption(
               const first = items[0] as { axisValueLabel?: string } | undefined;
               const header = first?.axisValueLabel ? safeRichText(first.axisValueLabel) : '';
               const lines = items.map(entry => {
-                const item = entry as { seriesName?: string; value?: number | { value?: number } };
-                const num = typeof item.value === 'number' ? item.value : item.value?.value ?? 0;
+                const item = entry as { seriesName?: string };
                 const prefix = showLegend && item.seriesName ? `${safeRichText(item.seriesName)}: ` : '';
-                return `${prefix}${safeRichText(formatScaledValue(num, scale, true))}`;
+                return prefix + valueText(item);
               });
               return header ? `${header}\n${lines.join('\n')}` : lines.join('\n');
             },

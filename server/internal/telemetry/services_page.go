@@ -332,7 +332,7 @@ func (m *Module) loadServiceSnapshot(ctx context.Context, prom v1.API, base conf
 	start = time.Now()
 	items, components, warnings := m.assembleServices(data)
 	data.timing.assemble = time.Since(start)
-	snapshot := &serviceSnapshot{items: items, components: components, warnings: warnings, trace: traceMetricSet{data.trace, data.alt}}
+	snapshot := &serviceSnapshot{items: items, components: components, warnings: warnings, trace: data.trace}
 	return serviceRead{snapshot, &data.timing}, data, nil
 }
 

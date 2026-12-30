@@ -432,12 +432,20 @@ type Inventory struct {
 	// Err is set when the cluster could not be read; Nodes and Workloads are then empty.
 	Err       *Reason
 	Truncated bool
+	// Resources describes the actual lists used, including cached reads and owner lookups.
+	Resources map[string]InventoryResource
 	Nodes     []InventoryNode
 	Workloads []InventoryWorkload
 	// ServiceEndpoints identifies the Service owning each workload's TCP ClusterIP endpoint.
 	ServiceEndpoints map[netip.AddrPort]InventoryService `json:"-"`
 	// Orphans counts the pods no workload owns.
 	Orphans int
+}
+
+type InventoryResource struct {
+	At        time.Time
+	Truncated bool
+	Failed    bool
 }
 
 type InventoryService struct {

@@ -40,7 +40,7 @@ describe('native PowerPoint charts', () => {
       { label, series: 'served', value: i ? 0 : 31.401 },
       { label, series: 'rejected', value: i ? 11 : 0.1 + 0.2, semantic: 'error' },
     ]);
-    const area = project({ kind: 'area', unit: 'ms', series: [{ label: 'delay', points: [[0, 11], [1000, 12.001]] }] });
+    const area = project({ kind: 'area', unit: 'ms', series: [{ label: 'delay', step_ms: 1000, points: [[0, 11], [1000, 12.001]] }] });
     const vertical = project({ kind: 'bar', orientation: 'vertical', categories });
     const stacked = project({ kind: 'stacked_bar', orientation: 'horizontal', categories });
     const scatter = project({ kind: 'scatter', unit: 'ms', points: [

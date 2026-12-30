@@ -19,11 +19,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
 	"picus/internal/llm"
+	"picus/internal/notify"
 	"picus/internal/telemetry"
 )
 
@@ -43,12 +43,22 @@ type TelemetryReader interface {
 	Register(r *httpapi.Router)
 }
 
+// PolicyHistory streams historical evidence without exposing incident storage.
+type PolicyHistory interface {
+	PolicyHistory(ctx context.Context, start, end time.Time, limit int, includeSources bool, visit func(incidents.PolicyAlert, bool)) (int, error)
+}
+
+type PolicyNotifications interface {
+	PolicyChannels(ctx context.Context) (notify.PolicyChannels, error)
+}
+
 // Deps bundles external dependencies injected by cmd/picus/main.go.
 type Deps struct {
-	Pool       *pgxpool.Pool
-	Models     Models
-	Telemetry  TelemetryReader
-	CatalogDir string
+	History       PolicyHistory
+	Notifications PolicyNotifications
+	Models        Models
+	Telemetry     TelemetryReader
+	CatalogDir    string
 }
 
 // Service implements the unified DSL Copilot HTTP module and MCP tools provider.
@@ -57,10 +67,6 @@ type Service struct {
 	log     *slog.Logger
 	now     func() time.Time
 	readAPI http.Handler
-
-	// Optional test hooks overriding DB reads when Pool is nil.
-	alertLoader   func(ctx context.Context, lookbackDays int) ([]replayedAlert, error)
-	channelLoader func(ctx context.Context) ([]string, error)
 }
 
 // New constructs a read-only DSL Copilot service.
@@ -73,6 +79,12 @@ func New(deps Deps, log *slog.Logger) *Service {
 	}
 	if isNilInterface(deps.Telemetry) {
 		deps.Telemetry = nil
+	}
+	if isNilInterface(deps.History) {
+		deps.History = nil
+	}
+	if isNilInterface(deps.Notifications) {
+		deps.Notifications = nil
 	}
 	s := &Service{
 		deps: deps,

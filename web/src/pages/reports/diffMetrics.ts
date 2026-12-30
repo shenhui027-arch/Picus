@@ -3,6 +3,7 @@ import { formatMetricValue, formatRelativePercent, formatChangeAmount } from './
 import type {
   BlockChange,
   ChartBlockData,
+  ChartSeries,
   ComparisonBlockData,
   HeaderDiff,
   Interpolation,
@@ -46,6 +47,8 @@ const unitScales: Record<string, UnitScale> = {
   个: { dimension: 'count', factor: 1 },
   ratio: { dimension: 'ratio', factor: 1 },
   '%': { dimension: 'ratio', factor: 0.01 },
+  pct: { dimension: 'ratio', factor: 0.01 },
+  percent: { dimension: 'ratio', factor: 0.01 },
   ns: { dimension: 'time', factor: 1e-9 },
   'µs': { dimension: 'time', factor: 1e-6 },
   us: { dimension: 'time', factor: 1e-6 },
@@ -112,14 +115,16 @@ function convertToTargetUnit(
   return { value, unit: t, comparable: false };
 }
 
-function numericFromField(field: ResolvedField | undefined): { value: number | null; unit?: string } {
-  if (!field || field.state === 'missing') return { value: null };
-  const rawVal = field.original_value !== undefined ? field.original_value : field.value;
-  const rawUnit = field.original_unit || field.unit;
-  if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
-    return { value: rawVal, unit: rawUnit };
+type MetricField = Pick<ResolvedField, 'value' | 'unit' | 'original_value' | 'original_unit'> & { state?: string };
+
+// Export projections and older snapshots may only carry the displayed pair.
+function numericFromField(field: MetricField | undefined, fallbackUnit?: string): { value: number | null; unit?: string } {
+  if (!field || field.state === 'missing' || field.value == null) return { value: null };
+  if (field.original_unit && typeof field.original_value === 'number' && Number.isFinite(field.original_value)) {
+    return { value: field.original_value, unit: field.original_unit };
   }
-  return { value: null, unit: rawUnit };
+  const value = typeof field.value === 'number' && Number.isFinite(field.value) ? field.value : null;
+  return { value, unit: field.unit || fallbackUnit };
 }
 
 function compareNumericValues(
@@ -155,9 +160,10 @@ function compareNumericValues(
     };
   }
 
-  const targetUnit = (afterUnit || beforeUnit || '').trim() || undefined;
+  const targetUnit = afterUnit?.trim() || undefined;
   const conv = convertToTargetUnit(beforeVal, beforeUnit, targetUnit);
-  if (!conv.comparable) {
+  const delta = afterVal - conv.value;
+  if (!conv.comparable || !Number.isFinite(delta)) {
     return {
       beforeText,
       afterText,
@@ -167,7 +173,6 @@ function compareNumericValues(
     };
   }
 
-  const delta = afterVal - conv.value;
   const eps = Math.max(Math.abs(conv.value), Math.abs(afterVal), 1) * 1e-9;
   if (Math.abs(delta) <= eps) {
     return null;
@@ -230,12 +235,32 @@ export function extractHeaderMetricDeltas(
   return deltas.slice(0, 8);
 }
 
-function latestSeriesPoint(points: [number, number | null][]): number | null {
-  for (let i = points.length - 1; i >= 0; i -= 1) {
-    const v = points[i]?.[1];
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
+function seriesUnit(series: ChartSeries, chart: ChartBlockData) {
+  return series.unit || chart.axis_units?.[series.axis ?? 0] || chart.unit;
+}
+
+function seriesByLabel(chart: ChartBlockData) {
+  return new Map((chart.series ?? []).map((series, index) => {
+    const label = series.label || String(index);
+    // Older dual-axis charts append the current display unit to the label.
+    const suffix = chart.axis_units && ' (' + seriesUnit(series, chart) + ')';
+    const name = suffix && label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
+    return [`${series.axis ?? 0}:${name}`, series] as const;
+  }));
+}
+
+function latestSeriesPoint(series: ChartSeries | undefined, chart: ChartBlockData) {
+  if (!series?.points) return { value: null };
+  for (let i = series.points.length - 1; i >= 0; i -= 1) {
+    const point = series.points[i];
+    if (!Number.isFinite(point?.[1])) continue;
+    const raw = series.original_points?.[i];
+    return numericFromField({
+      value: point[1], unit: seriesUnit(series, chart),
+      original_value: raw?.[0] === point[0] ? raw[1] : undefined, original_unit: series.original_unit,
+    });
   }
-  return null;
+  return { value: null };
 }
 
 function extractInterpolationDeltas(
@@ -396,12 +421,9 @@ export function extractBlockMetricDeltas(
       for (const key of new Set([...bMap.keys(), ...aMap.keys()])) {
         const b = bMap.get(key);
         const a = aMap.get(key);
-        const diff = compareNumericValues(
-          b ? b.value : null,
-          b?.unit || bData.unit,
-          a ? a.value : null,
-          a?.unit || aData.unit,
-        );
+        const left = numericFromField(b, bData.unit);
+        const right = numericFromField(a, aData.unit);
+        const diff = compareNumericValues(left.value, left.unit, right.value, right.unit);
         if (diff) {
           const label = a?.series ? `${a.label} (${a.series})` : a?.label || b?.label || key;
           deltas.push({ key, label, ...diff });
@@ -416,12 +438,9 @@ export function extractBlockMetricDeltas(
       for (const key of new Set([...bMap.keys(), ...aMap.keys()])) {
         const b = bMap.get(key);
         const a = aMap.get(key);
-        const diff = compareNumericValues(
-          b ? b.value : null,
-          b?.unit || bData.unit,
-          a ? a.value : null,
-          a?.unit || aData.unit,
-        );
+        const left = numericFromField(b, bData.unit);
+        const right = numericFromField(a, aData.unit);
+        const diff = compareNumericValues(left.value, left.unit, right.value, right.unit);
         if (diff) {
           const sliceKey = a?.key || b?.key;
           const label = sliceKey
@@ -432,16 +451,15 @@ export function extractBlockMetricDeltas(
       }
     }
     if ((bData.series?.length ?? 0) > 0 || (aData.series?.length ?? 0) > 0) {
-      const bMap = new Map((bData.series ?? []).map((s, idx) => [s.label || String(idx), s]));
-      const aMap = new Map((aData.series ?? []).map((s, idx) => [s.label || String(idx), s]));
+      const bMap = seriesByLabel(bData);
+      const aMap = seriesByLabel(aData);
       for (const key of new Set([...bMap.keys(), ...aMap.keys()])) {
         const b = bMap.get(key);
         const a = aMap.get(key);
+        const left = latestSeriesPoint(b, bData);
+        const right = latestSeriesPoint(a, aData);
         const diff = compareNumericValues(
-          b ? latestSeriesPoint(b.points) : null,
-          b?.original_unit || b?.unit || bData.unit,
-          a ? latestSeriesPoint(a.points) : null,
-          a?.original_unit || a?.unit || aData.unit,
+          left.value, left.unit, right.value, right.unit,
           normalizePolarity(a?.polarity ?? b?.polarity),
         );
         if (diff) deltas.push({ key: `series-${key}`, label: a?.label || b?.label || key, ...diff });

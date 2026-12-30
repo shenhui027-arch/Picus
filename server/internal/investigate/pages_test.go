@@ -485,6 +485,13 @@ func TestPageStepEvidenceState(t *testing.T) {
 		want string
 	}{
 		{"structured verdict from full result", agent.Step{Concluded: true, Result: "localized conclusion", FullResult: `{"verdict":"no_anomaly"}`}, "normal"},
+		{"baseline is not a fault sample", agent.Step{Result: `{"sampling":{"normal":40}}`}, "unknown"},
+		{"incomplete fault window", agent.Step{Result: `{"sampling":{"fault_known":8,"slow_threshold_ms":40},"budget":{"incomplete":["late"]}}`}, "unknown"},
+		{"confirmed sample", agent.Step{Result: `{"sampling":{"fault_known":2,"slow_threshold_ms":40}}`}, "normal"},
+		{"unknown request", agent.Step{Result: `{"sampling":{"fault_known":2,"fault_unknown":1,"slow_threshold_ms":40}}`}, "unknown"},
+		{"confirmed error despite partial scan", agent.Step{Result: `{"sampling":{"failed":1},"incomplete":["late"]}`}, "abnormal"},
+		{"old conflicting scope", agent.Step{Result: `{"ambiguous_scope":[{"service":"shop"}],"sampling":{"failed":1}}`}, "unknown"},
+		{"unverified scope", agent.Step{Result: `{"scope_unverified":true,"verdict":"candidates","candidates":[{"id":"C1"}]}`}, "unknown"},
 		{"candidate observations", agent.Step{Result: `{"verdict":"candidates","candidates":[{"id":"C1"}]}`}, "abnormal"},
 		{"nested health status", agent.Step{Result: `{"services":[{"status":"degraded"},{"status":"ok"}]}`}, "abnormal"},
 		{"service status counts", agent.Step{Result: `{"status_counts":{"ok":2,"down":0}}`}, "normal"},
@@ -1065,6 +1072,7 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 				points[i] = [2]any{start.Unix() + int64(i)*15, fmt.Sprint(i)}
 			}
 			matrix = append(matrix, map[string]any{"metric": map[string]string{"service": "checkout"}, "values": points})
+			matrix = append(matrix, map[string]any{"metric": map[string]string{"service": "sparse"}, "values": [][2]any{points[0], points[len(points)-1]}})
 		} else {
 			matrix = []any{}
 		}
@@ -1138,6 +1146,17 @@ func TestReportPageFetchesAndFreezesCitedPrometheusSamples(t *testing.T) {
 	points := line["points"].([]any)
 	if len(points) != 204 || points[203].([]any)[1] != float64(203) {
 		t.Fatalf("frozen points = %d, want 204 with last value 203", len(points))
+	}
+	var chart struct{ Series []telemetry.RangeSeries }
+	raw, _ := json.Marshal(plotted[0].Data)
+	if err := json.Unmarshal(raw, &chart); err != nil || len(chart.Series) != 2 {
+		t.Fatalf("missing frozen series: %v", err)
+	}
+	full, sparse := chart.Series[0], chart.Series[1]
+	want := [2]float64{float64(start.UnixMilli() + 15000), float64(end.UnixMilli() - 15000)}
+	if full.Coverage == nil || full.Coverage.Gaps == nil || full.Coverage.Partial ||
+		sparse.StepMS != 15000 || sparse.Coverage == nil || !sparse.Coverage.Partial || !slices.Equal(sparse.Coverage.Gaps, [][2]float64{want}) {
+		t.Fatalf("replayed coverage: continuous=%+v, sparse=%+v", full.Coverage, sparse.Coverage)
 	}
 }
 

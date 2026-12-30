@@ -1,6 +1,7 @@
-import { isRedactedLogRecord, isStructuredLogSource, logRecordKey } from '../telemetry/logExplore';
+import { hostLogQuery } from '../telemetry/links';
+import { isRedactedLogRecord, isStructuredLogSource, logRecordKey, scopedLokiQuery } from '../telemetry/logExplore';
 import { splitQuery } from '../telemetry/logqlFacets';
-import type { LogRecordRef } from '../telemetry/logsApi';
+import type { LogRecordRef, LokiLogQuery } from '../telemetry/logsApi';
 import {
   appendWindow, asRecord, escapeRegex, makeSourceLink, parseTimestampMs, readString, recordedText, resolveWindow, stripStepHeader,
   type ArgsRecord, type SourceLink,
@@ -145,6 +146,11 @@ export function recordedLogs(tool: string, text: string, original?: unknown) {
 }
 
 export function deriveLogQuery(args: ArgsRecord, serviceLabel: string | null): string | null {
+  const request = deriveLokiRequest(args, serviceLabel);
+  return typeof request === 'string' ? request : request?.query ?? null;
+}
+
+function deriveLokiRequest(args: ArgsRecord, serviceLabel: string | null): LokiLogQuery | null {
   const direct = readString(args, 'query', 'logql', 'q', 'selector');
   if (direct) return direct;
   if (!serviceLabel) return null;
@@ -162,7 +168,7 @@ export function deriveLogQuery(args: ArgsRecord, serviceLabel: string | null): s
     }
   }
   const host = readString(args, 'host');
-  if (host) return `{${serviceLabel}=~".+"} | host_name=${JSON.stringify(host)}`;
+  if (host) return scopedLokiQuery(hostLogQuery(host, serviceLabel));
   return args.all === true ? `{${serviceLabel}=~".+"}` : null;
 }
 
@@ -250,9 +256,10 @@ export function logReplayLink(tool: string, args: ArgsRecord, at: string, servic
   if (tool === 'query_logs' || tool === 'search_logs' || tool === 'get_log_record') return null;
   const kind = readString(args, 'source_kind', 'source')?.toLowerCase();
   if (kind && kind !== 'loki') return null;
-  const query = deriveLogQuery(args, serviceLabel);
-  if (!query) return null;
-  const params = new URLSearchParams({ tab: 'logs', q: query });
+  const request = deriveLokiRequest(args, serviceLabel);
+  if (!request) return null;
+  const params = new URLSearchParams({ tab: 'logs', q: typeof request === 'string' ? request : request.query });
+  if (typeof request !== 'string') params.set('loki_host_scope', request.loki_host_scope);
   const dropped: string[] = [];
   // Samples use the referenced template's window and have no call-relative default.
   const defaultMinutes = tool === 'log_samples' ? null : tool === 'log_overview' ? 30 : 60;

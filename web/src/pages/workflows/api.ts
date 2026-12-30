@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiWithStatus } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
+import type { DeliveryState } from '../notify/api';
 import type { Coded } from '../../lib/coded';
 
 export type TriggerType = 'manual' | 'incident' | 'schedule';
@@ -38,8 +39,16 @@ export interface PageBinding { ref: string; pick?: string }
 export interface PageConfig { template_key: string; bindings: Record<string, PageBinding> }
 /** `channel_id` 0 is every enabled channel. */
 export interface NotifyConfig { channel_id: number; title: string; text: string }
-/** `device_id` is a device, or a string holding one reference that resolves to one. */
-export interface ProposeConfig { action: string; device_id: number | string; params: Record<string, string>; reason: string }
+/** Catalog actions target a device or a reference to one. MCP proposals target a write tool. */
+export interface ProposeConfig {
+  action: string;
+  device_id?: number | string;
+  params?: Record<string, string>;
+  mcp_tool?: string;
+  /** Omitted for viewers, whose reason is also empty. */
+  mcp_arguments?: Record<string, unknown>;
+  reason: string;
+}
 export interface WaitConfig { seconds: number }
 
 export interface RetryPolicy {
@@ -314,13 +323,27 @@ export function useRuns(id: number | null, open: boolean, page: number) {
   });
 }
 
-/** One run with its steps; polled every 2 s until it ends. */
+export function stepDeliveries(step: RunStep | undefined): DeliveryState[] {
+  if (step?.type !== 'notify') return [];
+  const deliveries = (step.output as { deliveries?: unknown } | null)?.deliveries;
+  return Array.isArray(deliveries) ? deliveries : [];
+}
+
+/** A send can outlive the run. Its claim lasts 70 s, including the receipt write. */
+export function runPollInterval(run: Run | undefined): number | false {
+  if (runActive(run?.status)) return 2000;
+  if (!run?.finished_at) return false;
+  const age = Date.now() - Date.parse(run.finished_at);
+  if (!(age >= 0 && age < 70_000)) return false;
+  return run.steps?.some(step => stepDeliveries(step).some(d => d.error_code === 'notify.delivery_unknown')) ? 5000 : false;
+}
+
 export function useRun(id: number, runID: number) {
   return useQuery({
     queryKey: ['workflows', 'run', id, runID],
     queryFn: () => api<Run>(`/workflows/${id}/runs/${runID}`),
     retry: false,
-    refetchInterval: query => (runActive(query.state.data?.status) ? 2000 : false),
+    refetchInterval: query => runPollInterval(query.state.data),
   });
 }
 

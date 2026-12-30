@@ -85,6 +85,7 @@ type uiRecord struct {
 	Data       map[string]any   `json:"data,omitempty"`
 }
 type uiPanel struct {
+	messageID int64
 	step      agent.Step
 	args      uiRecord
 	evidence  uiPresentation
@@ -228,6 +229,7 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 	// Old steps could contain unreferenced definitions, malformed graphs or an
 	// empty template. Publish only figures in a valid tree, in its reading order.
 	for i := range panels {
+		panels[i].messageID = message
 		panels[i].prepareReport()
 	}
 	return panels, nil

@@ -46,6 +46,17 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 	"repo_versions", "trace_versions", "version_commits", "commit_detail",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
+// Old recordings do not carry an Observation tag. A named environment that
+// could not be verified is context only, even when the result has rows.
+func unverifiedRCAScope(source agent.Step) bool {
+	switch source.Name {
+	case "get_rca_candidates", "service_anomalies", "trace_error_summary", "log_overview", "log_samples":
+		var result map[string]any
+		return json.Unmarshal([]byte(source.ResultContent()), &result) == nil && unverifiedEvidenceScope(result)
+	}
+	return false
+}
+
 // observes reports whether source, the call a finding traces back to, observed the system this
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 // A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
@@ -62,6 +73,43 @@ func observes(source agent.Step) bool {
 		return measured
 	}
 	raw := strings.TrimSpace(source.ResultContent())
+	if source.Name == "query_apm" {
+		// Capabilities and rule templates describe what can be queried, even
+		// when they carry the service and window. Older records may retain
+		// the structured view only in the result.
+		var apm struct{ View string }
+		if json.Unmarshal(source.Arguments, &apm) != nil || apm.View == "" {
+			_ = json.Unmarshal([]byte(raw), &apm)
+		}
+		if apm.View == "capabilities" || apm.View == "alert-templates" {
+			return false
+		}
+	}
+	if source.Name == "trace_error_summary" || source.Name == "service_anomalies" {
+		// Older replays may have no Observation. Require the archived payload
+		// to establish that an object in the target scope was actually judged.
+		var result map[string]any
+		if json.Unmarshal([]byte(raw), &result) != nil || unverifiedEvidenceScope(result) {
+			return false
+		}
+		if source.Name == "trace_error_summary" {
+			if _, ok := result["sampling"].(map[string]any); !ok {
+				return false
+			}
+		} else {
+			// Only anomalous edges and observed state changes are listed.
+			for _, key := range []string{"edges", "changes"} {
+				if rows, _ := result[key].([]any); len(rows) > 0 {
+					return true
+				}
+			}
+		}
+		state := evidenceResultState(result)
+		return state == "normal" || state == "abnormal"
+	}
+	if unverifiedRCAScope(source) {
+		return false
+	}
 	switch raw {
 	case "":
 		// Short step listings omit the archive, but keep the observed conclusion or preview.
@@ -231,6 +279,8 @@ func tidy(in submission, objects map[string]string) (out submission, cut []strin
 	out.Conclusion = strings.TrimSpace(in.Conclusion)
 	if out.Conclusion == conclusionNoFault {
 		out.RootCause = ""
+	} else {
+		out.NoFault = ""
 	}
 	out.Candidate = strings.TrimSpace(in.Candidate)
 	if object := objects[out.Candidate]; out.Candidate != "" && object != "" {
@@ -314,10 +364,10 @@ func waivableRootCause(args json.RawMessage) bool {
 	return ok && strings.TrimSpace(in.Conclusion) == conclusionRootCause
 }
 
-func checkWithWaiver(args json.RawMessage, steps []agent.Step, limits agent.Limits) error {
-	problems := draftProblems(args, steps)
+func (b Setup) checkWithWaiver(args json.RawMessage, steps []agent.Step) error {
+	problems := b.draftProblems(args, steps)
 	if slices.ContainsFunc(problems, func(p draftProblem) bool { return waivableProblems[p.Code] }) &&
-		waivableRootCause(args) && waiverDue(args, steps, limits) {
+		waivableRootCause(args) && waiverDue(args, steps, b.Limits) {
 		problems = slices.DeleteFunc(problems, func(p draftProblem) bool { return waivableProblems[p.Code] })
 	}
 	if len(problems) != 0 {
@@ -484,6 +534,10 @@ func submissionProblemsText(args json.RawMessage, problems []draftProblem) strin
 }
 
 func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
+	return Setup{}.draftProblems(args, steps)
+}
+
+func (b Setup) draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	raw, ok := decodeSubmission(args)
 	if !ok {
 		return []draftProblem{{Code: "args_not_object"}}
@@ -501,21 +555,6 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		}
 		if len(in.Evidence) == 0 {
 			problems = append(problems, draftProblem{Code: "root_cause_no_evidence"})
-		}
-		// An instance of the candidate must be one this run saw, not a guess.
-		if at := instanceOf(in.Object, objects[in.Candidate]); in.Candidate != "" && at != "" {
-			host, _, _ := strings.Cut(at, ":")
-			// The host as a whole name: node-1 is not seen in node-10.
-			named := regexp.MustCompile(`(^|[^A-Za-z0-9._-])` + regexp.QuoteMeta(host) + `($|[^A-Za-z0-9_-]|\.[^A-Za-z0-9])`)
-			if !slices.ContainsFunc(steps, func(s agent.Step) bool {
-				if s.Kind != agent.StepTool || s.Status != agent.StepOK || !named.MatchString(s.Result+"\n"+s.FullResult) {
-					return false
-				}
-				source, _ := origin(s, byRef)
-				return source.Observation != agent.ObservationNotFound
-			}) {
-				problems = append(problems, draftProblem{Code: "object_unseen", Params: map[string]any{"object": in.Object}})
-			}
 		}
 	case conclusionNoFault:
 		if strings.TrimSpace(in.NoFault) == "" {
@@ -557,6 +596,8 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 	}
 
 	var unknown []string
+	scope := b.ReportEvidenceScope(Report{Object: in.Object, NoFault: in.NoFault,
+		WindowStart: windowTime(in.WindowStart), WindowEnd: windowTime(in.WindowEnd)}, steps)
 	onlyReferences := len(in.Evidence) > 0
 	observed := false
 	scopeLimited := false
@@ -572,10 +613,10 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if !reference(source.Name) {
 			onlyReferences = false
 		}
-		if !observed && traced && observes(source) {
-			observed = true
+		if !observed && traced {
+			observed, _ = scope.Supports(source)
 		}
-		if traced && source.Observation == agent.ObservationAmbiguousScope {
+		if traced && (source.Observation == agent.ObservationAmbiguousScope || unverifiedRCAScope(source)) {
 			scopeLimited = true
 		}
 		if traced && source.Observation == agent.ObservationNotFound {
@@ -584,6 +625,9 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		if id, ok := foreignID(e.Finding, step, steps, byRef); !ok {
 			problems = append(problems, draftProblem{Code: "evidence_id_unseen", Params: map[string]any{"index": i + 1, "id": id, "ref": e.Ref}})
 		}
+	}
+	if in.Conclusion == conclusionRootCause && scope.instance != "" && !observed {
+		problems = append(problems, draftProblem{Code: "object_unseen", Params: map[string]any{"object": in.Object}})
 	}
 	if in.Conclusion == conclusionNoFault && len(in.Evidence) > 0 && !observed {
 		problems = append(problems, draftProblem{Code: "no_fault_unobserved"})

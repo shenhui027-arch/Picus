@@ -18,7 +18,37 @@ const (
 	maxTopUsers      = 10
 )
 
+type usageCoverage struct {
+	UsageCounts
+	ReportedRatio *float64 `json:"reported_ratio"`
+}
+
+func (c UsageCounts) coverage() usageCoverage {
+	return usageCoverage{c, ratioPtr(c.ReportedCalls, c.ReportedCalls+c.MissingCalls)}
+}
+
+// Each new model step records all attempts, including retries. Old steps and
+// compactions have only one observable subtotal, with no historical estimate.
+// Never charge a running step as missing while its stream is still in flight.
+const stepCoverageSQL = `
+	COALESCE(sum(COALESCE((st.context_parts #>> '{usage_coverage,reported_calls}')::bigint,
+	    CASE WHEN st.input_tokens > 0 THEN 1 ELSE 0 END)) FILTER (WHERE st.status <> 'running'), 0)::bigint AS reported_calls,
+	COALESCE(sum(COALESCE((st.context_parts #>> '{usage_coverage,missing_calls}')::bigint,
+	    CASE WHEN st.input_tokens > 0 THEN 0 ELSE 1 END)) FILTER (WHERE st.status <> 'running'), 0)::bigint AS missing_calls,
+	COALESCE(sum((st.context_parts #>> '{usage_coverage,estimated_input_tokens}')::bigint)
+	    FILTER (WHERE st.status <> 'running'), 0)::bigint AS estimated_input_tokens`
+
+// Both historical columns defaulted to zero. Only two positive counts prove
+// complete reporting on a compaction that predates the explicit flag.
+const compactionReportedSQL = `COALESCE(c.usage_complete, c.input_tokens > 0 AND c.output_tokens > 0)`
+
+const compactionCoverageSQL = `
+	count(*) FILTER (WHERE ` + compactionReportedSQL + `) AS reported_calls,
+	count(*) FILTER (WHERE NOT ` + compactionReportedSQL + `) AS missing_calls`
+
 type usageTotals struct {
+	UsageCoverage usageCoverage `json:"usage_coverage"`
+
 	Runs          int64    `json:"runs"`
 	Calls         int64    `json:"calls"`
 	Errors        int64    `json:"errors"`
@@ -192,9 +222,10 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 	}
 
 	var totRepCacheRead, totRepInput int64
+	var counts UsageCounts
 	err := s.pool.QueryRow(ctx, `
 		WITH step_tot AS (
-		  SELECT count(*) AS calls,
+		  SELECT `+stepCoverageSQL+`, count(*) AS calls,
 		         count(*) FILTER (WHERE st.status = 'error') AS errors,
 		         COALESCE(sum(st.retries), 0)::bigint AS retries,
 		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
@@ -219,7 +250,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+winRunFilter+`
 		),
 		cmp_tot AS (
-		  SELECT count(*) AS compactions,
+		  SELECT `+compactionCoverageSQL+`, count(*) AS compactions,
 		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
 		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
 		    FROM assistant_compactions c
@@ -227,6 +258,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		   WHERE c.created_at >= $1 AND c.created_at < $2 AND `+winCmpFilter+`
 		)
 		SELECT rt.runs, st.calls, st.errors, st.retries, rt.limit_hits, ct.compactions,
+		       st.reported_calls + ct.reported_calls, st.missing_calls + ct.missing_calls, st.estimated_input_tokens,
 		       st.uncached_in + ct.input_tokens,
 		       st.cache_read,
 		       st.cache_write,
@@ -243,6 +275,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 	).Scan(
 		&report.Totals.Runs, &report.Totals.Calls, &report.Totals.Errors, &report.Totals.Retries,
 		&report.Totals.LimitHits, &report.Totals.Compactions,
+		&counts.ReportedCalls, &counts.MissingCalls, &counts.EstimatedInputTokens,
 		&report.Totals.Input, &report.Totals.CacheRead, &report.Totals.CacheWrite,
 		&report.Totals.Output, &report.Totals.Thinking,
 		&report.Totals.TotalInput, &report.Totals.TotalOutput,
@@ -252,6 +285,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		return usageReport{}, fmt.Errorf("query llm usage totals: %w", err)
 	}
 	report.Totals.CacheHitRatio = cacheHitRatio(totRepCacheRead, totRepInput)
+	report.Totals.UsageCoverage = counts.coverage()
 
 	kindRows, err := s.pool.Query(ctx, `
 		WITH step_kind AS (

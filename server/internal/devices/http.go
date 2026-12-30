@@ -155,6 +155,7 @@ func (m *Module) Listening() {
 
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/devices", "viewer", m.list)
+	r.Handle("GET /api/v1/devices/inspection-targets", "viewer", m.listInspectionTargets)
 	r.HandleInternal("GET /api/v1/devices/tcp-info", "viewer", m.tcpInfo)
 	r.HandleInternal("GET /api/v1/devices/disk-usage", "viewer", m.diskUsage)
 	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)

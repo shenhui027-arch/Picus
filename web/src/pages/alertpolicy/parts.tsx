@@ -2,7 +2,7 @@ import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
-import type { ChannelName, Matcher, MatchOp } from './api';
+import type { ChannelList, Matcher, MatchOp } from './api';
 
 export const ops: MatchOp[] = ['=', '!=', '=~', '!~'];
 const opSign: Record<MatchOp, string> = { '=': '=', '!=': '≠', '=~': '=~', '!~': '!~' };
@@ -162,7 +162,7 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
   value: string[];
   onMode: (mode: ChannelMode) => void;
   onChange: (value: string[]) => void;
-  channels: ChannelName[];
+  channels: ChannelList;
   inheritable: boolean;
   inheritedText?: string;
   disabled?: boolean;
@@ -171,7 +171,8 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
   const sep = i18n.language.startsWith('en') ? ', ' : '、';
   const modes: ChannelMode[] = inheritable ? ['inherit', 'pick', 'none'] : ['pick', 'none'];
   const all = value.includes('*');
-  const missing = value.filter(v => v !== '*' && !channels.some(c => c.name === v));
+  const list = typeof channels === 'object' ? channels : undefined;
+  const unlisted = value.filter(v => v !== '*' && !list?.items.some(c => c.name === v));
   return (
     <div className="flex flex-col gap-2">
       <ToggleChips single disabled={disabled} aria-label={t('policy.channels')} value={[mode]} onChange={([m]) => onMode(m)}
@@ -181,12 +182,15 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
         <div className="ui-reveal flex flex-col gap-1.5 rounded-lg border border-line bg-panel/50 p-2.5">
           <ToggleChips disabled={disabled} aria-label={t('policy.channels')} value={all ? ['*'] : value}
             onChange={next => onChange(next.includes('*') && !all ? ['*'] : next.filter(v => v !== '*'))}
-            options={[{ value: '*', label: t('channels.all') }, ...channels.map(c => ({
+            options={[{ value: '*', label: t('channels.all') }, ...(list?.items ?? []).map(c => ({
               value: c.name,
-              label: <span className={cx(!c.enabled && 'text-dim line-through')}>{c.name}</span>,
-            })), ...missing.map(name => ({ value: name, label: <span className="text-bad">{name}</span> }))]} />
-          {missing.length > 0 && <p className="m-0 text-xs text-bad">{t('channels.missing', { names: missing.join(sep) })}</p>}
-          {channels.length === 0 && <p className="m-0 text-xs text-dim">{t('channels.empty')}</p>}
+              label: <span className={cx(!c.enabled && 'text-dim')}>{c.name}{!c.enabled && <> · {t('channels.disabled')}</>}</span>,
+            })), ...unlisted.map(name => ({ value: name, label: <span className={list?.complete ? 'text-bad' : 'text-warn'}>{name}</span> }))]} />
+          {channels === 'pending' && <p className="m-0 text-xs text-muted">{t('load.loading')}</p>}
+          {channels === 'error' && <p className="m-0 text-xs text-warn">{t('channels.status.unknown')}</p>}
+          {list && !list.complete && <p className="m-0 text-xs text-warn">{t('channels.incomplete')}</p>}
+          {list?.complete && unlisted.length > 0 && <p className="m-0 text-xs text-bad">{t('channels.missing', { names: unlisted.join(sep) })}</p>}
+          {list?.complete && list.items.length === 0 && <p className="m-0 text-xs text-dim">{t('channels.empty')}</p>}
         </div>
       )}
     </div>
@@ -194,20 +198,30 @@ export function ChannelPicker({ mode, value, onMode, onChange, channels, inherit
 }
 
 /** The channels a list names, with `*` spelled out. */
-export function ChannelChips({ names, channels, dim }: { names: string[]; channels: ChannelName[]; dim?: boolean }) {
+export function ChannelChips({ names, channels, dim }: { names: string[]; channels: ChannelList; dim?: boolean }) {
   const { t } = useTranslation('alertpolicy');
   if (names.length === 0) return <span className="text-xs text-dim">{t('channels.none')}</span>;
+  const list = typeof channels === 'object' ? channels : undefined;
   return (
-    <span className="inline-flex flex-wrap gap-1">
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
       {names.map(n => {
-        const known = n === '*' || channels.some(c => c.name === n);
+        const channel = list?.items.find(c => c.name === n);
+        const unlisted = list && n !== '*' && !channel;
+        const missing = unlisted && list?.complete;
         return (
-          <span key={n} className={cx('inline-flex h-[22px] items-center rounded-md border px-1.5 text-[11.5px]',
-            !known ? 'border-bad-line text-bad-text' : dim ? 'border-line text-muted' : 'border-line-strong text-fg')}>
+          <span key={n} className={cx('min-h-[22px] rounded-md border px-1.5 text-[11.5px] leading-5 [overflow-wrap:anywhere]',
+            missing ? 'border-bad-line text-bad-text' : unlisted || channel?.enabled === false ? 'border-warn/40 text-warn' : dim ? 'border-line text-muted' : 'border-line-strong text-fg')}>
             {n === '*' ? t('channels.all') : n}
+            {unlisted && <> · {t(missing ? 'channels.notFound' : 'ai.sample.unknown')}</>}
+            {channel?.enabled === false && <> · {t('channels.disabled')}</>}
           </span>
         );
       })}
+      {channels === 'pending' && <span className="text-xs text-muted">{t('load.loading')}</span>}
+      {channels === 'error' && <span className="text-xs text-warn">{t('channels.status.unknown')}</span>}
+      {list && names.includes('*') && (!list.complete || !list.items.some(c => c.enabled)) && (
+        <span className="text-xs text-warn">{t(!list.complete ? 'channels.incomplete' : list.items.length ? 'channels.status.disabled' : 'channels.status.empty')}</span>
+      )}
     </span>
   );
 }

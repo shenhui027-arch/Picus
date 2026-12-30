@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -14,8 +15,44 @@ import (
 
 // RangeSeries is the console's series format, with [Unix milliseconds, value or null] samples.
 type RangeSeries struct {
-	Labels map[string]string `json:"labels"`
-	Points [][2]any          `json:"points"`
+	Labels   map[string]string `json:"labels"`
+	Points   [][2]any          `json:"points"`
+	StepMS   int64             `json:"step_ms,omitempty"`
+	Sampling string            `json:"sampling,omitempty"`
+	Coverage *SeriesCoverage   `json:"coverage,omitempty"`
+}
+
+// SeriesCoverage uses Unix milliseconds. Gaps contain the first and last
+// missing evaluations, inclusive. An empty list proves continuity before
+// display sampling. A missing list means that continuity is unknown.
+type SeriesCoverage struct {
+	Queried  [2]float64   `json:"queried"`
+	Observed [2]float64   `json:"observed"`
+	Partial  bool         `json:"partial"`
+	Gaps     [][2]float64 `json:"gaps,omitzero"`
+}
+
+// MeasureSeriesCoverage requires ordered, non-null timestamps from the raw
+// series. It never derives a cadence from the distance between observations.
+func MeasureSeriesCoverage(window [2]float64, step float64, observed []float64) *SeriesCoverage {
+	if len(observed) == 0 || step <= 0 {
+		return nil
+	}
+	c := &SeriesCoverage{Queried: window, Observed: [2]float64{observed[0], observed[len(observed)-1]}, Gaps: [][2]float64{}}
+	next := window[0]
+	for _, at := range observed {
+		if at > next {
+			last := next + (math.Ceil((at-next)/step)-1)*step
+			c.Gaps = append(c.Gaps, [2]float64{next, last})
+		}
+		next = at + step
+	}
+	if next <= window[1] {
+		last := next + math.Floor((window[1]-next)/step)*step
+		c.Gaps = append(c.Gaps, [2]float64{next, last})
+	}
+	c.Partial = len(c.Gaps) > 0
+	return c
 }
 
 // ErrSensitiveSnapshot must abort the entire panel, even when another query succeeded.
@@ -65,9 +102,9 @@ func (m *Module) SnapshotReader(user auth.User) (SnapshotReader, error) {
 			if series == nil || len(series.Histograms) > 0 || len(series.Values) > tr.seconds()/step+1 {
 				return nil, errors.New("数据不符合采样要求，请改用返回数值的聚合查询")
 			}
-			item := RangeSeries{Labels: labelMap(series.Metric), Points: make([][2]any, 0, len(series.Values))}
+			item := RangeSeries{Labels: labelMap(series.Metric), Points: make([][2]any, 0, len(series.Values)), StepMS: int64(step) * 1000}
 			var previous int64
-			hasValue := false
+			observed := make([]float64, 0, len(series.Values))
 			for _, sample := range series.Values {
 				ms := int64(sample.Timestamp)
 				if ms < start*1000 || ms > end*1000 || ms <= previous {
@@ -75,10 +112,13 @@ func (m *Module) SnapshotReader(user auth.User) (SnapshotReader, error) {
 				}
 				previous = ms
 				value := nullable(float64(sample.Value))
-				hasValue = hasValue || value != nil
+				if value != nil {
+					observed = append(observed, float64(ms))
+				}
 				item.Points = append(item.Points, [2]any{ms, value})
 			}
-			if !hasValue {
+			item.Coverage = MeasureSeriesCoverage([2]float64{float64(start * 1000), float64(end * 1000)}, float64(item.StepMS), observed)
+			if item.Coverage == nil {
 				return nil, errors.New("序列没有有效样本，请核对查询和时间范围")
 			}
 			for name, value := range item.Labels {

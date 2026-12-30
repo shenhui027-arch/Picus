@@ -6,9 +6,10 @@ import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../lib/api';
+import notify from '../../locales/en/notify.json';
 import en from '../../locales/en/workflows.json';
 import { Button, StaleStrip, TooltipProvider } from '../../ui';
-import type { Definition, Workflow } from './api';
+import { runPollInterval, type Definition, type Run, type Workflow } from './api';
 import { sameRevision } from './model';
 import { EditorPage } from './Editor';
 import { useHistoryStack } from './history';
@@ -17,7 +18,7 @@ import { RunDialog } from './runs';
 
 const { start, cancel, refetch, state, editor } = vi.hoisted(() => ({
   editor: { isError: false, isFetchedAfterMount: true },
-  start: vi.fn(), cancel: vi.fn(), refetch: vi.fn(), state: { isError: false, isFetchedAfterMount: true },
+  start: vi.fn(), cancel: vi.fn(), refetch: vi.fn(), state: { isError: false, isFetchedAfterMount: true, run: undefined as Run | undefined },
 }));
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
@@ -39,7 +40,7 @@ vi.mock('./api', async importOriginal => {
     useCancelRun: () => ({ mutate: cancel }),
     useRun: () => ({
       ...state, refetch, dataUpdatedAt: Date.parse('2026-12-01T09:30:00Z'),
-      data: {
+      data: state.run ?? {
         id: 8, workflow_id: 5, workflow_name: 'Daily check', version: 2, trigger_kind: 'manual',
         status: 'running', created_at: '2026-12-01T09:29:00Z', started_at: '2026-12-01T09:29:00Z',
       },
@@ -47,12 +48,12 @@ vi.mock('./api', async importOriginal => {
   };
 });
 
-async function render(path: string) {
+async function render(path: string, role = 'operator') {
   const i18n = createInstance();
-  await i18n.init({ lng: 'en', resources: { en: { workflows: en } } });
+  await i18n.init({ lng: 'en', resources: { en: { workflows: en, notify } } });
   const client = new QueryClient();
   const definition: Definition = { trigger: { type: 'manual', position: { x: 0, y: 0 } }, steps: [], edges: [] };
-  client.setQueryData(['me'], { role: 'operator' });
+  client.setQueryData(['me'], { role });
   client.setQueryData(['workflows', 'one', 5], { id: 5, name: 'Daily check', version: 3, definition, updated_at: '' });
   client.setQueryData(['workflows', 'version', 5, 2], { version: 2, definition, created_at: '2026-12-01T09:00:00Z' });
   vi.mocked(Button).mockClear();
@@ -80,6 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.isError = false;
   state.isFetchedAfterMount = true;
+  state.run = undefined;
   editor.isError = false;
   editor.isFetchedAfterMount = true;
 });
@@ -127,6 +129,67 @@ it('allows cancellation only after a successful read and offers retry on a faile
   vi.mocked(StaleStrip).mock.calls.at(-1)?.[0].onRetry?.();
   expect(refetch).toHaveBeenCalledOnce();
   expect(cancel).not.toHaveBeenCalled();
+});
+
+it('keeps the approval link but hides the MCP request and private tool output from viewers', async () => {
+  const now = new Date().toISOString();
+  const input = { action: 'mcp.call', mcp_tool: 'mcp_tickets_create', reason: 'reason-marker', mcp_arguments: { title: 'argument-marker' } };
+  state.run = {
+    id: 8, workflow_id: 5, workflow_name: 'Daily check', version: 2, trigger_kind: 'manual', trigger: null, triggered_by: 'ops',
+    status: 'failed', reason_code: '', reason_params: null, created_at: now, started_at: now, finished_at: now,
+    definition: {
+      trigger: { type: 'manual', position: { x: 0, y: 0 } }, edges: [],
+      steps: [{ id: 'p', type: 'propose', name: 'File ticket', position: { x: 200, y: 0 }, config: input }],
+    },
+    steps: [{
+      step_id: 'p', type: 'propose', name: 'File ticket', status: 'failed', reason_code: 'action_failed', reason_params: null,
+      input, output: { request_id: 42, status: 'failed', error_text: 'error-marker', result: { detail: 'result-marker' } },
+      output_truncated: false, started_at: now, finished_at: now,
+    }],
+  };
+  const viewer = await render('/workflows/5/runs/8', 'viewer');
+  expect(viewer.html).toContain('mcp_tickets_create');
+  expect(viewer.html).toContain('/approvals?scope=all&amp;id=42');
+  expect(viewer.button(en.run.edit)).toBeUndefined();
+  const operator = await render('/workflows/5/runs/8');
+  for (const marker of ['argument-marker', 'reason-marker', 'error-marker', 'result-marker']) {
+    expect(viewer.html).not.toContain(marker);
+    expect(operator.html).toContain(marker);
+  }
+});
+
+it('separates canceled deliveries from sent and unconfirmed ones, then stops polling on a late receipt', async () => {
+  const now = new Date().toISOString();
+  const deliveries = [
+    { id: 1, channel: 'Mail', recipient: 'a@example.org', status: 'sent', error: '' },
+    { id: 2, channel: 'Mail', recipient: 'b@example.org', status: 'failed', error: '', error_code: 'notify.delivery_abandoned', error_params: { reason: 'workflow_cancelled' } },
+    { id: 3, channel: 'Ops', recipient: '', status: 'skipped', error: '', error_code: 'notify.delivery_unknown' },
+  ];
+  const run: Run = {
+    id: 8, workflow_id: 5, workflow_name: 'Daily check', version: 2, trigger_kind: 'manual', trigger: null, triggered_by: 'ops',
+    status: 'cancelled', reason_code: 'cancelled', reason_params: null, created_at: now, started_at: now, finished_at: now,
+    definition: {
+      trigger: { type: 'manual', position: { x: 0, y: 0 } }, edges: [],
+      steps: [{ id: 'n', type: 'notify', name: 'Notify', position: { x: 200, y: 0 }, config: { channel_id: 0, title: '', text: '' } }],
+    },
+    steps: [{
+      step_id: 'n', type: 'notify', name: 'Notify', status: 'unknown', reason_code: 'delivery_unknown', reason_params: null,
+      input: null, output: { deliveries }, output_truncated: false, started_at: now, finished_at: now,
+    }],
+  };
+  state.run = run;
+  const { html } = await render('/workflows/5/runs/8');
+  expect(html).toContain(notify.status.sent);
+  expect(html).toContain(notify.stopReason.workflow_cancelled);
+  expect(html).toContain(notify.status.unknown);
+  expect(html).not.toContain(notify.status.skipped);
+  expect(runPollInterval(run)).toBe(5000);
+  expect(runPollInterval({ ...run, finished_at: new Date(Date.now() - 80_000).toISOString() })).toBe(false);
+  deliveries[2] = { id: 3, channel: 'Ops', recipient: '', status: 'sent', error: '' };
+  expect(runPollInterval(run)).toBe(false);
+  const late = await render('/workflows/5/runs/8');
+  expect(late.html).not.toContain(notify.status.unknown);
+  expect(late.html).toContain(en.reason.delivery_unknown);
 });
 
 it('keeps the reviewed inputs visible and blocks a form whose version changed', async () => {

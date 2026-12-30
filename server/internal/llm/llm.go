@@ -120,12 +120,45 @@ type Usage struct {
 	// InputTokens is the whole input, cached parts included.
 	InputTokens  int
 	OutputTokens int
+	// OutputMissing distinguishes an input-only stream from an explicit zero output.
+	// A response without either count has the zero Usage as before.
+	OutputMissing bool `json:"-"`
 	// CacheRead is the part of the input read from the service's prompt cache, CacheWrite the part
 	// written to it, Thinking the part of the output spent thinking. nil: the service did not say,
 	// which is not the same as 0.
 	CacheRead  *int
 	CacheWrite *int
 	Thinking   *int
+}
+
+// HasTokenCounts requires a nonempty input and a reported output, including zero.
+func (u Usage) HasTokenCounts() bool { return u.InputTokens > 0 && !u.OutputMissing }
+
+// A failed stream discards the answer, but the provider can still bill counts
+// received before it failed. Attach just those counts on every return path.
+type streamUsage struct {
+	Usage
+	outputReported bool
+}
+
+func (u *streamUsage) finish(resp *Response) {
+	resp.Usage = u.Usage
+	resp.Usage.OutputMissing = u.InputTokens > 0 && !u.outputReported
+}
+
+// UsageCounts tracks reporting per attempt. Estimates cover only missing input
+// and never contribute to provider token counts or prices.
+type UsageCounts struct {
+	ReportedCalls        int64 `json:"reported_calls"`
+	MissingCalls         int64 `json:"missing_calls"`
+	EstimatedInputTokens int64 `json:"estimated_input_tokens"`
+}
+
+func (c UsageCounts) Plus(other UsageCounts) UsageCounts {
+	c.ReportedCalls += other.ReportedCalls
+	c.MissingCalls += other.MissingCalls
+	c.EstimatedInputTokens += other.EstimatedInputTokens
+	return c
 }
 
 type Response struct {

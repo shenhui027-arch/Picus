@@ -12,12 +12,26 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/changerun"
 	"picus/internal/config"
+	"picus/internal/managed"
+	"picus/internal/mcp"
+	"picus/internal/notify"
+	"picus/internal/terminal"
+	"picus/internal/workflows"
 )
 
 // cliActor names the command line in the audit log.
 const cliActor = "install.sh"
+
+// Register the same transactional revocations for console and offline password resets.
+func registerDelegationHooks(s *auth.Service) {
+	s.OnDelegationRevoked(mcp.RevokeTokensOf, workflows.DisableEnabledBy,
+		actions.WithdrawRequestsOf(changerun.EndRevokedApproval), terminal.VoidWindowsOf,
+		managed.WithdrawDeliveriesOf, notify.StopWorkflowDeliveriesOf)
+}
 
 // usersCommand runs "picus users reset-password <用户名>": for an administrator who can no longer
 // sign in. It sets a random temporary password the user must change at next login and prints it.
@@ -56,7 +70,9 @@ func usersCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "生成临时口令失败：%v\n", err)
 		return 1
 	}
-	disabled, err := auth.NewService(pool).ResetPasswordByName(ctx, cliActor, username, password)
+	service := auth.NewService(pool)
+	registerDelegationHooks(service)
+	disabled, err := service.ResetPasswordByName(ctx, cliActor, username, password)
 	switch {
 	case errors.Is(err, auth.ErrUserNotFound):
 		fmt.Fprintf(stderr, "没有用户 %s\n", username)

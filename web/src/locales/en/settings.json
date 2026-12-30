@@ -30,9 +30,9 @@
     "expiresAt": "Expires at",
     "lastUsed": "Last used",
     "neverUsed": "Never used",
-    "allScopes": "All available scopes",
+    "noScopes": "No scopes granted",
     "scopeSeparator": ", ",
-    "scopeHint": "Leave unchecked to allow reads across all available scopes.",
+    "scopeHint": "Select at least one scope. The token can only read the resources you select.",
     "expiryHint": "Uses your browser’s local time. Maximum 365 days.",
     "scopes": {
       "incidents": "Incidents",
@@ -43,6 +43,7 @@
     "status": {
       "label": "Status",
       "active": "Active",
+      "unusable": "Unusable",
       "expired": "Expired",
       "revoked": "Revoked"
     },
@@ -59,7 +60,7 @@
   },
   "errors": {
     "api_token_name": "The name must contain 1 to 60 characters and no control characters",
-    "api_token_scope": "The resource scope is invalid or repeated",
+    "api_token_scope": "Select at least one valid resource scope and remove any duplicates",
     "api_token_expiry": "The expiration must be within the next 365 days",
     "api_token_not_found": "The token does not exist or has already been revoked"
   },

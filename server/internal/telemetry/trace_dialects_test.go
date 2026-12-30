@@ -273,7 +273,7 @@ func TestRCAQueriesUseCollectorLabelsAndSeconds(t *testing.T) {
 		t.Fatal(err)
 	}
 	trace := m.traceMetricProbe(t.Context(), client, source)
-	for _, q := range activeDialects.Load().rcaQueries(nil, nil, trace, nil) {
+	for _, q := range activeDialects.Load().rcaQueries(nil, nil, trace, nil, RCAScope{}) {
 		switch q.id {
 		case "p99", "failures":
 			v, _, err := m.instantVector(t.Context(), client, q.query, fixedNow)

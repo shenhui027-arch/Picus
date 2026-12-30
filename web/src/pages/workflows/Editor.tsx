@@ -3,7 +3,7 @@ import { applyEdgeChanges, applyNodeChanges, ReactFlowProvider, useReactFlow, ty
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../lib/api';
+import { ApiError, readSessionDraft, type SessionDraft } from '../../lib/api';
 import { useLeaveGuard } from '../../lib/leave';
 import { useCanOperate, useIsAdmin } from '../../lib/session';
 import { Button, EmptyState, Spinner, toast, useKept } from '../../ui';
@@ -762,7 +762,7 @@ export function EditorPage() {
   const navigate = useNavigate();
   const workflowID = id === 'new' ? null : Number(id) || null;
   const workflow = useWorkflow(workflowID);
-  const state = location.state as { created?: boolean; template?: Template; copilotDraft?: CopilotResponse } | null;
+  const state = location.state as { created?: boolean; template?: Template; copilotDraft?: SessionDraft<CopilotResponse> } | null;
   const session = useRef({ id, key: 0 });
   if (session.current.id !== id) {
     const firstSave = session.current.id === 'new' && !!state?.created;
@@ -788,7 +788,7 @@ export function EditorPage() {
         query={workflow}
         workflowID={workflowID}
         template={workflowID === null ? state?.template ?? null : null}
-        copilotDraft={workflowID === null ? state?.copilotDraft ?? null : null}
+        copilotDraft={workflowID === null ? readSessionDraft(state?.copilotDraft) ?? null : null}
       />
     </ReactFlowProvider>
   );

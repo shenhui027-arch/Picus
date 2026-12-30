@@ -66,7 +66,7 @@ function buildAttributionText(meta: PanelExportMeta): { left: string; right: str
 
   const stamp = formatExportTimestamp(new Date(), tz);
   const rightParts = [stamp];
-  if (meta.sourceSummary) rightParts.push(truncateText(meta.sourceSummary, 36));
+  if (meta.sourceSummary) rightParts.push(meta.sourceSummary);
   return {
     left: leftParts.join(' · '),
     right: rightParts.join(' · '),
@@ -195,14 +195,19 @@ async function buildChartCardSvg(
 
   const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, legendLabels, meta.timezone);
   const footer = buildAttributionText(meta);
-  const fontSans = escapeXml(REPORT_PALETTE.fontSans);
+  // Canvas expects CSS font syntax. Only the serialized SVG needs XML entities.
+  const family = REPORT_PALETTE.fontSans;
+  const fontSans = escapeXml(family);
   const fontMono = escapeXml(REPORT_PALETTE.fontMono);
   const titleSize = 20;
   const titleWeight = 700;
   // 40 / 70 wide CJK glyphs at 20px / 12.5px still fit the chart width when canvas is unavailable.
-  const fittedTitle = fitText(title, chartW, `${titleWeight} ${titleSize}px ${fontSans}`, 40);
+  const fittedTitle = fitText(title, chartW, `${titleWeight} ${titleSize}px ${family}`, 40);
   const subtitleSize = 12.5;
-  const fittedSubtitle = subtitle ? fitText(subtitle, chartW, `${subtitleSize}px ${fontSans}`, 70) : '';
+  const fittedSubtitle = subtitle ? fitText(subtitle, chartW, `${subtitleSize}px ${family}`, 70) : '';
+  const footerFont = `11px ${family}`;
+  const footerLeft = fitText(footer.left, chartW * 0.4, footerFont, 52);
+  const footerRight = fitText(footer.right, chartW * 0.58, footerFont, 80);
 
   // Extract inner SVG body and wrap inside a translated <svg> viewport.
   const innerChartSvg = rendered.svg.replace(/^<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '');
@@ -256,8 +261,8 @@ async function buildChartCardSvg(
     `<svg x="${padX}" y="${chartTop}" width="${chartW}" height="${chartH}" viewBox="0 0 ${chartW} ${chartH}">${innerChartSvg}</svg>`,
     legendBlock,
     `<line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
-    `<text x="${padX}" y="${H - 14}" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footer.left)}</text>`,
-    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footer.right)}</text>`,
+    `<text x="${padX}" y="${H - 14}" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footerLeft)}</text>`,
+    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footerRight)}</text>`,
     `</svg>`,
   ].join('\n');
 

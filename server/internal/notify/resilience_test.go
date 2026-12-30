@@ -277,7 +277,7 @@ func TestNotificationsDoNotFollowRedirects(t *testing.T) {
 	}))
 	t.Cleanup(redirecting.Close)
 
-	err := send(context.Background(), testService.client, kindWebhook, credentials{URL: redirecting.URL + "/hook"}, sampleMessage)
+	err := send(context.Background(), testService.client, kindWebhook, credentials{URL: redirecting.URL + "/hook"}, sampleMessage, &sendClaim{key: "test-key"})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 302") {
 		t.Fatalf("send = %v, want a failure with HTTP 302", err)
 	}

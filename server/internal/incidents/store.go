@@ -77,11 +77,11 @@ func lockIncident(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
 	return scanIncident(tx.QueryRow(ctx, `SELECT `+incidentColumns+` FROM incidents i WHERE i.id = $1 FOR NO KEY UPDATE`, id))
 }
 
-// lockOpenIncident prefers the active incident and otherwise finds the latest resolved one.
+// A late recovery can insert an older incident after the latest one.
 func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey string) (inc Incident, found bool, err error) {
 	inc, err = scanIncident(tx.QueryRow(ctx,
 		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key = $1 AND i.status IN ('firing', 'acknowledged', 'resolved')
-		 ORDER BY (i.status = 'resolved'), i.id DESC LIMIT 1 FOR NO KEY UPDATE`, groupKey))
+		 ORDER BY (i.status = 'resolved'), i.started_at DESC, i.id DESC LIMIT 1 FOR NO KEY UPDATE`, groupKey))
 	if errors.Is(err, errNotFound) {
 		return Incident{}, false, nil
 	}
@@ -164,17 +164,28 @@ func addTimelineAt(ctx context.Context, tx pgx.Tx, incidentID int64, kind, actor
 }
 
 func createIncident(ctx context.Context, tx pgx.Tx, inc Incident) (int64, error) {
+	inc.Status = StatusFiring
+	id, err := insertIncident(ctx, tx, inc)
+	if err != nil {
+		return 0, err
+	}
+	return id, startEpisode(ctx, tx, id, inc.StartedAt)
+}
+
+// insertIncident also accepts a completed historical incident, without
+// temporarily competing for the group's single active slot.
+func insertIncident(ctx context.Context, tx pgx.Tx, inc Incident) (int64, error) {
 	var id int64
 	err := tx.QueryRow(ctx,
-		`INSERT INTO incidents (group_key, title, description, severity, status, service, labels, started_at, last_seen_at, rule, object_kind, object, title_key, title_params)
-		 VALUES ($1, $2, $3, $4, 'firing', $5, $6, $7, now(), $8, $9, $10, $11, COALESCE($12::jsonb, '{}'::jsonb)) RETURNING id`,
+		`INSERT INTO incidents (group_key, title, description, severity, status, service, labels, started_at, last_seen_at, rule, object_kind, object, title_key, title_params, resolved_at, alert_count)
+		 VALUES ($1, $2, $3, $4, $13, $5, $6, $7, now(), $8, $9, $10, $11, COALESCE($12::jsonb, '{}'::jsonb), $14, $15) RETURNING id`,
 		inc.GroupKey, inc.Title, inc.Description, inc.Severity, inc.Service, inc.Labels, inc.StartedAt, inc.Rule, inc.ObjectKind, inc.Object,
-		inc.TitleKey, inc.TitleParams,
+		inc.TitleKey, inc.TitleParams, inc.Status, inc.ResolvedAt, max(1, inc.AlertCount),
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create incident: %w", err)
 	}
-	return id, startEpisode(ctx, tx, id, inc.StartedAt)
+	return id, nil
 }
 
 // startEpisode records that the incident started firing (it was opened or reopened) at began.
@@ -210,36 +221,47 @@ func endEpisode(ctx context.Context, tx pgx.Tx, id int64, at time.Time, by strin
 	return nil
 }
 
-// historicalHasAlert detects replay or late delivery from a closed or superseded incident.
-func historicalHasAlert(ctx context.Context, tx pgx.Tx, currentID int64, groupKey, fingerprint string, startsAt time.Time) (bool, error) {
+// An older firing alone is stale. A complete interval before the current
+// incident, however, can be a previously unseen generation of that same
+// fingerprint. Closed incidents retain their original replay guard.
+func historicalHasAlert(ctx context.Context, tx pgx.Tx, currentID int64, groupKey, fingerprint string, startsAt time.Time, completePast bool) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
 		                 WHERE a.fingerprint = $1 AND a.starts_at >= $2
-		                   AND (i.status = 'closed' OR (i.group_key = $3 AND i.id <> $4 AND i.status = 'resolved')))`,
-		fingerprint, startsAt, groupKey, currentID).Scan(&exists)
+		                   AND (i.status = 'closed' OR (i.group_key = $3 AND i.id <> $4 AND i.status = 'resolved'
+		                     AND (NOT $5 OR a.starts_at = $2 OR EXISTS (
+		                       SELECT 1 FROM incident_alert_generations g
+		                       WHERE g.incident_id = i.id AND g.fingerprint = $1 AND g.starts_at = $2)))))`,
+		fingerprint, startsAt, groupKey, currentID, completePast).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("look up historical alert: %w", err)
 	}
 	return exists, nil
 }
 
-// lockHistoricalReconciliation finds the exact inferred recovery even after its incident was closed or replaced.
-func lockHistoricalReconciliation(ctx context.Context, tx pgx.Tx, currentID int64, groupKey string, alert webhookAlert) (int64, error) {
+// A historical generation may still be waiting for the actual end after a
+// reconciliation or a superseding firing. Closed incidents keep the existing
+// reconciliation-only rule.
+func lockHistoricalRecovery(ctx context.Context, tx pgx.Tx, currentID int64, groupKey string, alert webhookAlert) (int64, bool, error) {
 	var id int64
-	err := tx.QueryRow(ctx, `SELECT i.id FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
+	var readOnly bool
+	err := tx.QueryRow(ctx, `SELECT i.id, i.status='closed' AND g.reconciled_at IS NULL
+		FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
 		JOIN incident_alert_generations g ON g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint AND g.starts_at = $2
-		WHERE a.fingerprint = $1 AND a.starts_at >= $2 AND g.reconciled_at IS NOT NULL AND g.resolved_received_at IS NULL
+		WHERE a.fingerprint = $1 AND a.starts_at >= $2 AND g.resolved_received_at IS NULL
+		AND (g.reconciled_at IS NOT NULL OR (i.status = 'resolved' AND g.ends_at IS NULL AND g.superseded_at IS NOT NULL)
+		     OR (i.status='closed' AND i.group_key=$3 AND g.ends_at IS NULL))
 		AND (i.status = 'closed' OR (i.group_key = $3 AND i.id <> $4 AND i.status = 'resolved'))
 		ORDER BY (i.group_key = $3) DESC, i.id DESC LIMIT 1 FOR NO KEY UPDATE OF i`,
-		alert.Fingerprint, alert.StartsAt, groupKey, currentID).Scan(&id)
+		alert.Fingerprint, alert.StartsAt, groupKey, currentID).Scan(&id, &readOnly)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("lock historical reconciliation: %w", err)
+		return 0, false, fmt.Errorf("lock historical recovery: %w", err)
 	}
-	return id, nil
+	return id, readOnly, nil
 }
 
 // incidentRecoveredAt returns the latest episode's end, including recoveries received in this body
@@ -288,7 +310,14 @@ func classifyFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webh
 
 func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, annotations, starts_at)
+		`WITH archived AS (
+			UPDATE incident_alert_generations g
+			SET alert_snapshot = jsonb_build_object('labels', a.labels, 'annotations', a.annotations)
+			FROM incident_alerts a
+			WHERE a.incident_id = $1 AND a.fingerprint = $2 AND a.starts_at < $5
+			  AND (g.incident_id, g.fingerprint, g.starts_at) = (a.incident_id, a.fingerprint, a.starts_at)
+		)
+		INSERT INTO incident_alerts (incident_id, fingerprint, status, labels, annotations, starts_at)
 		 VALUES ($1, $2, 'firing', $3, $4, $5)
 		 ON CONFLICT (incident_id, fingerprint) DO UPDATE
 		    SET status = 'firing', labels = EXCLUDED.labels, annotations = EXCLUDED.annotations,
@@ -324,18 +353,21 @@ func touchIncident(ctx context.Context, tx pgx.Tx, id int64) error {
 // countFiring adds one firing to the incident, raises its severity if the alert is more severe,
 // and reopens it when it was resolved. A reopened incident takes the title, description and severity
 // of the alert that reopened it: the earlier episode's say nothing about this one.
-func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity, title, description string, translation TitleTranslation) error {
+func countFiring(ctx context.Context, tx pgx.Tx, id int64, severity, title, description string, translation TitleTranslation, severityLabel string) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE incidents
 		    SET alert_count = alert_count + 1, last_seen_at = now(),
 		        severity = CASE WHEN status = 'resolved' THEN $2 ELSE LEAST(severity, $2) END,
+		        labels = CASE WHEN status = 'resolved' OR $2 < severity THEN
+		            CASE WHEN $7::text = '' THEN labels - 'severity' ELSE jsonb_set(labels, '{severity}', to_jsonb($7::text)) END
+		            ELSE labels END,
 		        title = CASE WHEN status = 'resolved' AND $3 <> '' THEN $3 ELSE title END,
 		        description = CASE WHEN status = 'resolved' AND $4 <> '' THEN $4 ELSE description END,
 		        title_key = CASE WHEN status = 'resolved' THEN $5 ELSE title_key END,
 		        title_params = CASE WHEN status = 'resolved' THEN COALESCE($6::jsonb, '{}'::jsonb) ELSE title_params END,
 		        status = CASE WHEN status = 'resolved' THEN 'firing' ELSE status END,
 		        resolved_at = CASE WHEN status = 'resolved' THEN NULL ELSE resolved_at END
-		  WHERE id = $1`, id, severity, title, description, translation.TitleKey, translation.TitleParams)
+		  WHERE id = $1`, id, severity, title, description, translation.TitleKey, translation.TitleParams, severityLabel)
 	if err != nil {
 		return fmt.Errorf("count firing: %w", err)
 	}
@@ -436,7 +468,7 @@ func endGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webho
 		end = *alert.reconciledAt
 	}
 	err = tx.QueryRow(ctx, `WITH previous AS (
-			SELECT ends_at IS NULL AS end_pending, (reconciled_at IS NOT NULL AND ends_at IS DISTINCT FROM $4
+			SELECT ends_at IS NULL AS end_pending, (reconciled_at IS NOT NULL
 				AND resolved_received_at IS NULL AND $6::timestamptz IS NULL AND $7::boolean) AS correction
 			FROM incident_alert_generations
 			WHERE incident_id = $1 AND fingerprint = $2 AND starts_at = $3 FOR UPDATE
@@ -463,7 +495,7 @@ func endGeneration(ctx context.Context, tx pgx.Tx, incidentID int64, alert webho
 // EpisodeRecoveryInferredSQL tests whether the latest generation end of episode e is inferred.
 // At the same timestamp, prefer a recorded end over supersession, then a reported end over reconciliation.
 const EpisodeRecoveryInferredSQL = `COALESCE((
-	SELECT COALESCE(g.ends_at = g.reconciled_at, false) AS inferred
+	SELECT g.resolved_received_at IS NULL AND COALESCE(g.ends_at = g.reconciled_at, false) AS inferred
 	FROM incident_alert_generations g WHERE g.episode_id = e.id
 	ORDER BY COALESCE(g.ends_at, g.superseded_at) DESC NULLS LAST, (g.ends_at IS NULL), inferred
 	LIMIT 1

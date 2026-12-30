@@ -13,6 +13,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/store"
 )
 
 const firingEvents = "('created', 'reopened', 'updated')"
@@ -22,12 +23,15 @@ const firingEvents = "('created', 'reopened', 'updated')"
 const notifiedStatuses = "('sent', 'pending', 'retrying', 'held', 'digested')"
 
 type destination struct {
-	ID     int64
-	Name   string
-	Kind   string
-	Sealed []byte
-	Hit    alertpolicy.Hit
-	Policy string
+	ID                int64
+	Name              string
+	Kind              string
+	Sealed            []byte
+	TargetRevision    int64
+	Hit               alertpolicy.Hit
+	Policy            string
+	RecoveryRecipient string
+	RecoveryBindings  []int64
 }
 
 func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string]string, targetChannel int64, event string) ([]destination, error) {
@@ -41,7 +45,7 @@ func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string
 			return nil, nil
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT id, name, kind, CASE WHEN kind = $1 THEN credentials END
+	rows, err := tx.Query(ctx, `SELECT id, name, kind, CASE WHEN kind = $1 THEN credentials END, target_revision
 		FROM notify_channels WHERE enabled AND ($2::bigint = 0 OR id = $2)
 		AND ($3 <> 'conclusion' OR $4 OR kind = $1) ORDER BY id`,
 		kindEmail, targetChannel, event, s.cfg.Notifications.Mode == config.NotifyConclusionsOnly)
@@ -50,7 +54,7 @@ func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string
 	}
 	channels, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (destination, error) {
 		var ch destination
-		err := row.Scan(&ch.ID, &ch.Name, &ch.Kind, &ch.Sealed)
+		err := row.Scan(&ch.ID, &ch.Name, &ch.Kind, &ch.Sealed, &ch.TargetRevision)
 		return ch, err
 	})
 	if err != nil {
@@ -89,14 +93,46 @@ func (s *Service) destinations(ctx context.Context, tx pgx.Tx, labels map[string
 	return selected, nil
 }
 
-// recoveryDestinations keeps a cycle's original recipients. The current policy controls
-// time windows for recipients it still selects.
+// The trigger already holds the cycle lock. All attempts, including muted or failed
+// ones, belong to their original delivery. Only newly reached channels get a first
+// alert at the upgraded severity, with the same time windows and email threading.
+func (s *Service) enqueueEscalation(ctx context.Context, tx pgx.Tx, change incidents.Change, channels []destination) error {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT channel_id FROM notify_deliveries
+		WHERE cycle_id = $1 AND event IN `+firingEvents, change.Cycle.ID)
+	if err != nil {
+		return fmt.Errorf("读取告警周期已投递渠道：%w", err)
+	}
+	seen := make(map[int64]bool)
+	var id int64
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error {
+		seen[id] = true
+		return nil
+	}); err != nil {
+		return fmt.Errorf("读取告警周期已投递渠道：%w", err)
+	}
+	var added []destination
+	for _, ch := range channels {
+		if !seen[ch.ID] {
+			added = append(added, ch)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	msg := buildMessage(change, s.loc, s.cfg.Server.PublicURL)
+	_, err = s.enqueueTargets(ctx, tx, &change.Incident.ID, &change.Cycle.ID, msg, added)
+	return err
+}
+
+// Recover only the destinations reached in this cycle. Each email address keeps
+// its own authorization revision. The current policy controls time windows.
 func recoveryDestinations(ctx context.Context, tx pgx.Tx, cycleID *int64, current []destination) ([]destination, []int64, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (c.id) c.id, c.kind,
-		CASE WHEN c.kind = $2 THEN c.credentials END, c.enabled, d.policy
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (c.id, lower(d.recipient)) c.id, c.kind,
+		c.enabled, d.policy, d.target_revision, d.recipient, d.bound_binding_ids
 		FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
 		WHERE d.cycle_id = $1 AND d.event IN `+firingEvents+` AND d.status IN `+notifiedStatuses+`
-		ORDER BY c.id, d.id`, cycleID, kindEmail)
+		AND ((c.kind = $2 AND d.recipient <> '') OR (c.kind <> $2 AND c.target_revision = d.target_revision))
+		ORDER BY c.id, lower(d.recipient), d.id DESC`, cycleID, kindEmail)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取本周期已通知的渠道：%w", err)
 	}
@@ -108,12 +144,15 @@ func recoveryDestinations(ctx context.Context, tx pgx.Tx, cycleID *int64, curren
 	var notified []int64
 	var original destination
 	var enabled bool
-	_, err = pgx.ForEachRow(rows, []any{&original.ID, &original.Kind, &original.Sealed, &enabled, &original.Policy}, func() error {
-		notified = append(notified, original.ID)
+	_, err = pgx.ForEachRow(rows, []any{&original.ID, &original.Kind, &enabled, &original.Policy,
+		&original.TargetRevision, &original.RecoveryRecipient, &original.RecoveryBindings}, func() error {
+		if len(notified) == 0 || notified[len(notified)-1] != original.ID {
+			notified = append(notified, original.ID)
+		}
 		if enabled {
-			target, ok := byID[original.ID]
-			if !ok {
-				target = original
+			target := original
+			if current, ok := byID[original.ID]; ok {
+				target.Hit, target.Policy = current.Hit, current.Policy
 			}
 			targets = append(targets, target)
 		}
@@ -169,6 +208,10 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('notify.policy_tick', 0))`).Scan(&locked); err != nil || !locked {
+			return err
+		}
+		restoredAt, err := store.LastRestore(ctx, tx)
+		if err != nil {
 			return err
 		}
 		intervals := alertpolicy.ActiveIntervals()
@@ -331,10 +374,14 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 			if !full || cycle.Quiet || cycle.Status != "firing" || len(targets) == 0 {
 				continue
 			}
-			rows, err = tx.Query(ctx, `SELECT channel_id, max(CASE WHEN status = 'failed' THEN created_at ELSE COALESCE(sent_at, created_at) END)
-				FROM notify_deliveries WHERE cycle_id = $1 AND status <> 'skipped' GROUP BY channel_id
-				HAVING bool_or(status = 'sent' AND event IN `+firingEvents+`)
-				AND NOT bool_or(status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID)
+			// A replacement webhook never received this alert. Email reminders are
+			// limited separately to the original thread of each recipient.
+			rows, err = tx.Query(ctx, `SELECT d.channel_id, max(CASE WHEN d.status = 'failed' THEN d.created_at ELSE COALESCE(d.sent_at, d.created_at) END)
+				FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id
+				WHERE d.cycle_id = $1 AND (d.status <> 'skipped' OR d.error_info->>'code' = 'notify.delivery_unknown')
+				GROUP BY d.channel_id
+				HAVING bool_or(d.status = 'sent' AND d.event IN `+firingEvents+` AND (c.kind = $2 OR d.target_revision = c.target_revision))
+				AND NOT bool_or(d.status IN ('pending', 'retrying', 'muted'))`, cycle.CycleID, kindEmail)
 			if err != nil {
 				return fmt.Errorf("查找可重复通知的渠道：%w", err)
 			}
@@ -351,6 +398,11 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 			var snapshot []byte
 			for _, ch := range targets {
 				last, ok := lastSent[ch.ID]
+				// Never catch up on the snapshot's overdue reminders. A still-firing
+				// cycle can remind again after a full interval from the restore.
+				if restoredAt != nil && last.Before(*restoredAt) {
+					last = *restoredAt
+				}
 				if !ok || ch.Kind == kindIMBot || ch.Hit.RepeatInterval <= 0 || now.Sub(last) < ch.Hit.RepeatInterval {
 					continue
 				}
@@ -385,9 +437,9 @@ func (w *policyTickWorker) runBatch(ctx context.Context, now time.Time, after in
 					}
 				}
 				var id int64
-				err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message, cycle_id, policy)
-					VALUES ($1, 'updated', $2, $3, $4, $5, $6) RETURNING id`,
-					ch.ID, cycle.IncidentID, msg.Title, snapshot, cycle.CycleID, ch.Hit.Name).Scan(&id)
+				err := tx.QueryRow(ctx, `INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message, cycle_id, policy, target_revision)
+					VALUES ($1, 'updated', $2, $3, $4, $5, $6, $7) RETURNING id`,
+					ch.ID, cycle.IncidentID, msg.Title, snapshot, cycle.CycleID, ch.Hit.Name, ch.TargetRevision).Scan(&id)
 				if err != nil {
 					return fmt.Errorf("记录重复通知投递：%w", err)
 				}

@@ -2,6 +2,7 @@ import { BarChart3, ChevronDown, ChevronUp, ClipboardCheck, Pencil } from 'lucid
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { formatDateTime, formatPercent, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
@@ -9,7 +10,8 @@ import {
   RadarCompareChart, Segmented, SkeletonRows, Spinner, StackBar, Switch, Swap, Table, TBody, Td, Th, THead,
   toast, Tooltip, Tr, TrendComboChart, useKept, type ChartSegment, type RadarDimension, type RadarSeries, type TrendSeries,
 } from '../../ui';
-import { active, useInspectionStats, useRunTask, useTasks, useToggleTask, type Task } from './api';
+import { positiveId } from '../reports/format';
+import { active, useInspectionStats, useRunTask, useTask, useTasks, useToggleTask, type Task } from './api';
 import { CountBar, RunButton, useIntervalLabel } from './parts';
 import { ReportDrawer } from './ReportDrawer';
 import { TaskDialog } from './TaskDialog';
@@ -86,12 +88,12 @@ export function InspectionsPage() {
   const tasks = useTasks();
   const runTask = useRunTask();
   const [params, setParams] = useSearchParams();
-  const openID = Number(params.get('task')) || null;
+  const openID = positiveId(params.get('task'));
   const [editing, setEditing] = useState<{ task?: Task; key: number; open: boolean } | null>(null);
   const [days, setDays] = useState<14 | 30>(14);
   const [trendOpen, setTrendOpen] = useState(false);
 
-  const items = useMemo(() => tasks.data?.items ?? [], [tasks.data]);
+  const items = useMemo(() => tasks.data?.items.filter(task => !task.archived_at) ?? [], [tasks.data]);
   const stats = useInspectionStats(days, items.length > 0);
   const fleetCounts = useMemo(() => {
     const total = { pass: 0, warn: 0, fail: 0, nodata: 0 };
@@ -156,8 +158,12 @@ export function InspectionsPage() {
       });
   }, [items, stats.data?.tasks]);
 
-  const open = items.find(task => task.id === openID) ?? null;
+  const listed = tasks.data?.items.find(task => task.id === openID);
+  const lookup = useTask(!listed && !tasks.isPending ? openID : null);
+  const open = listed ?? lookup.data ?? null;
   const kept = useKept(open);
+  const shown = openID === null ? kept : open;
+  const notFound = lookup.error instanceof ApiError && lookup.error.status === 404;
   const setOpen = (id: number | null) => {
     const next = new URLSearchParams(params);
     if (id === null) next.delete('task');
@@ -166,12 +172,12 @@ export function InspectionsPage() {
   };
 
   useEffect(() => {
-    if (!tasks.data || openID === null || tasks.data.items.some(task => task.id === openID)) return;
-    if (editing?.task?.id !== openID) toast({ title: t('errors.not_found'), tone: 'bad' });
+    if (!params.has('task') || (openID !== null && !notFound)) return;
+    toast({ title: t('errors.not_found'), tone: 'bad' });
     const next = new URLSearchParams(params);
     next.delete('task');
     setParams(next, { replace: true });
-  }, [tasks.data, openID, editing?.task?.id, params, setParams, t]);
+  }, [openID, notFound, params, setParams, t]);
 
   const isRunning = (task: Task) => active(task.last_run) || (runTask.isPending && runTask.variables === task.id);
   const run = (task: Task) => runTask.mutate(task.id, {
@@ -318,14 +324,14 @@ export function InspectionsPage() {
       </div>
 
       <ReportDrawer
-        open={!!open} task={open ?? kept} canOperate={canOperate} onClose={() => setOpen(null)}
-        onRun={run} runPending={!!(open ?? kept) && runTask.isPending && runTask.variables === (open ?? kept)?.id}
+        open={openID !== null} task={shown} canOperate={canOperate} onClose={() => setOpen(null)}
+        error={lookup.error} onRetry={() => void lookup.refetch()}
+        onRun={run} runPending={runTask.isPending && runTask.variables === shown?.id}
       />
       {editing && (
         <TaskDialog
-          key={editing.key} open={editing.open} task={editing.task}
+          key={editing.key} open={editing.open && (!editing.task || items.some(task => task.id === editing.task?.id))} task={editing.task}
           onClose={() => setEditing({ ...editing, open: false })}
-          onDeleted={() => { if (editing.task?.id === openID) setOpen(null); }}
         />
       )}
     </PinnedPage>

@@ -164,7 +164,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 			s.Truth = Truth{Expect: ExpectNone, From: "confirmed", Note: redact(r.ReviewNote)}
 		} else {
 			s.Truth = Truth{Expect: ExpectRootCause, From: "confirmed", Note: redact(r.ReviewNote)}
-			if object := strings.TrimSpace(r.Object); object != "" {
+			if object := strings.TrimSpace(redact(r.Object)); object != "" {
 				s.Truth.Objects = []string{object}
 			} else {
 				s.Truth.Expect = ExpectUnknown // confirmed without an object: the truth has to be written by hand
@@ -172,7 +172,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		}
 	case investigate.StatusRejected:
 		s.Truth = Truth{Expect: ExpectUnknown, From: "rejected", Note: redact(r.ReviewNote)}
-		if object := strings.TrimSpace(r.Object); object != "" {
+		if object := strings.TrimSpace(redact(r.Object)); object != "" {
 			s.Truth.Rejected = []string{object}
 		}
 	default:
@@ -185,7 +185,7 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		if step.Kind == agent.StepModel {
 			beforeModel = false
 		}
-		if step.Kind == agent.StepSteer && step.Summary != agent.SkillRouteStepSummary {
+		if step.Kind == agent.StepSteer && step.Name != agent.SteerSystemName && step.Summary != agent.SkillRouteStepSummary {
 			steering++
 		}
 		if step.Kind != agent.StepTool || slices.Contains(engineTools, step.Name) || step.Status == agent.StepDenied || step.Status == agent.StepRunning {
@@ -219,14 +219,24 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 		}
 		s.Calls = append(s.Calls, c)
 	}
-	if steering > 0 {
+	if steering = max(steering, len(r.SteerNotes)); steering > 0 {
 		s.Incomplete = append(s.Incomplete, fmt.Sprintf("调查中收到 %d 条人工补充，回放不包含", steering))
 	}
 
-	original := r
-	original.RootCause, original.Refutation, original.ReviewNote = redact(r.RootCause), redact(r.Refutation), redact(r.ReviewNote)
-	original.NoFault = redact(r.NoFault)
-	original.Reason, original.ReviewedByName, original.RequestedBy = redact(r.Reason), "", ""
+	// Keep the report and its measurements, not signed clues, actors, live approvals or
+	// continuation cursors. New fields on the console's Report must opt in to export.
+	original := investigate.Report{
+		ID: r.ID, IncidentID: r.IncidentID, Trigger: r.Trigger, Status: r.Status,
+		ReasonCode: r.ReasonCode, Reason: redact(r.Reason), Language: r.Language,
+		ModelName: redact(r.ModelName), PromptHash: r.PromptHash, RunID: r.RunID, Mode: r.Mode,
+		ManualRootCause: r.ManualRootCause, RootCause: redact(r.RootCause), NoFault: redact(r.NoFault),
+		Candidate: redact(r.Candidate), Agreement: r.Agreement, TopObject: redact(r.TopObject), Object: redact(r.Object),
+		Headline: redact(r.Headline), Refutation: redact(r.Refutation), ReviewNote: redact(r.ReviewNote),
+		WindowStart: r.WindowStart, WindowEnd: r.WindowEnd, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
+		FinishedAt: r.FinishedAt, ReviewedAt: r.ReviewedAt, TruncatedFields: r.TruncatedFields,
+		ToolCalls: r.ToolCalls, DurationMS: r.DurationMS, ModelRetries: r.ModelRetries,
+		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
+	}
 	if r.ReasonParams != nil {
 		original.ReasonParams = redactAny(redact, "", r.ReasonParams).(map[string]any)
 	}
@@ -242,7 +252,9 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	for i := range original.Gaps {
 		original.Gaps[i] = redact(original.Gaps[i])
 	}
-	original.SystemGaps = slices.Clone(r.SystemGaps)
+	original.SystemGaps = slices.DeleteFunc(slices.Clone(r.SystemGaps), func(g investigate.Gap) bool {
+		return g.Code == "late_clues"
+	})
 	for i, gap := range original.SystemGaps {
 		if gap.Params != nil {
 			original.SystemGaps[i].Params = redactAny(redact, "", gap.Params).(map[string]any)
@@ -254,7 +266,13 @@ func Export(rec investigate.Record, redact Redactor) Scenario {
 	}
 	original.RuledOut = slices.Clone(r.RuledOut)
 	for i := range original.RuledOut {
+		original.RuledOut[i].Candidate = redact(original.RuledOut[i].Candidate)
 		original.RuledOut[i].Reason = redact(original.RuledOut[i].Reason)
+	}
+	original.RefutationChecks = slices.Clone(r.RefutationChecks)
+	for i := range original.RefutationChecks {
+		c := &original.RefutationChecks[i]
+		c.Check, c.Result = redact(c.Check), redact(c.Result)
 	}
 	s.Original = &original
 	return s
@@ -294,7 +312,7 @@ var prefetchTools = []string{"log_overview", "get_rca_candidates", agenttools.Si
 // personFields name people in a recorded result (assignees, reviewers, the actors of a timeline):
 // their string values are emptied on export.
 var personFields = []string{"assignee", "assignee_name", "actor", "reviewed_by", "reviewed_by_name", "requested_by",
-	"created_by", "created_by_name", "handled_by", "owner", "username", "display_name"}
+	"created_by", "created_by_name", "handled_by", "owner", "username", "display_name", "who"}
 
 // scrub is what an export keeps of a recorded text (a tool's arguments, result, conclusion or
 // summary). JSON is copied in its original key order, with secrets masked, personFields' strings
@@ -346,6 +364,16 @@ func scrubValue(dec *json.Decoder, b *strings.Builder, redact Redactor, key stri
 				}
 				writeScrubString(b, redacted)
 				b.WriteByte(':')
+				// A recorded tool can itself return a report, including signed late clues.
+				if field == "steer_notes" || field == "clues" {
+					var raw json.RawMessage
+					if err := dec.Decode(&raw); err != nil {
+						return false
+					}
+					b.WriteString("[]")
+					*changed = true
+					continue
+				}
 				if SecretName(field) {
 					var raw json.RawMessage
 					if err := dec.Decode(&raw); err != nil {

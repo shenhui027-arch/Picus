@@ -431,10 +431,12 @@ func TestBriefPresetPublicationAndRetry(t *testing.T) {
 		d.Pages = pages.New(testPool, e.log, 180, 20)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO devices (name, metrics, last_seen_at) VALUES
-		('brief-disk-small', '{"disk_percent":22,"disk_mountpoint":"/"}', now()),
-		('brief-disk-large', '{"disk_percent":78.5,"disk_mountpoint":"/data"}', now()),
-		('brief-disk-offline', '{"disk_percent":99}', now() - interval '1 day'),
-		('brief-disk-missing', '{"disk_percent":null}', now())`); err != nil {
+		('brief-disk-small', jsonb_build_object('at', now(), 'disk_percent', 22, 'disk_mountpoint', '/'), now()),
+		('brief-disk-large', jsonb_build_object('at', now(), 'disk_percent', 78.5, 'disk_mountpoint', '/data'), now()),
+		('brief-disk-offline', jsonb_build_object('at', now(), 'disk_percent', 99), now() - interval '1 day'),
+		('brief-disk-stale', jsonb_build_object('at', now() - interval '1 day', 'disk_percent', 98), now()),
+		('brief-disk-undated', '{"disk_percent":97}', now()),
+		('brief-disk-missing', jsonb_build_object('at', now(), 'disk_percent', null), now())`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

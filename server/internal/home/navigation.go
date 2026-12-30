@@ -247,7 +247,7 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 	case "workflows":
 		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM workflows`).Scan(&total)
 	case "inspections":
-		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM inspection_tasks`).Scan(&total)
+		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM inspection_tasks WHERE archived_at IS NULL`).Scan(&total)
 	case "mcp":
 		err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM mcp_servers`).Scan(&total)
 	case "knowledge":

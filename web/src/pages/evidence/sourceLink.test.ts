@@ -120,6 +120,17 @@ describe('sourceLinkFor', () => {
     expect(query({ selector: '{job="original"}' })).toBe('{job="original"}');
   });
 
+  it('replays only a generated Loki host filter with host compatibility enabled', () => {
+    const host = 'node-a';
+    const query = '{app=~".+"} | host_name="node-a"';
+    for (const args of [{ host }, { host, query }]) {
+      const link = sourceLinkFor({ tool: 'log_overview', args, at: AT }, 'app');
+      const params = new URL(link!.href, 'http://localhost').searchParams;
+      expect(params.get('q')).toBe(query);
+      expect(params.get('loki_host_scope')).toBe(args.query ? null : '1');
+    }
+  });
+
   it('maps trace tools to Explore traces tab', () => {
     const single = sourceLinkFor({
       tool: 'get_trace',

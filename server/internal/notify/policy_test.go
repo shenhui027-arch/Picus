@@ -11,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/catalog"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/store"
 	"picus/internal/testdb"
 )
 
@@ -376,6 +379,60 @@ func TestMutedRecoverySendsWhenWindowEnds(t *testing.T) {
 		got := deliveriesOf(t, firing.Cycle.ID)[channel.ID]
 		return len(got) == 2 && got[0].Event == "resolved" && got[0].Status == "sent"
 	})
+}
+
+func TestQuarantineRestored(t *testing.T) {
+	db := testdb.New("notify_restore")
+	defer db.Close()
+	pool := db.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	worker := &policyTickWorker{service: &Service{pool: pool, queue: jobs.New(pool, log), loc: time.UTC, log: log}}
+	usePolicies(t, map[string]string{
+		"notification-policies/default.yaml": "name: default\nchannels: [restore]\nrepeat_interval: 1m\n",
+	})
+	var restoredAt time.Time
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `WITH channel AS (
+			INSERT INTO notify_channels (name, kind, target_hint, credentials)
+			VALUES ('restore', 'wecom', '', '') RETURNING id
+		), incident AS (
+			INSERT INTO incidents (group_key, title, severity, status, started_at, last_seen_at)
+			VALUES ('restore', 'Alert', 'P1', 'firing', now(), now()) RETURNING id
+		), cycle AS (
+			INSERT INTO incident_alert_cycles (incident_id, status, opened_at, last_triggered_at)
+			SELECT id, 'firing', now(), now() FROM incident RETURNING id, incident_id
+		)
+		INSERT INTO notify_deliveries (channel_id, event, incident_id, cycle_id, title, message, status, sent_at)
+		SELECT channel.id, 'created', cycle.incident_id, cycle.id, 'Alert', '{}', status,
+			CASE WHEN status = 'sent' THEN now() - interval '2 hours' END
+		FROM channel CROSS JOIN cycle CROSS JOIN (VALUES ('sent'), ('pending'), ('retrying'), ('held'), ('muted')) d(status);
+		INSERT INTO jobs (kind, args, max_attempts) VALUES ('notify_send', '{"delivery_id":2}', 3);`); err != nil {
+			return err
+		}
+		if n, err := QuarantineRestored(ctx, tx); err != nil || n != 4 {
+			return fmt.Errorf("quarantined %d deliveries, want 4, err %v", n, err)
+		}
+		var markerErr error
+		restoredAt, markerErr = store.RecordRestoreBoundary(ctx, tx)
+		return markerErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, elapsed := range []time.Duration{30 * time.Second, time.Minute} {
+		if _, err := worker.runBatch(ctx, restoredAt.Add(elapsed), 0, false); err != nil {
+			t.Fatal(err)
+		}
+		var sent, skipped, pending, queued int
+		err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'sent' AND sent_at = $1::timestamptz - interval '2 hours'),
+			count(*) FILTER (WHERE status = 'skipped'), count(*) FILTER (WHERE status = 'pending' AND event = 'updated'),
+			(SELECT count(*) FROM jobs WHERE kind = 'notify_send') FROM notify_deliveries`, restoredAt).
+			Scan(&sent, &skipped, &pending, &queued)
+		if err != nil || sent != 1 || skipped != 4 || pending != i || queued != i {
+			t.Fatalf("after %s: sent %d, skipped %d, reminders %d, jobs %d, err %v", elapsed, sent, skipped, pending, queued, err)
+		}
+	}
 }
 
 func TestFailedReminderCountsTowardRepeatInterval(t *testing.T) {

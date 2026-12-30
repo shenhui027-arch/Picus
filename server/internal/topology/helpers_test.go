@@ -49,7 +49,7 @@ type fakeDevices struct {
 	calls []int64
 }
 
-func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
+func (f *fakeDevices) TopologyDevices(context.Context) ([]devices.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]devices.Device(nil), f.list...), f.err
